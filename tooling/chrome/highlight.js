@@ -13,17 +13,8 @@
       .split(" ").map(name => [name, new Highlight()])
   );
 
-  async function initialize() {
-    const url = path => chrome.runtime.getURL(path);
-    const { Parser, Language, Query } = await import(url("tree-sitter.js"));
-    await Parser.init({ locateFile: url });
-    const language = await Language.load(url("mml.wasm"));
-    const rules = await fetch(url("highlights.scm")).then(response => response.text());
-    return { parser: new Parser().setLanguage(language), query: new Query(language, rules) };
-  }
-
   // Keep GitHub's markup intact. Map parser offsets back to the original text nodes.
-  function paint(lines, { parser, query }) {
+  function readBlock(lines) {
     const nodes = [];
     let source = "";
     for (const line of lines) {
@@ -35,50 +26,48 @@
       source += "\n";
     }
 
-    const tree = parser.parse(source);
-    try {
-      let first = 0;
-      for (const capture of query.captures(tree.rootNode)) {
-        const style = styles.get(capture.name.split(".")[0]);
-        if (!style) continue;
-        const { startIndex, endIndex } = capture.node;
-        while (first < nodes.length && nodes[first].start + nodes[first].node.length <= startIndex) {
-          first++;
-        }
-        for (let i = first; i < nodes.length && nodes[i].start < endIndex; i++) {
-          const { node, start } = nodes[i];
-          const range = new Range();
-          range.setStart(node, Math.max(0, startIndex - start));
-          range.setEnd(node, Math.min(node.length, endIndex - start));
-          style.add(range);
-        }
+    return { source, nodes };
+  }
+
+  function paint({ nodes }, tokens) {
+    let first = 0;
+    for (const [kind, startIndex, endIndex] of tokens) {
+      const style = styles.get(kind);
+      if (!style) continue;
+      while (first < nodes.length && nodes[first].start + nodes[first].node.length <= startIndex) {
+        first++;
       }
-    } finally {
-      tree.delete();
+      for (let i = first; i < nodes.length && nodes[i].start < endIndex; i++) {
+        const { node, start } = nodes[i];
+        const range = new Range();
+        range.setStart(node, Math.max(0, startIndex - start));
+        range.setEnd(node, Math.min(node.length, endIndex - start));
+        style.add(range);
+      }
     }
   }
 
   const fileLines = ".react-file-line, td.blob-code .blob-code-inner";
-  let runtime;
-  let pending = false;
+  let revision = 0;
   async function refresh() {
-    if (pending) return;
-    pending = true;
+    const current = ++revision;
+    const blocks = [];
+    if (/^\/[^/]+\/[^/]+\/blob\/.+\.mml$/i.test(location.pathname)) {
+      const lines = document.querySelectorAll(fileLines);
+      if (lines.length) blocks.push(readBlock(lines));
+    }
+    for (const block of document.querySelectorAll(fences)) blocks.push(readBlock([block]));
+
+    for (const style of styles.values()) style.clear();
+    if (!blocks.length) return;
     try {
-      const isFile = () => /^\/[^/]+\/[^/]+\/blob\/.+\.mml$/i.test(location.pathname);
-      if (!runtime && !isFile() && !document.querySelector(fences)) return;
-      const engine = await (runtime ??= initialize());
-      for (const [name, style] of styles) {
-        style.clear();
-        CSS.highlights.set("mml-" + name, style);
-      }
-      if (isFile()) {
-        const lines = document.querySelectorAll(fileLines);
-        if (lines.length) paint(lines, engine);
-      }
-      for (const block of document.querySelectorAll(fences)) paint([block], engine);
-    } finally {
-      pending = false;
+      const result = await chrome.runtime.sendMessage({ sources: blocks.map(b => b.source) });
+      if (revision !== current) return;
+      if (result.error) throw new Error(result.error);
+      blocks.forEach((block, i) => paint(block, result.blocks[i]));
+      for (const [name, style] of styles) CSS.highlights.set("mml-" + name, style);
+    } catch (error) {
+      console.error("MinnieML highlighting failed", error);
     }
   }
 
@@ -99,7 +88,7 @@
   }
   new MutationObserver(changes => {
     if (changes.some(touchesCode)) schedule();
-  }).observe(document.body, {
+  }).observe(document.documentElement, {
     childList: true, subtree: true, characterData: true
   });
   document.addEventListener("turbo:load", schedule);

@@ -2,7 +2,7 @@
 
 Chrome highlights `.mml` files and Markdown fences tagged `mml` or `minnieml` on
 github.com. The extension uses MinnieML's Tree-sitter parser and Zed highlight queries
-locally. CSS highlights leave GitHub's text, links, selection and copy controls intact.
+locally in an extension worker with WebAssembly enabled. CSS highlights leave GitHub's text, links, selection and copy controls intact.
 
 ## Install
 
@@ -12,7 +12,9 @@ locally. CSS highlights leave GitHub's text, links, selection and copy controls 
 3. Click **Load unpacked** and select `build/chrome-mml`. Refresh open GitHub tabs.
 
 If you already have a built ZIP, unzip it and select the folder containing
-`manifest.json` in step 3. After rebuilding, click **Reload** on the extension.
+`manifest.json` in step 3. After rebuilding, click **Reload** on the extension and refresh the GitHub tab.
+If colors are missing, check that Chrome allows the extension on github.com and look
+for “MinnieML highlighting failed” in the tab’s developer console.
 
 ## Quick check
 
