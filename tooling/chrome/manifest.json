@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "MinnieML for GitHub",
+  "version": "1.0.1",
+  "description": "Highlight MinnieML files and Markdown code blocks on GitHub.",
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "content_scripts": [{
+    "matches": ["https://github.com/*"],
+    "js": ["highlight.js"],
+    "css": ["colors.css"]
+  }]
+}

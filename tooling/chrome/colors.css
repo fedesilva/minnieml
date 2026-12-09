@@ -1,0 +1,10 @@
+::highlight(mml-keyword)   { color: var(--color-prettylights-syntax-keyword, light-dark(#cf222e, #ff7b72)); }
+::highlight(mml-operator)  { color: var(--color-prettylights-syntax-keyword, light-dark(#cf222e, #ff7b72)); }
+::highlight(mml-function)  { color: var(--color-prettylights-syntax-entity, light-dark(#8250df, #d2a8ff)); }
+::highlight(mml-type)      { color: var(--color-prettylights-syntax-variable, light-dark(#953800, #ffa657)); }
+::highlight(mml-attribute) { color: var(--color-prettylights-syntax-entity, light-dark(#8250df, #d2a8ff)); }
+::highlight(mml-string)    { color: var(--color-prettylights-syntax-string, light-dark(#0a3069, #a5d6ff)); }
+::highlight(mml-comment)   { color: var(--color-prettylights-syntax-comment, light-dark(#59636e, #9198a1)); }
+::highlight(mml-number), ::highlight(mml-boolean), ::highlight(mml-constant) {
+  color: var(--color-prettylights-syntax-constant, light-dark(#0550ae, #79c0ff));
+}
