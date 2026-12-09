@@ -243,3 +243,114 @@ Working branch: `dev/by-name-arguments`, parent `main`.
 
 Next action: review the Stage 1 implementation plan for approval.
 Stage 1 implementation approval, verification, and feature signoff are pending.
+
+## Appendix — Unresolved issues and open questions
+
+### Ownership of the wrapper and its result
+
+**How does `inspect` know which result to destroy?** In the required pair of calls,
+`inspect "hi"` and `inspect (to_str 42)`, both wrappers reach the same parameter.
+At `p ()`, one possible target returns a static string and the other returns an owned
+allocation. The ownership analyzer reports `ResultOwnershipMismatch` for such an indirect
+call, even when the next operation only prints the string. The lowering needs a way to
+determine the cleanup obligation on each invocation. Keep both calls in one memory fixture
+that prints `hi` then `42` and destroys only the allocated result.
+[Ownership check](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/OwnershipAnalyzer.scala) ·
+[Existing mixed-return regression](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/CallStageOwnershipTests.scala)
+
+**What does a consuming by-name parameter own?** A wrapper around `int_to_str n` borrows
+caller-local `n` and produces a fresh owned string on every invocation. Copying the
+source parameter's `consuming` flag onto the generated formal would require the caller to
+transfer the wrapper itself. Specify the wrapper's lifetime at call entry and the ownership
+required of each result when used. Test two consuming reads of `int_to_str n` and rejection
+of even one attempted transfer from a wrapper that borrows a bound string.
+[Argument ownership analysis](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/OwnershipAnalyzer.scala)
+
+Two related cases make the lifetime rules observable.
+
+- Under the retained borrowed-return restriction, binding `s = to_str 42` before calling
+  `inspect s` changes the outcome. The wrapper would have to return its borrow of `s` before
+  `println` could use it. Document and test this rejection alongside the direct allocation.
+- If an early by-name argument reads `text.length` and a later eager argument consumes the
+  same `text`, the wrapper would retain a borrow after the move. Require a source diagnostic.
+  Computing the length before the call provides a valid control.
+  [Related argument-lifetime tests](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/LambdaLiteralBorrowingTests.scala)
+
+### Tail-recursive callers
+
+**How should a loop pass a synchronous wrapper to `and`?** In `build_vertical_wall`,
+the right operand `wx < width` captures two locals. With default tail-call optimization,
+the loop validator rejects an inline capturing lambda with `NonLocalLoopBorrowClosure`.
+The recursive call passes ordinary values. The validator already permits a named
+iteration-local borrow closure as a synchronous call argument. Choose a lowering for
+this case and run the existing `astar2` smoke fixture in Stage 1.
+[Smoke program](../../tests/smoke/astar2.mml) ·
+[Loop validator](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/codegen/emitter/FunctionEmitter.scala)
+
+**How should `while` forward its predicate and body into the next iteration?** Wrapping
+each bare parameter again creates a closure that captures the incoming thunk. Passing even
+a named wrapper across the loop's back edge triggers `EscapingLoopBorrowClosure`, because
+the next iteration can reuse its storage. Options include forwarding the original thunk
+when equivalent, or retaining ordinary recursion for that call. Exercise the bounded
+fixture with default tail-call optimization. Zero iterations must evaluate only the predicate.
+Two must evaluate predicate, body, predicate, body, predicate. Give the fixture an
+independent bound so a cached true predicate cannot hang it.
+[Back-edge regression](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/codegen/ClosureCodegenTest.scala)
+
+### Callable types, lowering, and editor behavior
+
+- **Generic functions.** Where does elaboration run relative to specialization?
+  `FnMonomorphizer` creates executable instances and retains checked templates for tooling.
+  The existing pipeline refreshes captures on concrete members before partial-application
+  elaboration. A candidate insertion point is immediately before that refresh. Verify a
+  generic higher-order call and check that the template retains its source signature while
+  its executable instance has the lowered signature.
+  [Semantic pipeline](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/compiler/SemanticStage.scala)
+- **Callback compatibility.** Can a by-name function be assigned to an eager function
+  type, or vice versa? For example, an eager caller of `f: Bool -> Bool` supplies a
+  Boolean, whereas a lowered by-name target expects a closure. Choose rejection or an
+  explicit adaptation rule in each direction. Apply it to aliases, type comparison,
+  generic inference, and the keys that determine whether a specialization can be reused.
+  [Type compatibility](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/TypeCompatibility.scala) ·
+  [Generic inference](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/GenericInference.scala) ·
+  [Specialization](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/FnMonomorphizer.scala)
+- **Protocol instances.** Does an instance inherit the evaluation mode from its protocol
+  or have to repeat the marker? Protocol selection and instance checking construct
+  signatures separately. Test both directions of disagreement and a matching instance
+  whose unused parameter skips an observable effect.
+  [Protocol selection](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ProtocolSelection.scala) ·
+  [Instance checking](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ProtocolChecker.scala)
+- **Marker syntax.** Which order combines `=>` and the consuming marker `~`? Specify the
+  accepted spelling and diagnostic for the other order. Parse, print, and reparse
+  `Int -> => (Unit -> Bool) -> Bool` to verify that the marker stays on the second outer
+  parameter. The declaration and arrow-type grammars need separate coverage.
+  [Declaration parser](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/parser/members.scala) ·
+  [Arrow-type parser](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/parser/types.scala)
+- **Editor queries.** How will tooling recover the source type after elaboration? Hover
+  and semantic tokens read the final parameter type. Retaining the source span alone can
+  display a by-name Boolean as `Unit -> Bool` and highlight it as a function. Check hover
+  and token classification at both the declaration and a use of the parameter.
+  [Hover lookup](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/lsp/AstLookup.scala) ·
+  [Semantic tokens](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/lsp/SemanticTokens.scala)
+
+### Acceptance checks
+
+- **Boolean evaluation and grouping.** Trace both operands. For each operator and each
+  deciding left value, assert the Boolean result and the exact trace. Expect left alone when
+  short-circuited and left then right otherwise. This catches duplicated left-side effects.
+  Both groupings of repeated `and` can produce the same trace, so assert left associativity
+  on the rewritten tree as the existing repeated-`or` test does.
+  [Operator grouping tests](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/AlphaOpTests.scala)
+- **Shadowed parameter identity.** Inspect the result of by-name elaboration before
+  partial-application elaboration. A nested read of outer by-name `p` must apply its
+  resolved ID to `()` at the source use span. A same-named eager parameter in a sibling
+  lambda must remain a plain reference to its own ID. Checking only for the absence of
+  by-name markers would miss an erroneous invocation.
+  [Existing resolved-ID assertions](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/PartialApplicationElaboratorTests.scala)
+
+### Scope of the recorded signoff
+
+The squash-delivery entry in [Signoff](#signoff) names `dev-2026-03-21-lambdas` and
+applies only to the historical document update. The task branch has `main` as its
+parent. Label the older entry as historical when reconciling signoff. Stage 1 implementation
+approval remains pending.
