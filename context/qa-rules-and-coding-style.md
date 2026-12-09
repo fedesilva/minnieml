@@ -141,6 +141,13 @@ Prefer a short, sufficient explanation. Do not invent a rationale or expand a co
 design essay. Trivial declarations whose names and types already explain their role need no
 additional comment. A replacement comment must pass the same checks as the original.
 
+Apply this to private types and helpers too. For a type, explain what its fields represent
+together and how it differs from similar types. For a transformation, identify the input,
+the result, what it preserves, and any failure or recovery behavior callers rely on.
+Explain ordering constraints where the decision is made. Use concrete nouns and direct verbs.
+Remove filler, inflated claims, and conversational asides. Preserve the conditions and
+uncertainty that affect the contract.
+
 For example, this comment introduces a special property without explaining the type's purpose:
 
 ```scala
@@ -282,9 +289,11 @@ passing tests and formatting checks do not establish a coherent design.
   they represent. Use established domain terminology consistently.
 - Distinct abstractions need clear, distinct roles, reflected in their names. When names
   appear interchangeable, check whether the model needs a clearer distinction or simplification.
-- Place each declaration with the domain concept that owns it. A current dependency or first
-  caller is insufficient justification for choosing its home. Check the responsibilities
-  and dependency direction of the containing file and module.
+- Place each declaration with the domain concept that owns it. When introducing, moving,
+  or changing a type, including a private type, identify the concept it represents and
+  the module responsible for its contract. Justify the choice of file and module by tracing
+  who constructs the value, who enforces its invariants, and who consumes it. The first
+  caller alone cannot establish ownership.
 - Keep details specific to one owner local to that owner. Put shared concepts in a location
   whose responsibility explains the sharing; avoid miscellaneous utility containers.
 - Review names and placement at both declarations and use sites. Report misleading names,
@@ -293,6 +302,15 @@ passing tests and formatting checks do not establish a coherent design.
 
 For example, a constraint on a type variable belongs with the type model even when its only
 supported requirement is a protocol reference. The reference's declaration belongs with protocols.
+
+Before adding or extending a dependency across modules or compiler phases, trace which side
+would have to change if the representation changed. Share a type when both sides rely on a
+contract owned at that boundary. When the representation belongs to one side, convert there.
+For example, a change to LLVM layout should affect the emitter and its ABI handling without
+forcing a change to the semantic representation of a language type. Similar fields and
+existing imports alone cannot justify either sharing a type or introducing a duplicate.
+Keep LLVM emission, native ABI packing, filesystem and process operations, and LSP protocol
+details in the modules that implement those interfaces.
 
 ## Design code
 
@@ -310,10 +328,20 @@ the approved scope, stop, explain the proposed extension, and seek approval befo
 
 ## Design and review expectations
 
-Require each boundary to earn its existence through a protected invariant, clear ownership,
-reuse, or a real dependency boundary. Judge simplicity by reader effort: domain APIs and
-named records should expose intent without compressed cleverness or mechanical repetition.
-Keep immutable state threading and accumulated errors visible through compiler transformations.
+Choose the smallest module or abstraction that owns a responsibility, protects an invariant,
+isolates a dependency, supports actual reuse, or lets a test exercise a meaningful boundary.
+A pass-through trait or wrapper should have one of those purposes. Extract repeated logic
+when the uses express the same operation and should change together. Keep independently
+evolving rules separate even when their implementations currently look alike.
+
+Judge simplicity by the effort required to follow the code. Write each compiler phase so
+a reader can follow its transformation in order from the entry point. For example,
+resolving operands, checking constraints, and building
+the result should be recognizable steps. Name intermediate results and use named records
+when a fold carries several pieces of meaningful state. Factor out repeated traversal or
+reconstruction while keeping evaluation order, state changes, and error accumulation visible
+at the call site. Use the phase's input and output contracts to decide what belongs there.
+Place operations shared by independently scheduled phases with the concept they both use.
 
 Review compiler phase contracts, type and symbol resolution, ownership transfers, evaluation
 order, and ABI boundaries against their authoritative designs. Distinguish semantic assertions,

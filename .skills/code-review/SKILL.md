@@ -18,7 +18,10 @@ Read `AGENTS.md`, `context/coding-rules.md`,
 For compiler changes, include `docs/design/compiler-design.md`; for language
 or ownership changes, also include `docs/language-reference.md` and
 `docs/memory-model.md`. Load only directly relevant designs and task records.
-These repository rules govern the review.
+The Author sets the scope. Repository guidance defines module responsibilities, language
+contracts, conventions, and verification tools. This skill defines the review method and
+the evidence required for a decision. State any mandatory repository constraint that
+limits a review step.
 
 ## Top-level orchestration
 
@@ -26,6 +29,10 @@ The top-level agent owns scope, builds the primary review packet, and dispatches
 one new reviewer with no inherited conversation history. Spawn it with
 `fork_turns: "none"`. Do not perform the primary review in the top-level agent
 or reuse a reviewer from earlier work.
+
+Pin the reviewed commits or capture the staged and unstaged diffs and the contents of
+in-scope untracked files. If the work changes before reporting, identify which evidence
+depends on it and re-review the affected scope before presenting results as current.
 
 The primary reviewer must not read or invoke this skill. Give it a
 self-contained, source-derived packet containing:
@@ -40,11 +47,15 @@ self-contained, source-derived packet containing:
   technical evidence that is not available in the working tree;
 - the full **Primary Reviewer Protocol** below.
 
+Include the division of responsibilities above, the review's execution constraints, and
+the fallback rule below. The top-level agent obtains any required fallback approval.
+
 Copy the full Primary Reviewer Protocol into the packet without summarizing or omitting
 requirements. Before reporting completion, the top-level agent checks actual reviewer and
 verifier results against the protocol: the primary review and each dedicated check completed,
 the required reviewers were separate and fresh, and every reported finding was independently
-confirmed. A dispatched agent or a promise to perform a check is not a completed result.
+confirmed. Approve the disposition of every candidate under **Decide each candidate**.
+A dispatched agent or a promise to perform a check is not a completed result.
 Report missing work as incomplete and identify any explicitly approved fallback.
 
 Tell the reviewer to read every supplied rule and technical source directly.
@@ -103,8 +114,9 @@ necessary.
 ## Primary Reviewer Protocol
 
 The primary reviewer executes this protocol from the review packet. It owns the
-review and launches the independent claim verifiers. It must not read or invoke
-the code-review skill.
+correctness and design review, including type placement and module ownership. It
+synthesizes candidates from the four dedicated checks and launches the independent
+claim verifiers. It must not read or invoke the code-review skill.
 
 ## Pass the review purpose to every agent
 
@@ -160,8 +172,8 @@ agent was also blocked.
 
 1. Read `AGENTS.md` and every instruction file that applies to the changed
    paths.
-2. Use the scope named by the author. Otherwise review all current uncommitted
-   changes, including staged, unstaged, and untracked files.
+2. Review the exact scope and revision supplied in the packet. For a local review,
+   the default scope is all staged, unstaged, and untracked changes.
 3. Read the approved task or design only when it is part of the current focus.
    Do not load unrelated backlog context.
 4. Inspect the complete diff, then read enough callers, callees, types, tests,
@@ -210,6 +222,10 @@ does not waive a check. If agents cannot be launched, return to the top-level ag
 explicit fallback approval required above. For changes without applicable code or tests,
 the assigned reviewer must still inspect the scope and explain why its check is not applicable.
 
+Return supported readability candidates even when the correction is minor. Identify the
+extra work a reader must do and the smallest change that would remove it. Group repeated
+instances when the same claim and correction cover them. The top-level agent sets priority.
+
 Each reviewer returns candidates or explicitly reports no actionable findings, with coverage
 and evidence limits. The primary reviewer owns synthesis and sends each atomic candidate to
 a separate fresh verifier under **Verify every claim independently**. A dedicated reviewer
@@ -240,20 +256,10 @@ checks to proposed replacements as well; smoother wording is insufficient. Repor
 clarity, and evidence coverage and any gaps without requiring a report entry for every passing
 comment. Findings still follow independent verification below.
 
-Evaluate each comment and docstring within the approved scope:
-
-- Read it beside the declaration or statements it documents. Check its accuracy against the
-  implementation and relevant callers, but judge whether it helps a reader at this location.
-- Require a standalone explanation of the local contract, invariant, or reason. Flag comments
-  that assume the reader came from a particular caller or knows the implementation plan or
-  change history. Keep reasons for a caller's policy at that caller.
-- Check whether it adds information. Flag narration of obvious names or statements, irrelevant
-  background, and explanations placed away from the code whose decision they justify.
-- Humanize the prose: use concrete nouns, direct verbs, and natural sentences. Remove filler,
-  inflated claims, canned contrasts, and conversational residue. Preserve technical terms,
-  conditions, and uncertainty that matter; do not invent a rationale or add personality at the
-  expense of precision. Use the `humanizer` skill when available; these criteria still apply
-  when it is unavailable.
+Read each comment and docstring at the declaration or statement it documents. Apply the
+[comment rules and examples](../../context/qa-rules-and-coding-style.md#9-comments) there,
+including the guidance about caller-specific policy. Use the `humanizer` skill when
+available for the wording pass. Check proposed wording against the same contract.
 
 Return findings with the specific reading problem and a suggested rewrite, relocation, or
 deletion. Humanizing applies to comments and docstrings, not identifiers or executable code.
@@ -299,104 +305,35 @@ boundaries, and failures that appear successful.
 Do not excuse a correctness problem because the code is attractive. Do not
 invent a bug because the code is unfamiliar.
 
-### Modular, but never ceremonial
+### Justify type placement and module ownership
 
-Require each module, trait, type, and abstraction to earn its existence through
-clear ownership, a protected invariant, a real dependency boundary, reuse, or
-a useful test seam.
+Apply [Names and Placement](../../context/qa-rules-and-coding-style.md#11-names-and-placement)
+to every type introduced, moved, or changed in scope, including private types. In the
+primary review evidence, identify each type, its contract owner, and the source evidence
+that justifies or challenges its file and module. Types with the same owner and contract
+may share a rationale.
 
-Flag mixed responsibilities, leaking implementation details, reversed
-dependencies, distant knowledge, and monoliths that hide several concepts in
-one place. Also flag wrapper layers, pass-through traits, speculative extension
-points, and module splits that add navigation without removing coupling.
+For each new or extended cross-module or cross-phase dependency, trace the relevant imports,
+signatures, stored fields, or build dependencies. Identify which consumers would have to
+change if the representation changed. For a challenged placement, show the cost introduced
+or extended by the diff and the smallest correction that restores the boundary.
 
-Seek the smallest sufficient boundary. Neither a blob nor a layer cake.
+### Review abstractions and readability
 
-### Lean and humane
-
-Judge simplicity by the mental work required of the reader, not by line count.
-Prefer code that an experienced, tired human can scan without decoding.
-
-Read the spacing as paragraphs in prose: related statements form one thought, and blank
-lines separate thoughts or substantial case alternatives. Very small sequences of simple
-cases can stay compact. Apply the vertical-spacing guidance in the QA rules with judgment;
-do not demand blank lines mechanically at every syntactic boundary.
-
-Favor:
-
-- domain words and APIs that read like the intent;
-- straight, visible control flow;
-- well-named intermediate values that expose the reasoning;
-- small conceptual units with obvious responsibilities;
-- comments that explain invariants, constraints, and reasons.
-
-A compiler phase should read like its transformation: resolve operands, check
-constraints, construct the result. Keep traversal and reconstruction plumbing
-behind meaningful names while leaving ordering and error flow visible.
-
-Reject both compressed cleverness and reams of mechanical repetition. Look for
-a small, fluent vocabulary that moves boilerplate behind one honest name while
-leaving the call site readable. Remove repetition only when a real shared
-concept exists; do not abstract incidental textual similarity.
-
-Flag dense expression puzzles, gratuitous type machinery, nested conditions,
-clever one-liners, repeated plumbing, copy-pasted state handling, and comments
-that narrate obvious statements. Do not demand verbosity, arbitrary function
-size limits, or abstraction for its own sake.
+Apply the [design criteria](../../context/qa-rules-and-coding-style.md#design-and-review-expectations)
+and [vertical spacing rules](../../context/qa-rules-and-coding-style.md#10-vertical-spacing).
+Trace a changed operation from its call site. For a proposed simplification, identify the
+extra branch, navigation, or repeated reasoning a reader has to follow and what the
+correction would remove. For a proposed extraction, establish which uses should change
+together and check that their ordering and error behavior survive the extraction.
 
 ### Documentation for a tired maintainer
 
-Assume an experienced reader whose attention is limited. Humane code makes purpose, contracts,
-and important decisions accessible without requiring the reader to reconstruct them from bodies
-and callers. Explain the local meaning of an operation, not elementary programming concepts.
-
-Read section 9 of `context/qa-rules-and-coding-style.md`, including its negative and positive examples.
-Inspect documentation coverage across the approved scope, including private types and helpers;
-a whole-file pass includes undocumented declarations, not only existing comments or changed lines.
-Check whether the reader can understand:
-
-- what each nontrivial type represents, why its fields belong together, and how it differs from
-  similar representations;
-- what each nontrivial operation accomplishes, its relevant preconditions and results, and its
-  failure or recovery contract;
-- what phase-specific terms mean here: for a lowering operation, which representation becomes
-  which, what is preserved, and what remains for later phases;
-- why non-obvious choices, ordering constraints, and invariants are necessary.
-
-Flag missing explanations when these questions require reconstructing intent from implementation.
-Being able to trace the code or find a test does not by itself make the documentation adequate;
-that trace establishes what the explanation should say. Do not pass substantially undocumented
-code merely because the few existing comments are accurate. State the missing explanation and
-the specific reader effort it would remove; verifiers must assess that burden rather than require
-a correctness bug.
-
-Keep the remedy proportionate. A precise sentence can establish a helper's role; use an example
-when it clarifies a transformation or distinction. Names can suffice for trivial operations.
-Reject comments that merely paraphrase statements, generic tutorials, and verbosity without added
-meaning. Documentation complements clear structure; it does not excuse obscure code.
-
-### Scala and functional design
-
-Apply `context/qa-rules-and-coding-style.md` and `context/coding-rules.md`
-as the source of truth. Preserve immutable state threading, explicit context,
-Cats Option/Either conventions, exhaustive matching, and accumulated compiler
-errors. Keep unavoidable mutation at documented boundaries.
-
-A fold is not automatically readable because it is functional. Prefer named
-records over positional tuples for meaningful state, and named transformation
-steps over dense nested combinators. Reject speculative type machinery and
-pass-through abstractions as readily as hidden mutation.
-
-### Keep machinery out of the way
-
-Keep LLVM text emission, native ABI packing, filesystem/process operations,
-and LSP protocol details behind the smallest honest boundary. Semantic code
-should describe language rules without depending on emitter naming conventions
-or target representation details that belong elsewhere.
-
-Check that each compiler phase has an identifiable responsibility and explicit
-input/output invariants. Shared phase logic belongs in a shared module rather
-than making one phase serve as several separately scheduled transformations.
+Apply [section 9 and its examples](../../context/qa-rules-and-coding-style.md#9-comments)
+across the approved scope. A whole-file review includes undocumented declarations and
+private helpers. Identify any contract or decision a reader has to reconstruct from bodies
+and callers. State what the missing explanation would let the reader understand at the
+declaration. Verifiers assess that reading burden even when the implementation is correct.
 
 ### Preserve compiler and runtime contracts
 
@@ -486,7 +423,8 @@ them:
 3. Run verifiers in parallel when capacity permits and in waves otherwise.
    Preserve the one-agent-per-claim rule.
 4. Give each verifier the repository root, exact review scope, the single
-   claim, changed lines, explicit purpose statement, and paths to the applicable
+   claim, its category and criterion (the invariant, ownership boundary, or concrete
+   cost at issue), changed lines, explicit purpose statement, and paths to the applicable
    rules and technical sources. Require it to read those sources directly.
 5. Give the verifier all verification instructions directly in the packet.
    The verifier must not read or invoke the code-review skill.
@@ -500,21 +438,43 @@ them:
 7. Keep verification read-only. Allow focused commands, tests, disassembly, or
    minimal experiments when they can settle the claim without changing the
    reviewed work.
-8. Require a verdict of `confirmed`, `rejected`, or `unresolved`, with the
-   execution trace or evidence behind it.
+8. Require a verdict of `confirmed`, `rejected`, or `unresolved`. Have the verifier
+   identify the exact claim evaluated, cite direct source or execution evidence, and
+   explain how it bears on the stated criterion. To reject a type-placement claim,
+   establish why the module owns the contract or why the claimed coupling cost does
+   not arise. Passing tests and nearby precedent alone cannot settle that question.
 
-Return a finding only when its verifier confirms it. Drop rejected claims and
-withhold unresolved claims entirely. The report may say that verification was
-inconclusive, but must not disclose the unverified claim. Outside the explicitly
-approved unavailable-subagent fallback, report the review as blocked if an
-independent verifier cannot be spawned for every claim.
+### Decide each candidate
+
+The primary reviewer returns a compact record for every candidate, including proposed
+rejections. Give the exact claim and criterion, relevant source excerpts or execution
+evidence, material counterevidence, the verifier's verdict, and the proposed disposition
+with its reason. In the approved fallback, identify the direct checks and the missing
+independence in the record.
+
+The top-level agent checks each record for relevance, sufficiency, and consistency.
+Approve a rejection only when the evidence answers the original claim, refutes the
+alleged violation or cost, and accounts for what the change introduced or extended.
+Architectural and readability claims can stand on demonstrated maintenance costs.
+
+If a record cannot support a decision, keep the candidate unresolved and send the
+specific unanswered question back to the reviewer. The reviewer gathers the missing
+evidence or dispatches a fresh verifier with the exact claim, criterion, and sources.
+Withhold prior verdicts from fresh verifiers. Retry only to resolve an evidence gap.
+The top-level agent audits the record and leaves source investigation to the reviewers,
+except under the explicitly approved fallback.
+
+Report confirmed findings after the top-level agent approves their disposition. Drop
+approved rejections. Withhold unresolved claims from the user-facing report and identify
+the affected check as incomplete. Outside the approved fallback, a required verifier
+that cannot be launched blocks the review.
 
 ## Report
 
 Put findings first, ordered by severity. For each finding include:
 
 - severity and confidence;
-- file and line;
+- a navigable link to the reviewed file and line;
 - the violated invariant, concrete failure, or exact source of unnecessary
   cognitive or machine cost;
 - the execution trace or evidence that establishes it;
@@ -529,10 +489,17 @@ evidence checks.
 Label proven bugs separately from design, readability, performance, and test
 findings. Do not dilute material issues with taste-only nitpicks.
 
-Report the completion and result of each mandatory dedicated check: code style and QA,
-test quality, human readability, and code documentation. Identify missing checks and approved
+Carry every confirmed readability finding to the top-level agent. Report in-scope
+findings even when correction is low priority. If several instances appear under one
+finding, identify the record that covers them. Give the coordinator an explicit reason
+for any proposed omission and distinguish confidence from priority.
+
+Summarize the primary review's design assessment using the type placements, module
+boundaries, and dependencies inspected. For each mandatory dedicated check (code style
+and QA, test quality, human readability, and code documentation), report completion,
+result, coverage, and evidence limits. Identify missing checks and approved
 fallbacks explicitly; do not summarize partial coverage as a clean review.
 
-If no actionable findings remain, say so explicitly. Then state residual risks,
+If coverage is complete and no actionable findings remain, say so explicitly. State residual risks,
 verification gaps, and which conclusions still depend on target execution or
 measurement.
