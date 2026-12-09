@@ -7,6 +7,7 @@
 - **Created:** 2026-09-10
 - **Target Branch:** dev/by-name-arguments
 - **Parent Branch:** main (Git Town parent verified)
+- **Required dependency:** [Allow globals at owning boundaries without cloning](global-owning-boundaries.md).
 - **External Reference (optional):** none
 
 ## Execution Checklist
@@ -135,10 +136,15 @@ restrictions for this implementation; broader borrowed-return support is outside
 Consuming captures must obey existing callable consumption rules, including rejection of
 invalid repeated consumption.
 
-A single by-name parameter can receive a static string from one caller and a freshly
-allocated string from another. Given `fn inspect(=> p: String): Unit = println p;;`,
-both `inspect "hi"` and `inspect (to_str 42)` must work in the same program.
-Printing borrows either string. After printing, only the allocated string needs cleanup.
+Each invocation of a generated wrapper must carry the ownership mode of its result
+through to the code that uses or cleans up that value. This applies the globals
+proposal's [rule for borrowing a returned String](global-owning-boundaries.md#requirement-for-borrowing-a-returned-string).
+
+Given `fn inspect(=> p: String): Unit = println p;;` and a module-level
+`let greeting = "hello";`, the same program must accept `inspect "hi"`, `inspect greeting`,
+and `inspect (to_str 42)`. The first two calls print directly from static storage and leave
+`greeting` available for later use. Each read of `to_str 42` produces a fresh string
+that must be released exactly once after printing.
 
 See the [lambda reference](../../docs/language-reference.md#lambda-expressions) and
 [memory model](../../docs/memory-model.md#closures).
@@ -165,6 +171,7 @@ Implementation steps:
 3. Add the post-type-checking elaboration pass. Rewrite by resolved identity, including nested
    references and function-valued callees; preserve shadowing and source origins. Rebuild
    generated captures, IDs, types, and indexes before partial-application processing.
+   Preserve result ownership through each generated wrapper call for ownership analysis.
 4. Replace the eager Boolean templates injected by `StandardOperators.scala` with ordinary
    conditional definitions using a by-name right operand. Keep the `prelude.mml` reference
    transcription aligned. Preserve operator precedence and associativity.
@@ -186,8 +193,10 @@ be described as a completed compiler handoff; a compiler handoff runs the requir
 4. Add a bounded recursive `while` fixture with a by-name `Bool` predicate and a by-name
    `Unit` body. Verify the predicate is reevaluated and the body runs once per iteration.
 5. Test fresh heap results, borrowed-return rejection, function values with consuming captures, escaping borrows,
-   and invalid repeated consumption. Run the two `inspect` calls above in one fixture,
-   assert that it prints `hi` then `42`, and check for invalid frees and leaks with the memory harness.
+   and invalid repeated consumption. Run the three `inspect` calls above in one fixture and
+   assert that it prints `hi`, `hello`, and `42` in order. Check that the literal and global
+   paths print without cloning and that only the fresh result receives cleanup. Use the
+   memory harness to check for invalid frees and leaks.
    Run applicable fixtures with sanitizer coverage.
 6. Validate that no unlowered by-name contract reaches closure-memory generation or codegen,
    while invalid source programs retain useful diagnostics rather than causing phase crashes.
@@ -248,13 +257,13 @@ Stage 1 implementation approval, verification, and feature signoff are pending.
 
 ### Ownership of the wrapper and its result
 
-**How does `inspect` know which result to destroy?** In the required pair of calls,
-`inspect "hi"` and `inspect (to_str 42)`, both wrappers reach the same parameter.
-At `p ()`, one possible target returns a static string and the other returns an owned
-allocation. The ownership analyzer reports `ResultOwnershipMismatch` for such an indirect
-call, even when the next operation only prints the string. The lowering needs a way to
-determine the cleanup obligation on each invocation. Keep both calls in one memory fixture
-that prints `hi` then `42` and destroys only the allocated result.
+**Current compiler limitation.** In the
+[three-call fixture](#ownership-and-lifetime), all three wrappers reach the same parameter.
+At `p ()`, two possible targets return static storage and the third returns an owned
+allocation. The ownership analyzer reports `ResultOwnershipMismatch` for an indirect call
+with these differing result contracts, even when the next operation only prints the string.
+Implementing the agreed ownership rule requires the analyzer to use the mode carried
+through `p ()` when it determines cleanup.
 [Ownership check](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/OwnershipAnalyzer.scala) ·
 [Existing mixed-return regression](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/CallStageOwnershipTests.scala)
 

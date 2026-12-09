@@ -55,6 +55,22 @@ from operations that require ownership. These are proposed changes, not current 
 
 ## Design direction
 
+For a borrowed result, the compiler must preserve the ownership information needed
+for cleanup across the call. Representation is deferred. Options include a compiler-side
+map and metadata attached where the information is needed.
+
+### Requirement for borrowing a returned String
+
+When a caller borrows a returned `String`, it must be able to use a literal or a
+global-backed result directly. Neither result requires a clone or caller cleanup, and
+the global remains valid after the borrow. If the call produces a fresh owned string,
+the caller must release it exactly once after its last use. This requirement also applies
+when all three results can reach the same indirect call. Each invocation carries the
+cleanup obligation of the result it actually produces.
+
+The [by-name arguments task](by-name-arguments.md#ownership-and-lifetime) depends on
+this requirement for reads of a by-name `String` passed to `println`.
+
 ### Retention and destruction are separate permissions
 
 A consuming parameter may accept owned or global-backed storage. Both can be retained or
