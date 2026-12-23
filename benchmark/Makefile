@@ -15,6 +15,7 @@ endif
 # MML optimization level: 3 on all platforms.
 # Override with the MML_OPT env var or `make MML_OPT=...`.
 MML_OPT ?= 3
+# mmlc names IR after the module, so each MML build writes to $(BUILDDIR)/<binary name>.
 BUILDDIR = build
 RESULTSDIR = results/$(shell date +%Y-%m-%d)
 
@@ -83,10 +84,10 @@ $(BINDIR)/fizzbuzz-buffered-rs: fizzbuzz-buffered.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/fizzbuzz-mml: fizzbuzz.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/fizzbuzz-buffered-mml: fizzbuzz-buffered.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Ackermann
 $(BINDIR)/ackermann-c: ackermann.c | $(BINDIR)
@@ -105,7 +106,7 @@ $(BINDIR)/ackermann-rs: ackermann.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/ackermann-mml: ackermann.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Sieve
 $(BINDIR)/Sieve.class: Sieve.java | $(BINDIR)
@@ -127,10 +128,10 @@ $(BINDIR)/sieve-rs: sieve.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/sieve-mml: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/sieve-safe-mml: sieve-safe.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Self benchmark binaries (MML with various opt/TCO knobs)
 SELF_SIEVE_BINARIES = \
@@ -170,28 +171,28 @@ bench-mml: mml
 	$(PYTHON) ../scripts/ci/benchmark.py "$(RESULTSDIR)" $(MML_BINARIES)
 
 $(BINDIR)/sieve-mml-O0-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
 $(BINDIR)/sieve-mml-O0-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
 
 $(BINDIR)/sieve-mml-O1-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
 
 $(BINDIR)/sieve-mml-O1-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/sieve-mml-O2-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
 $(BINDIR)/sieve-mml-O2-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
 
 $(BINDIR)/sieve-mml-O3-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
 
 $(BINDIR)/sieve-mml-O3-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 # Quicksort
 $(BINDIR)/Quicksort.class: Quicksort.java | $(BINDIR)
@@ -213,10 +214,10 @@ $(BINDIR)/quicksort-rs: quicksort.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/quicksort-mml: quicksort.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/quicksort-safe-mml: quicksort-safe.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Matrix Multiplication
 $(BINDIR)/Matmul.class: Matmul.java | $(BINDIR)
@@ -256,70 +257,70 @@ $(BINDIR)/matmul-opt-bce-go: matmul-opt-bce.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/matmul-mml: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/matmul-nested-mml: mat-mul-nested.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/matmul-safe-mml: mat-mul-safe.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 $(BINDIR)/matmul-opt-mml: mat-mul-opt.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT)  -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT)  -o $@ $<
 
 $(BINDIR)/matmul-opt-nested-mml: mat-mul-opt-nested.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT)  -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT)  -o $@ $<
 
 $(BINDIR)/matmul-opt-safe-mml: mat-mul-opt-safe.mml Makefile | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT)  -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT)  -o $@ $<
 
 $(BINDIR)/matmul-mml-O0-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
 $(BINDIR)/matmul-mml-O0-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-mml-O1-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
 
 $(BINDIR)/matmul-mml-O1-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-mml-O2-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
 $(BINDIR)/matmul-mml-O2-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-mml-O3-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
 
 $(BINDIR)/matmul-mml-O3-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O0-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O0-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O0 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O1-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O1-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O1 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O2-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O2-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O2 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O3-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O3-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O3 --no-tco -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 # N-Queens
 $(BINDIR)/nqueens-c: nqueens.c | $(BINDIR)
@@ -332,7 +333,7 @@ $(BINDIR)/nqueens-rs: nqueens.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/nqueens-mml: nqueens.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Euclidean Extended GCD
 $(BINDIR)/euclidean-ext-c: euclidean-ext.c | $(BINDIR)
@@ -342,7 +343,7 @@ $(BINDIR)/euclidean-ext-rs: euclidean-ext.rs | $(BINDIR)
 	rustc -O -o $@ $<
 
 $(BINDIR)/euclidean-ext-mml: euclidean-ext.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR) -O$(MML_OPT) -o $@ $<
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
 # Benchmarks
 # Each run includes process startup. Java classes and native images are built before

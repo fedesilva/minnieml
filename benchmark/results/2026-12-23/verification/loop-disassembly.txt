@@ -1,0 +1,163 @@
+Apple M5 benchmark executables. Selected inner loops from
+llvm-objdump -d --no-show-raw-insn. Addresses are local to each executable.
+
+bin/matmul-opt-nested-mml
+Binary SHA-256: 4a7d3cec0096b0889bca1d549ca171a829fedd2a932ec7da0bb45bfdaa4e003f
+100000664: ldp     q1, q2, [x0, #-0x20]
+100000668: ldp     q3, q4, [x0], #0x40
+10000066c: ldp     q5, q6, [x17, #-0x20]
+100000670: ldp     q7, q16, [x17]
+100000674: mla.4s  v5, v1, v0[0]
+100000678: mla.4s  v6, v2, v0[0]
+10000067c: mla.4s  v7, v3, v0[0]
+100000680: mla.4s  v16, v4, v0[0]
+100000684: stp     q5, q6, [x17, #-0x20]
+100000688: stp     q7, q16, [x17], #0x40
+10000068c: subs    x1, x1, #0x10
+100000690: b.ne    0x100000664 <_matmuloptnested_main+0x12c>
+
+bin/matmul-safe-mml
+Binary SHA-256: 18ec7facbe72a307d130ae0d241887b4abef2a4d31469581889da9cc874db4a3
+100000678: cmp     x16, x3
+10000067c: b.eq    0x10000087c <_matmulsafe_main+0x344>
+100000680: cmp     w2, w8
+100000684: b.ge    0x100000864 <_matmulsafe_main+0x32c>
+100000688: ldr     w4, [x13, x3]
+10000068c: ldr     w5, [x20, x2, lsl #2]
+100000690: madd    w1, w5, w4, w1
+100000694: add     x3, x3, #0x4
+100000698: add     x2, x2, #0x1f4
+10000069c: cmp     x3, #0x7d0
+1000006a0: b.ne    0x100000678 <_matmulsafe_main+0x140>
+
+bin/sieve-mml
+Binary SHA-256: 1bce9f26e1e71796788b384a0a6a1e18c1eaf6b6762e5d003872b9ab76887901
+100000604: mov     x8, #0x0                ; =0
+100000608: mov     w9, #0x1                ; =1
+10000060c: str     w9, [x0, x8, lsl #2]
+100000610: add     x8, x8, #0x1
+100000614: cmp     x8, x20
+100000618: b.lo    0x10000060c <_sieve_main+0x84>
+
+bin/sieve-safe-mml
+Binary SHA-256: df4fe0e63c6e10e6a1b74f657345ed2454f06447d56086ae9e8cd0419853287e
+100000650: movi.4s v0, #0x1
+100000654: stp     q0, q0, [x10, #-0x20]
+100000658: stp     q0, q0, [x10], #0x40
+10000065c: adds    x9, x9, #0x10
+100000660: b.ne    0x100000654 <_sievesafe_main+0xcc>
+
+Unchecked column-wise matmul. Original suite binaries.
+
+bin/matmul-mml-O1-tco
+Binary SHA-256: 34c60029535e8ad5e451ee28dfd7c5353a667a051281893550a27c8b38c55e11
+10000064c: ldr     w4, [x2]
+100000650: ldp     w5, w6, [x3, #-0x8]
+100000654: madd    w0, w4, w5, w0
+100000658: ldr     w4, [x2, #0x7d0]
+10000065c: madd    w15, w4, w6, w15
+100000660: ldr     w4, [x2, #0xfa0]
+100000664: ldp     w5, w6, [x3], #0x10
+100000668: madd    w16, w4, w5, w16
+10000066c: ldr     w4, [x2, #0x1770]
+100000670: madd    w17, w4, w6, w17
+100000674: add     x2, x2, x11
+100000678: subs    x1, x1, #0x4
+10000067c: b.ne    0x10000064c <_matmul_main+0x114>
+100000680: add     w15, w15, w0
+100000684: add     w16, w17, w16
+100000688: add     w15, w16, w15
+
+bin/matmul-mml-O3-tco
+Binary SHA-256: 026554cc3cc759570d453098aed6bab1ed59e1c3ff6c6c761e13d4ef2e912bb6
+100000640: ldp     w1, w2, [x16, #-0x4]
+100000644: ldr     w3, [x17]
+100000648: ldr     w4, [x17, #0x7d0]
+10000064c: madd    w14, w3, w1, w14
+100000650: madd    w15, w4, w2, w15
+100000654: add     x17, x17, #0xfa0
+100000658: add     x16, x16, #0x8
+10000065c: subs    x0, x0, #0x2
+100000660: b.ne    0x100000640 <_matmul_main+0x108>
+100000664: add     w14, w15, w14
+
+bin/matmul-c
+Binary SHA-256: e7bace8709c699d819b8d3411c00691cb5c284f4bf75586116ffd870087ee819
+1000005ac: add     x1, x19, x16
+1000005b0: ldp     w2, w1, [x1, #-0x4]
+1000005b4: ldr     w3, [x17]
+1000005b8: ldr     w4, [x17, #0x7d0]
+1000005bc: madd    w14, w3, w2, w14
+1000005c0: madd    w15, w4, w1, w15
+1000005c4: add     x17, x17, #0xfa0
+1000005c8: add     x16, x16, #0x8
+1000005cc: subs    x0, x0, #0x2
+1000005d0: b.ne    0x1000005ac <_main+0xfc>
+1000005d4: add     w14, w15, w14
+
+bin/matmul-rs
+Binary SHA-256: f715c7934492a5b224e2fbd9dbed021cd3ac4d1808864f99a8df687d61d6dbec
+1000009f8: ldp     w1, w2, [x16, #-0x4]
+1000009fc: ldr     w3, [x17]
+100000a00: ldr     w4, [x17, #0x7d0]
+100000a04: madd    w14, w3, w1, w14
+100000a08: madd    w15, w4, w2, w15
+100000a0c: add     x17, x17, #0xfa0
+100000a10: add     x16, x16, #0x8
+100000a14: subs    x0, x0, #0x2
+100000a18: b.ne    0x1000009f8 <__RNvCslKexJZJvg6E_6matmul4main+0x124>
+100000a1c: add     w14, w15, w14
+
+Unchecked column-wise matmul. Verification rebuilds from benchmark/mat-mul.mml.
+Compiler stamp: 2026-11-20T17:58:34.001800Z-ae063f44
+Options: -O3 --cpu native -I --llvm-opt-arg=-force-vector-interleave=N
+Each rebuild printed "Trace Checksum: -286176".
+
+N=1
+Binary SHA-256: e2819b949a363cfd0ab8973e46e23ff85bbf4348ae06e50296da0d1548cc4f1d
+Inner loop and final reduction at 10000064c..100000688 match the O1 bytes above.
+
+N=4
+Binary SHA-256: aabb16279e693293f513b7606113873dc13464c97e63c92e23a87add7ace4d0d
+100000648: add     x1, x16, #0x7d0
+10000064c: add     x2, x16, #0xfa0
+100000650: ldr     q1, [x19, x0]
+100000654: add     x3, x16, x11
+100000658: ldr     s2, [x16]
+10000065c: ld1.s   { v2 }[1], [x1]
+100000660: ld1.s   { v2 }[2], [x2]
+100000664: ld1.s   { v2 }[3], [x3]
+100000668: mla.4s  v0, v2, v1
+10000066c: add     x0, x0, #0x10
+100000670: add     x16, x16, x12
+100000674: subs    x17, x17, #0x4
+100000678: b.ne    0x100000648 <_matmul_main+0x110>
+10000067c: addv.4s s0, v0
+
+N=8
+Binary SHA-256: 5909d13f57107f575c347f4092a9764a87b8d013f896a847691d97fb29763d07
+1000006b0: add     x30, x19, x28
+1000006b4: add     x8, x20, x27
+1000006b8: add     x9, x8, x13
+1000006bc: add     x12, x8, #0x7d0
+1000006c0: add     x21, x8, x14
+1000006c4: add     x11, x8, x15
+1000006c8: ldr     s2, [x8, #0x1f40]
+1000006cc: ld1.s   { v2 }[1], [x21]
+1000006d0: ld1.s   { v2 }[2], [x11]
+1000006d4: add     x11, x8, x16
+1000006d8: ld1.s   { v2 }[3], [x11]
+1000006dc: ldr     s3, [x8]
+1000006e0: ld1.s   { v3 }[1], [x12]
+1000006e4: add     x8, x8, #0xfa0
+1000006e8: ld1.s   { v3 }[2], [x8]
+1000006ec: ld1.s   { v3 }[3], [x9]
+1000006f0: ldp     q5, q4, [x30]
+1000006f4: mla.4s  v0, v2, v4
+1000006f8: mla.4s  v1, v3, v5
+1000006fc: add     x28, x28, #0x20
+100000700: add     x27, x27, x17
+100000704: subs    x26, x26, #0x8
+100000708: b.ne    0x1000006b0 <_matmul_main+0x178>
+10000070c: add.4s  v0, v1, v0
+100000710: addv.4s s0, v0

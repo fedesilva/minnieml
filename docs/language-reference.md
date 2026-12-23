@@ -881,10 +881,32 @@ Word  → Int8
 ```
 
 `Int` literals range from `-2147483648` to `2147483647`. Out-of-range literals
-produce diagnostics. Integer addition, subtraction, and multiplication wrap at 32 bits.
-Use `int_to_int64` and explicitly typed native arithmetic when a calculation needs 64 bits;
-`Int64` remains a distinct type. `SizeT`, pointers, and allocation byte counts retain the
-target's 64-bit width on supported targets.
+produce diagnostics.
+
+For `Int` addition and multiplication, the result must fit in that signed range.
+The compiler emits LLVM's no-signed-wrap flag (`nsw`). If a sum or product
+overflows, its result is *poison*. Poison propagates through arithmetic and
+comparisons. Using a poisoned condition to choose a branch, or a poisoned address
+to read or write memory, makes the program's behavior undefined.
+[LLVM poison semantics](https://llvm.org/docs/LangRef.html#poison-values)
+
+For example, when `b > 0`, the compiler can simplify `(a + b) < a` to
+`false`. Every sum that fits is greater than `a`. To detect overflow for
+positive `b`, check `a > 2147483647 - b` before adding.
+
+Subtraction and unary negation wrap modulo 2³². Subtracting one from
+`-2147483648` produces `2147483647`.
+
+Integer division (`/`) rounds toward zero. A nonzero remainder (`%`) has the
+sign of the dividend. For example, `(-7) / 3` gives `-2` and `(-7) % 3`
+gives `-1`. Both operations have undefined behavior if the divisor is zero
+or if the operands are `-2147483648` and `-1`, in that order.
+[LLVM signed division](https://llvm.org/docs/LangRef.html#sdiv-instruction) ·
+[LLVM signed remainder](https://llvm.org/docs/LangRef.html#srem-instruction)
+
+Use `int_to_int64` and explicitly typed native arithmetic when a calculation needs
+64 bits. `Int64` is a distinct type. `SizeT`, pointers, and allocation byte counts
+retain the target's 64-bit width on supported targets.
 
 Executable `main` may return `Unit`, `Int`/`Int32`, or `Int64`. Unit returns exit status 0;
 Int32 returns its value directly, and Int64 is truncated to the C entry point's 32-bit status.
@@ -1516,6 +1538,9 @@ The provisional `Num` protocol supplies arithmetic, comparison, and unary negati
 instances. Integer remainder, shifts, and unary plus remain separate Int-only operators.
 
 #### Integer arithmetic
+
+The [basic types section](#basic-types) describes overflow and the exceptional
+operands for integer division and remainder.
 
 | Operator | Type                | Prec | Assoc | Description            |
 | -------- | ------------------- | ---- | ----- | ---------------------- |

@@ -1,0 +1,336 @@
+[
+  {
+    "group": "sieve",
+    "command": "bin/sieve-c",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "bin/sieve-mml",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "bin/sieve-safe-mml",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "bin/sieve-rs",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "bin/sieve-go",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "java -cp bin Sieve",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve",
+    "command": "bin/sieve-java-native",
+    "stdout": "Primes found: 664579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-c",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-safe-c",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-mml",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-safe-mml",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-rs",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-go",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "java -cp bin Quicksort",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "quicksort",
+    "command": "bin/quicksort-java-native",
+    "stdout": "Median checksum: 32767\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-c",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-safe-c",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-c",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-restricted-c",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-nested-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-safe-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-nested-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-safe-mml",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-rs",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-rs",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-go",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-bce-go",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-go",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-opt-bce-go",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "matmul",
+    "command": "bin/matmul-java-native",
+    "stdout": "Trace Checksum: -286176\n",
+    "exit_code": 0
+  },
+  {
+    "group": "nqueens",
+    "command": "bin/nqueens-c",
+    "stdout": "Solutions: 14200\n",
+    "exit_code": 0
+  },
+  {
+    "group": "nqueens",
+    "command": "bin/nqueens-go",
+    "stdout": "Solutions for 12-queens: 14200\n",
+    "exit_code": 0
+  },
+  {
+    "group": "nqueens",
+    "command": "bin/nqueens-mml",
+    "stdout": "Solutions for 12-queens: 14200\n",
+    "exit_code": 0
+  },
+  {
+    "group": "nqueens",
+    "command": "bin/nqueens-rs",
+    "stdout": "Solutions for 12-queens: 14200\n",
+    "exit_code": 0
+  },
+  {
+    "group": "euclidean",
+    "command": "bin/euclidean-ext-c",
+    "stdout": "Checksum: 50024579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "euclidean",
+    "command": "bin/euclidean-ext-mml",
+    "stdout": "Checksum: 50024579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "euclidean",
+    "command": "bin/euclidean-ext-rs",
+    "stdout": "Checksum: 50024579\n",
+    "exit_code": 0
+  },
+  {
+    "group": "ackermann",
+    "command": "bin/ackermann-c",
+    "stdout": "ackermann(3, 10) = 8189\n",
+    "exit_code": 0
+  },
+  {
+    "group": "ackermann",
+    "command": "bin/ackermann-c-chacho",
+    "stdout": "ackermann(3, 10) = 8189\n",
+    "exit_code": 0
+  },
+  {
+    "group": "ackermann",
+    "command": "bin/ackermann-mml",
+    "stdout": "ackermann(3, 10) = 8189\n",
+    "exit_code": 0
+  },
+  {
+    "group": "ackermann",
+    "command": "bin/ackermann-rs",
+    "stdout": "ackermann(3, 10) = 8189\n",
+    "exit_code": 0
+  },
+  {
+    "group": "ackermann",
+    "command": "bin/ackermann-go",
+    "stdout": "ackermann(3, 10) = 8189\n",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-c",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-buffered-c",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-go",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-buffered-go",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-rs",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-buffered-rs",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-mml",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "fizzbuzz",
+    "command": "bin/fizzbuzz-buffered-mml",
+    "bytes": 68074073,
+    "lines": 10000000,
+    "sha256": "049663924ef63e4ac6dc67fb319745b8e2122bcb2e7231928c23d4c628962bf9",
+    "exit_code": 0
+  },
+  {
+    "group": "sieve-1m",
+    "command": "bin/sieve-mml 1000000",
+    "stdout": "Primes found: 78498\n",
+    "exit_code": 0
+  }
+]
