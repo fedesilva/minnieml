@@ -6,6 +6,26 @@ Do not read or act on them unless directed to do so explicitely.
 
 ## Notes
 
+* add tasks for 
+* Ptr 'T
+  * add to ownership tracker
+    * simple addition or lots of work?
+* Generic Structs?
+
+* remap roadmap
+  * refactor big semantic phases into sub packages
+    * and split into separate files
+  * modules
+    * inner modules
+    * multifile!
+  * by name
+  * arrays
+  * SimpSeq?
+
+
+
+
+
 * zed 
   * does not appear to color function values well
     * can't repro

@@ -23,6 +23,13 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 - **Current focus:** Specify range checks and boundary tests for both precisions.
   Panic on NaN, infinity or a truncated value outside the signed 32-bit range.
 
+### PAP ownership sample
+
+- **Tracker:** [Check the ownership claims in pap-ownership.mml](tasks/pap-ownership-sample.md)
+- **Status:** planned
+- **Current focus:** Verify which closures and partial applications can be reused and who
+  owns the string at each step.
+
 ### Intrinsic arrays
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)

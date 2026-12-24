@@ -6,28 +6,76 @@
 // Body layout and initial conditions from Christoph Bauer's C implementation
 // https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/nbody-gcc-1.html
 
+pub fn main(args: StringArray): Int =
+  let steps =
+    if ar_str_len args == 1 then str_to_int (ar_str_get args 0);
+    else -1;
+    ;
+  if steps < 0 then
+    println "Usage: nbody <nonnegative iteration count>";
+    1;
+  else
+    let bodies = ar_double_new size;
+    initialize bodies;
+    offset_momentum bodies 0 0.0D 0.0D 0.0D;
+
+    println (to_str_fixed (energy bodies 0 0.0D) 9);
+    simulate bodies steps;
+    println (to_str_fixed (energy bodies 0 0.0D) 9);
+    0;
+  ;
+;
+
 let pi = 3.141592653589793D;
 let solar_mass = 4.0D * pi * pi;
 let days_per_year = 365.24D;
 let dt = 0.01D;
 
-// i and j are offsets into consecutive groups of x, y, z, vx, vy, vz, mass.
+// Each body occupies seven consecutive doubles (x, y, z, vx, vy, vz, mass).
 let stride = 7;
 let size = 5 * stride;
 
-fn set_body(
-  bodies: DoubleArray, i: Int,
-  x: Double, y: Double, z: Double,
-  vx: Double, vy: Double, vz: Double,
-  mass: Double
-): Unit =
-  unsafe_ar_double_set bodies i x;
-  unsafe_ar_double_set bodies (i + 1) y;
-  unsafe_ar_double_set bodies (i + 2) z;
-  unsafe_ar_double_set bodies (i + 3) vx;
-  unsafe_ar_double_set bodies (i + 4) vy;
-  unsafe_ar_double_set bodies (i + 5) vz;
-  unsafe_ar_double_set bodies (i + 6) mass;
+// Update both velocities once per pair. Move the bodies only after all pairs
+// have used the positions from the start of the step.
+fn simulate(bodies: DoubleArray, steps: Int): Unit =
+  if steps > 0 then
+    advance_velocities bodies 0;
+    advance_positions bodies 0;
+    simulate bodies (steps - 1);
+  ;
+;
+
+fn energy(bodies: DoubleArray, i: Int, total: Double): Double =
+  if i < size then
+    let vx = unsafe_ar_double_get bodies (i + 3);
+    let vy = unsafe_ar_double_get bodies (i + 4);
+    let vz = unsafe_ar_double_get bodies (i + 5);
+    let mass = unsafe_ar_double_get bodies (i + 6);
+    let kinetic = 0.5D * mass * length_squared vx vy vz;
+    let next = pair_energy bodies i (i + stride) (total + kinetic);
+    energy bodies (i + stride) next;
+  else
+    total;
+  ;
+;
+
+// Set the Sun's velocity to cancel the planets' momentum. The Sun starts
+// at rest at index zero, so it contributes nothing to the initial sum.
+fn offset_momentum(bodies: DoubleArray, i: Int, px: Double, py: Double, pz: Double): Unit =
+  if i < size then
+    let mass = unsafe_ar_double_get bodies (i + 6);
+    offset_momentum
+      bodies
+      (i + stride)
+      (px + unsafe_ar_double_get bodies (i + 3) * mass)
+      (py + unsafe_ar_double_get bodies (i + 4) * mass)
+      (pz + unsafe_ar_double_get bodies (i + 5) * mass)
+    ;
+  else
+    unsafe_ar_double_set bodies 3 (-px / solar_mass);
+    unsafe_ar_double_set bodies 4 (-py / solar_mass);
+    unsafe_ar_double_set bodies 5 (-pz / solar_mass);
+  ;
 ;
 
 fn initialize(bodies: DoubleArray): Unit =
@@ -87,27 +135,27 @@ fn initialize(bodies: DoubleArray): Unit =
   ;
 ;
 
-// Set the Sun's velocity to cancel the planets' momentum. The Sun starts
-// at rest at index zero, so it contributes nothing to the initial sum.
-fn offset_momentum(bodies: DoubleArray, i: Int, px: Double, py: Double, pz: Double): Unit =
+fn advance_velocities(bodies: DoubleArray, i: Int): Unit =
   if i < size then
-    let mass = unsafe_ar_double_get bodies (i + 6);
-    offset_momentum
-      bodies
-      (i + stride)
-      (px + unsafe_ar_double_get bodies (i + 3) * mass)
-      (py + unsafe_ar_double_get bodies (i + 4) * mass)
-      (pz + unsafe_ar_double_get bodies (i + 5) * mass)
-    ;
-  else
-    unsafe_ar_double_set bodies 3 (-px / solar_mass);
-    unsafe_ar_double_set bodies 4 (-py / solar_mass);
-    unsafe_ar_double_set bodies 5 (-pz / solar_mass);
+    advance_pairs bodies i (i + stride);
+    advance_velocities bodies (i + stride);
   ;
 ;
 
-fn length_squared(x: Double, y: Double, z: Double): Double = x * x + y * y + z * z;;
+fn advance_positions(bodies: DoubleArray, i: Int): Unit =
+  if i < size then
+    let vx = unsafe_ar_double_get bodies (i + 3);
+    let vy = unsafe_ar_double_get bodies (i + 4);
+    let vz = unsafe_ar_double_get bodies (i + 5);
+    unsafe_ar_double_set bodies i (unsafe_ar_double_get bodies i + dt * vx);
+    unsafe_ar_double_set bodies (i + 1) (unsafe_ar_double_get bodies (i + 1) + dt * vy);
+    unsafe_ar_double_set bodies (i + 2) (unsafe_ar_double_get bodies (i + 2) + dt * vz);
+    advance_positions bodies (i + stride);
+  ;
+;
 
+// Update the velocities of the bodies at offsets i and j. Keep i fixed
+// and advance j by one stride to visit each later body once.
 fn advance_pairs(bodies: DoubleArray, i: Int, j: Int): Unit =
   if j < size then
     let dx = unsafe_ar_double_get bodies i - unsafe_ar_double_get bodies j;
@@ -130,36 +178,8 @@ fn advance_pairs(bodies: DoubleArray, i: Int, j: Int): Unit =
   ;
 ;
 
-fn advance_velocities(bodies: DoubleArray, i: Int): Unit =
-  if i < size then
-    advance_pairs bodies i (i + stride);
-    advance_velocities bodies (i + stride);
-  ;
-;
-
-fn advance_positions(bodies: DoubleArray, i: Int): Unit =
-  if i < size then
-    let vx = unsafe_ar_double_get bodies (i + 3);
-    let vy = unsafe_ar_double_get bodies (i + 4);
-    let vz = unsafe_ar_double_get bodies (i + 5);
-    unsafe_ar_double_set bodies i (unsafe_ar_double_get bodies i + dt * vx);
-    unsafe_ar_double_set bodies (i + 1) (unsafe_ar_double_get bodies (i + 1) + dt * vy);
-    unsafe_ar_double_set bodies (i + 2) (unsafe_ar_double_get bodies (i + 2) + dt * vz);
-    advance_positions bodies (i + stride);
-  ;
-;
-
-// Update both velocities once per pair. Move the bodies only after all pairs
-// have used the positions from the start of the step.
-fn simulate(bodies: DoubleArray, steps: Int): Unit =
-  if steps > 0 then
-    advance_velocities bodies 0;
-    advance_positions bodies 0;
-    simulate bodies (steps - 1);
-  ;
-;
-
-// Subtract each pair's potential from the running total in body order.
+// For the body at offset i, subtract each pair's potential energy from the
+// running total in body order, starting with the body at offset j.
 fn pair_energy(bodies: DoubleArray, i: Int, j: Int, total: Double): Double =
   if j < size then
     let dx = unsafe_ar_double_get bodies i - unsafe_ar_double_get bodies j;
@@ -174,36 +194,19 @@ fn pair_energy(bodies: DoubleArray, i: Int, j: Int, total: Double): Double =
   ;
 ;
 
-fn energy(bodies: DoubleArray, i: Int, total: Double): Double =
-  if i < size then
-    let vx = unsafe_ar_double_get bodies (i + 3);
-    let vy = unsafe_ar_double_get bodies (i + 4);
-    let vz = unsafe_ar_double_get bodies (i + 5);
-    let mass = unsafe_ar_double_get bodies (i + 6);
-    let kinetic = 0.5D * mass * length_squared vx vy vz;
-    let next = pair_energy bodies i (i + stride) (total + kinetic);
-    energy bodies (i + stride) next;
-  else
-    total;
-  ;
-;
+fn length_squared(x: Double, y: Double, z: Double): Double = x * x + y * y + z * z;;
 
-pub fn main(args: StringArray): Int =
-  let steps =
-    if ar_str_len args == 1 then str_to_int (ar_str_get args 0);
-    else -1;
-    ;
-  if steps < 0 then
-    println "Usage: nbody <nonnegative iteration count>";
-    1;
-  else
-    let bodies = ar_double_new size;
-    initialize bodies;
-    offset_momentum bodies 0 0.0D 0.0D 0.0D;
-
-    println (to_str_fixed (energy bodies 0 0.0D) 9);
-    simulate bodies steps;
-    println (to_str_fixed (energy bodies 0 0.0D) 9);
-    0;
-  ;
+fn set_body(
+  bodies: DoubleArray, i: Int,
+  x: Double, y: Double, z: Double,
+  vx: Double, vy: Double, vz: Double,
+  mass: Double
+): Unit =
+  unsafe_ar_double_set bodies i x;
+  unsafe_ar_double_set bodies (i + 1) y;
+  unsafe_ar_double_set bodies (i + 2) z;
+  unsafe_ar_double_set bodies (i + 3) vx;
+  unsafe_ar_double_set bodies (i + 4) vy;
+  unsafe_ar_double_set bodies (i + 5) vz;
+  unsafe_ar_double_set bodies (i + 6) mass;
 ;
