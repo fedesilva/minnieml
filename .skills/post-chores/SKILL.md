@@ -1,14 +1,14 @@
 ---
 name: post-chores
-description: Verify work before closure and require clean self-review through the local code-review skill before any code handoff, including intermediate checkpoints. Use tracking-doc-review for tracking files.
+description: Verify work and block closure on unacknowledged risks or bugs. Require clean self-review through local code-review before every code handoff, including intermediate checkpoints. Use tracking-doc-review for tracking files.
 ---
 
 # Post Chores
 
 Apply before handing off code, marking it `ready_for_signoff`, or closing a task,
-subtask, or errand. For non-code work, stop after the applicable checks and focused
-tracking review. Report progress or blockers without requesting signoff while code
-review is pending.
+subtask, or errand. For non-code work, skip code review. The closure check applies
+to all work. Report progress or blockers without requesting signoff while code review
+is pending.
 
 Read `AGENTS.md`, `context/coding-rules.md`, `context/qa-rules-and-coding-style.md`,
 and `context/dev-tools.md` directly. When tracking is involved, also read tracking rules,
@@ -71,6 +71,22 @@ changes, completed independent verification, and no actionable findings. Recover
 missing coverage through `code-review`. If a decision, unavailable evidence, or
 a failing required check blocks completion, report the blocker and withhold handoff.
 
+## Before any closure
+
+After the applicable checks and reviews, follow the
+[risk and bug acknowledgment rule](../../context/task-tracking-rules.md#risks-and-bugs-before-closure).
+Compare outstanding findings from the work and **Risks / Notes** with the Author's
+explicit decisions. Include out-of-scope findings and anything uncovered during review.
+
+If any risk or bug lacks acknowledgment, give the Author a numbered list with evidence,
+impact, uncertainty and existing tracking. Ask which to fix, track, defer or ignore.
+**End the turn and wait.** Keep the work open. Do not act on signoff, draft or update
+follow-up tasks, commit, push or ship in the same turn.
+
+Honor decisions already made. A general signoff or close command cannot clear this check.
+Recheck after a reply or a change in findings. Resume only when every outstanding item
+has explicit acknowledgment and the other required checks pass.
+
 ## Code handoff
 
 Keep task working memory current. Recheck status and confirm the final code diff matches
@@ -79,7 +95,7 @@ for the changed scope. Reuse completed review evidence for unchanged work.
 Check again after any closure edits and before committing.
 For tracking-only edits, repeat `tracking-doc-review` without restarting code review.
 
-Report the scope, checks, `code-review` coverage, findings and fixes,
-verifier outcomes and remaining limits before asking for signoff. Distinguish
-semantic checks, LLVM validation, execution, sanitizers, and performance measurements.
+Before asking for signoff, report the scope, checks, `code-review` coverage, findings,
+fixes, verifier outcomes, outstanding risks and bugs, and limitations. Distinguish semantic
+checks, LLVM validation, execution, sanitizers, and performance measurements.
 Commit only when authorized, including by a close command under the tracking rules.

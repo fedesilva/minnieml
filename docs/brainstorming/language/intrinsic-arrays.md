@@ -218,6 +218,24 @@ into their slots. The existing ownership rules for aggregate construction apply.
 The literal is represented directly by a `Sequence` AST node; it does not require
 an initializer lambda.
 
+#### Native array failures to avoid
+
+Keep the backing pointer private. Callers can read [`xs.length`](#length), but
+only array construction sets it.
+
+- **Incorrect length.** If `a` has one element, `IntArray 100 a.data` claims it has
+  room for 100. A bounds check would accept index 50. A raw pointer carries no
+  element count. Count the elements in a literal. For sized construction, use the
+  same validated count to allocate storage and set the length. Do not expose a
+  constructor that accepts a pointer and an independent length.
+- **Uninitialized elements.** `ar_int_new` allocates storage without filling it.
+  Make an intrinsic array available to callers only after every slot is initialized.
+- **Duplicate owners.** `FloatArray a.length a.data` gives two arrays responsibility
+  for freeing one buffer. A move transfers ownership. A clone allocates its own buffer.
+- **Dangling pointers.** Returning `a.data` from a function that destroys `a` leaves
+  the caller with a pointer to freed storage. Any borrow of the buffer must end
+  before the owner releases it.
+
 ### Element access
 
 - `array_get arr i` reads the element at index `i`.

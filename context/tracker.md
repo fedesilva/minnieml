@@ -16,6 +16,27 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 ## Active Tasks
 
+### Remove no-TCO benchmarks
+
+- **Tracker:** [Remove the no-TCO benchmark variants](tasks/matmul-no-tco-stack.md)
+- **Status:** planned
+- **Current focus:** Remove the 12 no-TCO builds and timing commands for sieve and both
+  matrix benchmarks. Keep the O0–O3 comparisons at the standard workloads.
+
+### Numeric literal boundaries
+
+- **Tracker:** [Parse each numeric literal as one token](tasks/numeric-literal-boundaries.md)
+- **Status:** planned
+- **Current focus:** Cover malformed suffixes and adjacent operators. Scan the full token
+  before classifying it as Int, Float or Double.
+
+### Float and Double conversions to Int
+
+- **Tracker:** [Panic on invalid Float and Double conversions to Int](tasks/float-to-int-range.md)
+- **Status:** planned
+- **Current focus:** Specify range checks and boundary tests for both precisions.
+  Panic on NaN, infinity or a truncated value outside the signed 32-bit range.
+
 ### Intrinsic arrays
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)

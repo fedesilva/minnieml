@@ -70,6 +70,32 @@ Replacement cleanup and element borrows must be designed together. Coordinate wi
 [struct field mutation](struct-field-mutation.md) and the candidate
 [backward-liveness analysis](../../docs/brainstorming/mem/backward-liveness.md).
 
+### Native array ownership failures
+
+Both `FloatArray` and the
+[proposed layout for `Array T`](../../docs/brainstorming/language/intrinsic-arrays.md#code-generation)
+pair a length with a data pointer. The
+[DoubleArray investigation](double-and-n-body.md#native-array-ownership) found two
+ways that exposing those fields breaks ownership in `FloatArray`.
+
+- **Duplicate owners.** Constructing `FloatArray values.length values.data` gives two
+  arrays ownership of one buffer. The generated LLVM IR releases it twice. Check that
+  constructing an `Array T` cannot create a second owner of the same buffer and that
+  an explicit clone has independent storage.
+- **Escaping data pointers.** A function returning `FloatPtr` can bind a local
+  `values` to `ar_float_new 1` and return `values.data`. The generated LLVM IR frees
+  the buffer before returning the pointer. Check that no operation on `Array T` lets
+  a pointer to its backing storage outlive the allocation.
+
+Two designs address these failures.
+
+- [Pointer ownership](pointer-ownership.md) makes `Ptr 'T` unique and tracks moves
+  and borrows of the backing pointer.
+- [Field access qualifiers](field-access-qualifiers.md) depend on [Modules](modules.md).
+  Struct members can be public, private or protected. Protected members make the
+  type opaque outside its parent scope. Callers can use the type, but only code
+  within the parent scope can access those members.
+
 ## Signoff
 
 - Workstream signoff: pending.

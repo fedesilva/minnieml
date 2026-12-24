@@ -103,6 +103,10 @@ Read only the documentation and code directly related to the target doc.
 - Before closing, identify the work actually in flight. Ask for confirmation if the command
   names the wrong kind of work, both a task and an errand are in flight, or the target is unclear.
   An open tracker entry alone does not establish work in flight.
+- **Unacknowledged risks and bugs block closure.**
+  [List them and stop](context/task-tracking-rules.md#risks-and-bugs-before-closure).
+  End the turn with the work open. Wait for the Author to decide what to fix, track,
+  defer or ignore. General signoff and close, commit or ship commands cannot clear this check.
 - Use Git Town for branch lifecycle operations, following `context/coding-rules.md`.
 - If a rule is unclear or conflicts with the current task, raise the conflict and wait for direction.
 - Closing a task or subtask combines verification, signoff, scoped completion, logging,

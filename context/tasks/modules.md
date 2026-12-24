@@ -156,6 +156,9 @@ semantics:
 
 ### Related work and implementation context
 
+- [Struct field access qualifiers](field-access-qualifiers.md) depend on this module
+  hierarchy to identify the parent scope. An opaque type is visible outside that
+  scope while its protected members are visible only within it.
 - [Module naming](module-name-collisions.md) owns symbol and output-name collision policy.
   This task needs compatible identities for nested, file, and folder modules.
 - [Initial module-system notes](../../docs/brainstorming/compiler/initial-module-sys.md)

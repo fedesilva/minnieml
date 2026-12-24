@@ -13,7 +13,7 @@
 ## Execution Checklist
 
 1. [ ] **planned** — Reproduce the surviving checks on the Author's toolchain and record the LLVM version.
-2. [ ] **planned** — Check all construction paths after the native field constructor issue is resolved.
+2. [ ] **planned** — Check that every construction path guarantees storage for positive lengths.
 3. [ ] **planned** — Remove the null test in `check_array_index` once proven redundant.
 4. [ ] **planned** — Verify the optimized IR, the safe benchmarks, and the bounds-failure behavior.
 
@@ -118,7 +118,10 @@ functions compiled for AArch64:
 - Before optimization, the emitted IR for the two programs differs only in calling the
   checked or unchecked accessors.
 
-Pending: reproduction and timing on the Author's toolchain.
+The [n-body experiment](double-and-n-body.md#risks--notes) also showed a frozen
+length in a checked build with literal dimensions. With [early internalization](double-and-n-body.md#executable-internalization-before-optimization)
+and named dimensions, LLVM 23.1.1 eliminated the step-loop bounds checks on Apple M5.
+Reproduction and timing for matrix multiplication on that toolchain are pending.
 
 ## Risks / Notes
 
@@ -140,5 +143,6 @@ Pending: reproduction and timing on the Author's toolchain.
 
 The shared check retains the null test. Reproduce the LLVM 18 result with the current
 runtime and toolchain. Build `mat-mul-safe.mml` and count `exit` paths in optimized `main`
-before considering a change. The `IntArray` field constructor still prevents removing the
-null check.
+before considering a change. Keep the null check while the
+[native field constructor](double-and-n-body.md#native-array-ownership) can pair a
+positive length with missing storage. Audit all construction paths before removing it.

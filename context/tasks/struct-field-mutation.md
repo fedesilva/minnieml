@@ -82,6 +82,10 @@ Adding destruction alone can invalidate outstanding borrows. Replacement cleanup
 borrow validity must be designed together. Struct fields have static identities;
 array indices can require additional alias analysis or conservative restrictions.
 
+[Field access qualifiers](field-access-qualifiers.md) determine where a field is
+accessible. For a field that owns a buffer, replacement must also respect the
+borrows tracked by [pointer ownership](pointer-ownership.md).
+
 ## Signoff
 
 - Workstream signoff: pending

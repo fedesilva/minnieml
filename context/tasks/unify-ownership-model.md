@@ -42,6 +42,9 @@ it does not establish implementation progress, approval, or completion.
 
 Reference: [Memory evolution](../../docs/brainstorming/mem/mem-evolution.md).
 
+[Pointer ownership](pointer-ownership.md) applies the proposed `Unique` contract
+to `Ptr 'T` and ties borrowed data pointers to the lifetime of their owner.
+
 ## Signoff
 
 - Workstream signoff: Pending.

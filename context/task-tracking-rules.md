@@ -103,9 +103,10 @@ during, and after approved work: current implementation, evidence, decisions, bl
 action. Keep detail there or in linked evidence records, not duplicated in the tracker.
 Do not rewrite historical evidence or treat another branch's completed checklist as current.
 
-Record bugs found outside the task's scope in its **Risks / Notes** section. Describe the
-impact and evidence, distinguishing confirmed behavior from suspected problems. Leave the
-decision to create a separate task to the Author.
+Record risks and bugs in the task's **Risks / Notes**, including those outside its scope.
+Describe the impact and evidence, distinguishing confirmed behavior from suspected problems.
+When asked to list findings for tracking, present the list first. Wait for the Author to
+select the findings before drafting, creating or updating follow-up tasks.
 
 ## Authority and planning
 
@@ -171,6 +172,30 @@ that a task command means an errand, or the reverse. Resolve this before changin
 state, recording signoff, or committing. Confirmation selects the scope; do not repeat a
 settled approval once that scope is clear.
 
+### Risks and bugs before closure
+
+Before closing a task, subtask or errand, check **Risks / Notes** where available and
+the findings from implementation, verification and review. Include outstanding problems
+discovered during the work even if they fall outside its scope or already have a task.
+
+**If any outstanding risk or bug lacks explicit Author acknowledgment, stop.**
+
+1. Give the Author a numbered list of the unacknowledged findings. For each, describe
+   the evidence, impact, whether it is confirmed or suspected, and any existing tracking.
+2. Ask which to fix, track, defer or ignore. **End the turn with the work open.**
+   Wait for the Author's reply. Do not record closure signoff, mark completion, remove
+   tracker entries, log closure, commit, push or ship under the pending request.
+3. Apply the Author's decisions only to the findings they cover. An explicit decision
+   covering the whole list counts. A partial reply leaves the other findings open.
+   Record decisions in **Risks / Notes** for tracked work. Only create or change
+   follow-up tasks the Author selects.
+
+Honor earlier explicit acknowledgments. A progress report, a task status, silence, general
+signoff or a request to close, commit or ship cannot substitute for acknowledgment.
+Recheck new or materially changed findings before proceeding. Once all outstanding
+findings are acknowledged, resume only the work still authorized. Acknowledgment alone
+does not authorize repairs or waive required checks.
+
 ### Close the confirmed workstream
 
 `close task` means verify, log, mark complete, and commit. The command supplies workstream
@@ -187,9 +212,9 @@ rules below. Closing or committing work does not by itself require a changelog e
    recording signoff, marking completion, or committing under a close command.
    Record failures, ignores, and explicit waivers accurately. A close command does not
    waive required checks or authorize unrelated implementation.
-2. Before closing a task, review **Risks / Notes** and present any outstanding findings
-   to the Author so they can decide which to record as separate tasks.
-   Verify that no open subtasks or unchecked plan items remain.
+2. Enforce [Author acknowledgment of risks and bugs](#risks-and-bugs-before-closure)
+   before acting on the close command's signoff or commit authority.
+   For a task, verify that no open subtasks or unchecked plan items remain.
    For a subtask, verify only its scoped checklist and leave unfinished sibling items and
    the parent open. Record the signoff supplied by the close command. Report unfinished
    scoped work or failing checks instead of claiming completion; scope reductions require
@@ -207,6 +232,8 @@ Task creation and archive operations do not authorize commits. Never delete task
 except under explicit archive-cleanup authorization.
 
 ## Lifecycle operations
+
+All close operations require the [closure checks](#close-the-confirmed-workstream) above.
 
 - **`task add`**: create a task from the template. Add it to the tracker only if selected by the
   Author. Do not log administrative creation to the changelog or automatically commit.

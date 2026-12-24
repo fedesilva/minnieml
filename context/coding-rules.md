@@ -15,9 +15,9 @@
 
 ### Discoveries during work
 
-Always report bugs discovered while working on a task, including bugs outside its scope.
+Report risks and bugs as you discover them, including those outside the task's scope.
 Explain the evidence and impact, distinguishing confirmed bugs from suspected problems.
-Reporting a bug does not authorize an out-of-scope repair.
+Leave out-of-scope repairs and follow-up task decisions to the Author.
 
 ### Testing
 - **Framework**: Use `munit.CatsEffectSuite` with `BaseEffFunSuite` helpers
@@ -123,6 +123,9 @@ Run these checks for compiler changes without waiting for confirmation. The
 
 Run local `post-chores` without waiting for confirmation before every code handoff,
 including intermediate checkpoints, and before closing any workstream.
+Include outstanding risks and bugs in the handoff. Before closure, follow the
+[acknowledgment rule](task-tracking-rules.md#risks-and-bugs-before-closure).
+If any finding lacks the Author's acknowledgment, list it and end the turn with the work open.
 For self-review, run the local `code-review` skill on the complete code change and require
 a clean result. Passing checks and a focused `tracking-doc-review` cannot replace it.
 

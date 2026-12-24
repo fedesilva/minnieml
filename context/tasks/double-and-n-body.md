@@ -26,6 +26,7 @@
 7. [x] **complete** — Stage 1 (c):
    [prelude mirror and language reference](#prelude-and-language-reference).
 8. [x] **complete** — [Move stdlib injection into `semantic.stdlib`](#stdlib-subpackage).
+9. [x] **complete** — Review the [nine findings](#risks--notes) and settle their follow-up.
 
 ## Tags
 
@@ -404,73 +405,92 @@ Double from Float and give both priority over an integer prefix.
 
 ## Risks / Notes
 
-- **Native linkage.** A C caller can refer only to public module definitions.
-  Native clients that relied on a protected or private global being exported must
-  use a public binding. Public static constants are read-only.
-- **Existing matrix benchmark stack limit.** `matmul-mml-O0-no-tco` and
+- **Native linkage.** Exporting only public definitions and keeping public static
+  constants read-only is intentional. No follow-up is needed.
+- **[Matrix benchmark stack limit](matmul-no-tco-stack.md).** `matmul-mml-O0-no-tco` and
   `matmul-opt-mml-O0-no-tco` exit with SIGSEGV on both compilers at the host's
   8,176 KiB stack limit. Both versions print `Trace Checksum: -286176` with
   `ulimit -S -s 65520`. The initializer recurses over 250,000 elements.
   With tail-call optimization disabled, the ordinary matrix build uses 64 bytes
   per recursive call on this host. This affects the default MML-only collection.
+  **Decision.** Remove the no-TCO benchmark variants for sieve and both matrix
+  programs. Keep the normal O0–O3 comparisons and workloads. Implementation is pending.
 - The [baseline experiment](#stage-3-performance) with literal bounds exposed the
   [known array length issue](array-bounds-check-freeze.md). Checked MML extracted
   the length from `freeze %struct.StringArray { i32 35, ptr poison }` and retained
   bounds checks in its partially expanded loop. The exact cost of those checks
-  in isolation is unknown.
-
+  in isolation is unknown. With [early internalization](#executable-internalization-before-optimization)
+  and named dimensions, both n-body step loops were free of bounds checks on Apple M5.
+  **Decision.** Keep the existing bounds-check investigation at low priority.
 - The compiler emits Double constants as hexadecimal bit patterns so each decimal
   literal is rounded once.
-- **Numeric token boundaries.** The `D` suffix requires a word boundary. The parser
-  reads `1.5Dx` as `1.5` and the name `Dx`. It also splits `1.5x` and `1coco` into
-  a number and a name. Rejecting these inputs at the literal is deferred.
-- Open, needs an Author decision: a floating-point literal too large for its type, from
-  about 1.8e308 for Double or 3.4e38 for Float, becomes Infinity without a diagnostic, while
-  an out-of-range Int literal gets a diagnostic. Double literals inherit this from the Float
-  literal path.
-- `DoubleArray` accessors share the array design covered by the
-  [bounds-check freeze ticket](array-bounds-check-freeze.md).
+- **[Numeric token boundaries](numeric-literal-boundaries.md).** The parser splits
+  `1.5Dx`, `1.5x` and `1coco` into a number and a name.
+  **Decision.** Scan to whitespace, a valid delimiter or end of input before
+  classifying a number. Reject each malformed token as a whole. Operators can
+  separate literals without spaces, as in `1.5D+2.0D`. Implementation is pending.
+- **[Floating-point literal overflow](floating-point-literal-overflow.md).** A Float or
+  Double literal can round to infinity without a diagnostic.
+  **Decision.** Reject such literals at compile time using the literal's own precision.
+  Arithmetic overflow is unchanged. Implementation is pending.
 - Protocol members can take a concrete parameter after `'T`: the `Measure` protocol in
   `ProtocolPrerequisiteExecutionTests` runs one, and `StringConverterTests` resolves and
   runs the two-parameter native `ToFixedString` members.
-- Open, needs an Author decision: `float_to_int` and `double_to_int` use `fptosi`, which yields
-  poison out of range. In a test that converts the square of `1000000000000.0D` to `Int`
+- **[Conversions outside the Int range](float-to-int-range.md).** `float_to_int` and
+  `double_to_int` use `fptosi`, which yields poison out of range.
+  In a test that converts the square of `1000000000000.0D` to `Int`
   and branches on the result, O3 compiles `main` to `unreachable` and the binary exits
-  with status 133. At O0 it prints `2147483647`. The
-  saturating `llvm.fptosi.sat` intrinsic would make the result defined.
+  with status 133. At O0 it prints `2147483647`.
+  **Decision.** Both conversions must panic with a diagnostic for NaN, either infinity
+  or a value that falls outside the signed 32-bit range after truncation toward zero.
+  Implementation is pending.
 
 ### Native array ownership
 
-The two ownership issues are deferred to general field visibility and accessor work.
+Duplicate ownership and escaping pointers are deferred. Both are
+[design cases for intrinsic arrays](intrinsic-arrays.md#native-array-ownership-failures).
+The two proposed solutions are [pointer ownership](pointer-ownership.md) and
+[field access qualifiers](field-access-qualifiers.md).
 All four native arrays use ordinary struct fields and constructors. The planned
 [intrinsic array type](../../docs/brainstorming/language/intrinsic-arrays.md) replaces them.
 
-- **Duplicate owners.** The [field constructor](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ConstructorGenerator.scala)
+- **Duplicate owners.**
+  The [field constructor](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ConstructorGenerator.scala)
   accepts `FloatArray values.length values.data`. The generated LLVM IR contains two
   [releases](../../modules/mmlc-lib/src/main/resources/mml_runtime.c) for one allocation.
   `IntArray`, `StringArray`, `DoubleArray` and `String` have the same field pattern by inspection.
   A repair needs to account for constructors used as values and user-defined native structs
   that consume owned fields.
-- **Pointers that outlive their arrays.** The [type checker](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/TypeChecker.scala)
+- **Pointers that outlive their arrays.**
+  The [type checker](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/TypeChecker.scala)
   accepts `let values = ar_float_new 1; values.data;` in a function returning `FloatPtr`.
   The generated LLVM IR extracts the pointer, frees the array and then returns the pointer
   to freed storage. Other [native types](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Types.scala)
   with public pointer fields need the same check.
-- **Unchecked length.** The [constructor](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/codegen/emitter/FunctionEmitter.scala)
+- **[Unchecked length](../../docs/brainstorming/language/intrinsic-arrays.md#native-array-failures-to-avoid).**
+  The [constructor](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/codegen/emitter/FunctionEmitter.scala)
   stores the supplied length and pointer independently. By inspection,
   [`check_array_index`](../../modules/mmlc-lib/src/main/resources/mml_runtime.c) rejects null
   pointers and indices outside the declared length. If the length exceeds the allocation,
   a checked access can still go past the end of the buffer.
+  **Decision.** Leave the monomorphic arrays unchanged. Intrinsic arrays must use
+  the same element count for allocation and length, and initialize every slot.
 
 ## Signoff
 
-- Stage 3 signoff: granted. Local commit `025887f0`.
-- Editor highlighting signoff: granted. Local commit `970580d4`.
-- Stage 1 (c) signoff: granted. Local commit `ef1c579d`.
-- Stdlib subpackage signoff: granted.
-- Tracked item completion: granted for all eight items.
+- All eight design and implementation steps have signoff.
+- The Author acknowledged all nine findings. [Risks / Notes](#risks--notes) records
+  the decisions and links to the follow-up work.
+- Task closure: granted.
 
 ## Task Working Memory
+
+**Delivery**
+
+Commit `ff471ff5` on `main` contains the complete implementation. All six n-body
+programs match both [reference workloads](#stage-3-n-body). The
+[final verification](#stdlib-verification) covers the compiler, benchmark outputs
+and memory tests. The checkpoints below describe the individual stages.
 
 **Checkpoint (a): committed**
 
