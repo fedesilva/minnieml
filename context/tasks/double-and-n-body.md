@@ -412,9 +412,9 @@ Double from Float and give both priority over an integer prefix.
   8,176 KiB stack limit. Both versions print `Trace Checksum: -286176` with
   `ulimit -S -s 65520`. The initializer recurses over 250,000 elements.
   With tail-call optimization disabled, the ordinary matrix build uses 64 bytes
-  per recursive call on this host. This affects the default MML-only collection.
-  **Decision.** Remove the no-TCO benchmark variants for sieve and both matrix
-  programs. Keep the normal O0–O3 comparisons and workloads. Implementation is pending.
+  per recursive call on this host. The default collection at `ff471ff5` includes both builds.
+  **Resolved.** The collection excludes the no-TCO variants for sieve and both
+  matrix programs and keeps the O0–O3 comparisons at their standard workloads.
 - The [baseline experiment](#stage-3-performance) with literal bounds exposed the
   [known array length issue](array-bounds-check-freeze.md). Checked MML extracted
   the length from `freeze %struct.StringArray { i32 35, ptr poison }` and retained

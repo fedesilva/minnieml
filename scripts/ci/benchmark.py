@@ -22,7 +22,7 @@ def measure(output_dir, binaries):
         arguments = []
         warmups = DEFAULT_WARMUPS
         if name.startswith("sieve-"):
-            arguments = ["100000" if name.endswith("-no-tco") else "10000000"]
+            arguments = ["10000000"]
         elif name.startswith("nbody-"):
             arguments = ["50000000"]
             warmups = NBODY_WARMUPS

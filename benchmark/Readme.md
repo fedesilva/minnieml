@@ -40,25 +40,27 @@ visible on stderr. This target runs separately from `bench-time`.
 
 ## MML collection
 
-Build the 39 MML computation benchmarks, including optimization and TCO variants, with `make mml`.
-Run the MML-only timing collection with `make bench-mml`. The compiler must already be
-published as `mmlc`; clean and rebuild before measuring a changed compiler.
+Build the 27 MML binaries with `make mml` and time them with `make bench-mml`.
+The build requires a published `mmlc`. Run `make clean` before measuring a changed
+compiler. The timing collection requires Hyperfine and GNU `timeout` on `PATH`.
 
-The MML sieve programs accept one optional integer limit from 2 to 10,000,000:
+Twelve binaries compare O0 through O3 for sieve and the two matrix multiplication
+programs. All four levels use self-tail-call optimization and the same input for
+each program. At O0, disabling that optimization can exhaust the stack because
+the sieve and matrix initializers recurse once per element.
+
+Run the comparisons separately with
+`make bench-self-sieve`, `make bench-self-matmul` or `make bench-self-matmul-opt`.
+Append `-time` to any of these targets for macOS resource statistics.
+
+Every sieve benchmark uses 10,000,000. This is also the default when running an
+MML sieve binary directly. The optional limit accepts integers from 2 to 10,000,000.
 
 ```sh
 bin/sieve-mml 10000000
 bin/sieve-safe-mml 10000000
-bin/sieve-mml-O0-no-tco 100000
+bin/sieve-mml-O0-tco 10000000
 ```
-
-Without an argument they retain the 10,000,000 default. Both `bench-mml` and the local
-`bench-self-sieve` / `bench-self-sieve-time` targets use 100,000 only for builds with
-self-tail-call optimization disabled (`--no-tco`). All other sieve builds use 10,000,000,
-including the checked-array version and the cross-language `bench-sieve` collection.
-At O0 with TCO disabled, ten million requires millions of recursive calls and exhausts
-the standard stack. Local Hyperfine measurements group TCO and no-TCO builds separately;
-their timings use different workloads and must not be compared as speedup ratios.
 
 In `bench-mml`, the two n-body binaries run 50,000,000 steps with three warmups each.
 Other binaries receive two warmups. All use ten measured runs with a 300-second limit per

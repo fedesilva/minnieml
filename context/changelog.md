@@ -4,6 +4,8 @@ Durable product changes belong here. Current task state belongs in task files.
 
 ## 2026-12-24
 
+- Remove the 12 no-TCO sieve and matrix benchmarks. Compare O0 through O3
+  with self-tail-call optimization enabled and use 10,000,000 for every sieve run.
 - Move standard library injection into `semantic.stdlib`. Share the builders for
   native functions, conversions and Clone helpers while preserving declaration
   order, binding IDs and ownership annotations.

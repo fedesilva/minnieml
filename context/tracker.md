@@ -16,13 +16,6 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 ## Active Tasks
 
-### Remove no-TCO benchmarks
-
-- **Tracker:** [Remove the no-TCO benchmark variants](tasks/matmul-no-tco-stack.md)
-- **Status:** planned
-- **Current focus:** Remove the 12 no-TCO builds and timing commands for sieve and both
-  matrix benchmarks. Keep the O0–O3 comparisons at the standard workloads.
-
 ### Numeric literal boundaries
 
 - **Tracker:** [Parse each numeric literal as one token](tasks/numeric-literal-boundaries.md)

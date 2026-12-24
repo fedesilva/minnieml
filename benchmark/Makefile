@@ -138,36 +138,24 @@ $(BINDIR)/sieve-mml: sieve.mml | $(BINDIR)
 $(BINDIR)/sieve-safe-mml: sieve-safe.mml Makefile | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
 
-# Self benchmark binaries (MML with various opt/TCO knobs)
+# Compare MML optimization levels with self-tail-call optimization enabled.
 SELF_SIEVE_BINARIES = \
 	$(BINDIR)/sieve-mml-O0-tco \
-	$(BINDIR)/sieve-mml-O0-no-tco \
 	$(BINDIR)/sieve-mml-O1-tco \
-	$(BINDIR)/sieve-mml-O1-no-tco \
 	$(BINDIR)/sieve-mml-O2-tco \
-	$(BINDIR)/sieve-mml-O2-no-tco \
-	$(BINDIR)/sieve-mml-O3-tco \
-	$(BINDIR)/sieve-mml-O3-no-tco
+	$(BINDIR)/sieve-mml-O3-tco
 
 SELF_MATMUL_BINARIES = \
 	$(BINDIR)/matmul-mml-O0-tco \
-	$(BINDIR)/matmul-mml-O0-no-tco \
 	$(BINDIR)/matmul-mml-O1-tco \
-	$(BINDIR)/matmul-mml-O1-no-tco \
 	$(BINDIR)/matmul-mml-O2-tco \
-	$(BINDIR)/matmul-mml-O2-no-tco \
-	$(BINDIR)/matmul-mml-O3-tco \
-	$(BINDIR)/matmul-mml-O3-no-tco
+	$(BINDIR)/matmul-mml-O3-tco
 
 SELF_MATMUL_OPT_BINARIES = \
 	$(BINDIR)/matmul-opt-mml-O0-tco \
-	$(BINDIR)/matmul-opt-mml-O0-no-tco \
 	$(BINDIR)/matmul-opt-mml-O1-tco \
-	$(BINDIR)/matmul-opt-mml-O1-no-tco \
 	$(BINDIR)/matmul-opt-mml-O2-tco \
-	$(BINDIR)/matmul-opt-mml-O2-no-tco \
-	$(BINDIR)/matmul-opt-mml-O3-tco \
-	$(BINDIR)/matmul-opt-mml-O3-no-tco
+	$(BINDIR)/matmul-opt-mml-O3-tco
 
 mml: $(MML_BINARIES)
 
@@ -178,26 +166,14 @@ bench-mml: mml
 $(BINDIR)/sieve-mml-O0-tco: sieve.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
-$(BINDIR)/sieve-mml-O0-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
-
 $(BINDIR)/sieve-mml-O1-tco: sieve.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
-
-$(BINDIR)/sieve-mml-O1-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/sieve-mml-O2-tco: sieve.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
-$(BINDIR)/sieve-mml-O2-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
-
 $(BINDIR)/sieve-mml-O3-tco: sieve.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
-
-$(BINDIR)/sieve-mml-O3-no-tco: sieve.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 # Quicksort
 $(BINDIR)/Quicksort.class: Quicksort.java | $(BINDIR)
@@ -282,50 +258,26 @@ $(BINDIR)/matmul-opt-safe-mml: mat-mul-opt-safe.mml Makefile | $(BINDIR)
 $(BINDIR)/matmul-mml-O0-tco: mat-mul.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
-$(BINDIR)/matmul-mml-O0-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
-
 $(BINDIR)/matmul-mml-O1-tco: mat-mul.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
-
-$(BINDIR)/matmul-mml-O1-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-mml-O2-tco: mat-mul.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
-$(BINDIR)/matmul-mml-O2-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
-
 $(BINDIR)/matmul-mml-O3-tco: mat-mul.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
-
-$(BINDIR)/matmul-mml-O3-no-tco: mat-mul.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O0-tco: mat-mul-opt.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 -o $@ $<
 
-$(BINDIR)/matmul-opt-mml-O0-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O0 --no-tco -o $@ $<
-
 $(BINDIR)/matmul-opt-mml-O1-tco: mat-mul-opt.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 -o $@ $<
-
-$(BINDIR)/matmul-opt-mml-O1-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O1 --no-tco -o $@ $<
 
 $(BINDIR)/matmul-opt-mml-O2-tco: mat-mul-opt.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 -o $@ $<
 
-$(BINDIR)/matmul-opt-mml-O2-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O2 --no-tco -o $@ $<
-
 $(BINDIR)/matmul-opt-mml-O3-tco: mat-mul-opt.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 -o $@ $<
-
-$(BINDIR)/matmul-opt-mml-O3-no-tco: mat-mul-opt.mml | $(BINDIR)
-	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
 # N-body
 nbody: $(NBODY_BINARIES)
@@ -424,73 +376,40 @@ ifeq ($(BENCH_SLOW),1)
 	/usr/bin/time -l $(PYTHON) sieve.py
 endif
 
+SELF_SIEVE_LIMIT = 10000000
+
+# Time each binary in $(1) with an optional workload argument $(2).
+# Make's $^ drops repeated entries and strips the ./ prefix for local executables.
+define TIME_SELF_BINARIES
+	@set -e; for binary in $(1); do \
+		echo "$$binary" $(2); \
+		/usr/bin/time -l "$$binary" $(2); \
+	done
+endef
+
 bench-self-sieve: $(SELF_SIEVE_BINARIES) $(RESULTS_DEP)
 	hyperfine -N --warmup 20 --runs $(or $(BENCH_RUNS),200) \
 		$(call EXPORT_FLAGS,self-sieve-tco) \
-		'$(BINDIR)/sieve-mml-O0-tco 10000000' \
-		'$(BINDIR)/sieve-mml-O1-tco 10000000' \
-		'$(BINDIR)/sieve-mml-O2-tco 10000000' \
-		'$(BINDIR)/sieve-mml-O3-tco 10000000'
-	hyperfine -N --warmup 20 --runs $(or $(BENCH_RUNS),200) \
-		$(call EXPORT_FLAGS,self-sieve-no-tco) \
-		'$(BINDIR)/sieve-mml-O0-no-tco 100000' \
-		'$(BINDIR)/sieve-mml-O1-no-tco 100000' \
-		'$(BINDIR)/sieve-mml-O2-no-tco 100000' \
-		'$(BINDIR)/sieve-mml-O3-no-tco 100000'
+		$(foreach binary,$(SELF_SIEVE_BINARIES),'$(binary) $(SELF_SIEVE_LIMIT)')
 
 bench-self-sieve-time: $(SELF_SIEVE_BINARIES)
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O0-tco 10000000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O0-no-tco 100000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O1-tco 10000000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O1-no-tco 100000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O2-tco 10000000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O2-no-tco 100000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O3-tco 10000000
-	/usr/bin/time -l $(BINDIR)/sieve-mml-O3-no-tco 100000
+	$(call TIME_SELF_BINARIES,$(SELF_SIEVE_BINARIES),$(SELF_SIEVE_LIMIT))
 
 bench-self-matmul: $(SELF_MATMUL_BINARIES) $(RESULTS_DEP)
 	hyperfine -N --warmup 20 --runs $(or $(BENCH_RUNS),200) \
 		$(call EXPORT_FLAGS,self-matmul) \
-		'$(BINDIR)/matmul-mml-O0-tco' \
-		'$(BINDIR)/matmul-mml-O0-no-tco' \
-		'$(BINDIR)/matmul-mml-O1-tco' \
-		'$(BINDIR)/matmul-mml-O1-no-tco' \
-		'$(BINDIR)/matmul-mml-O2-tco' \
-		'$(BINDIR)/matmul-mml-O2-no-tco' \
-		'$(BINDIR)/matmul-mml-O3-tco' \
-		'$(BINDIR)/matmul-mml-O3-no-tco'
+		$(SELF_MATMUL_BINARIES)
 
 bench-self-matmul-time: $(SELF_MATMUL_BINARIES)
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O0-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O0-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O1-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O1-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O2-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O2-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O3-tco
-	/usr/bin/time -l $(BINDIR)/matmul-mml-O3-no-tco
+	$(call TIME_SELF_BINARIES,$(SELF_MATMUL_BINARIES))
 
 bench-self-matmul-opt: $(SELF_MATMUL_OPT_BINARIES) $(RESULTS_DEP)
 	hyperfine -N --warmup 20 --runs $(or $(BENCH_RUNS),200) \
 		$(call EXPORT_FLAGS,self-matmul-opt) \
-		'$(BINDIR)/matmul-opt-mml-O0-tco' \
-		'$(BINDIR)/matmul-opt-mml-O0-no-tco' \
-		'$(BINDIR)/matmul-opt-mml-O1-tco' \
-		'$(BINDIR)/matmul-opt-mml-O1-no-tco' \
-		'$(BINDIR)/matmul-opt-mml-O2-tco' \
-		'$(BINDIR)/matmul-opt-mml-O2-no-tco' \
-		'$(BINDIR)/matmul-opt-mml-O3-tco' \
-		'$(BINDIR)/matmul-opt-mml-O3-no-tco'
+		$(SELF_MATMUL_OPT_BINARIES)
 
 bench-self-matmul-opt-time: $(SELF_MATMUL_OPT_BINARIES)
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O0-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O0-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O1-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O1-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O2-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O2-no-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O3-tco
-	/usr/bin/time -l $(BINDIR)/matmul-opt-mml-O3-no-tco
+	$(call TIME_SELF_BINARIES,$(SELF_MATMUL_OPT_BINARIES))
 
 bench-quicksort: $(BINDIR)/quicksort-c $(BINDIR)/quicksort-safe-c \
 	$(BINDIR)/quicksort-mml $(BINDIR)/quicksort-safe-mml \
