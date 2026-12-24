@@ -4,6 +4,8 @@ Durable product changes belong here. Current task state belongs in task files.
 
 ## 2026-12-24
 
+- Make `float_to_int` and `double_to_int` panic on NaN, either infinity, or a
+  result outside the signed 32-bit range after truncation toward zero.
 - Report one error over the whole malformed numeric literal in cases such as
   `1coco`, `1.5x` and `1.5Dx`. Keep adjacent operators and type annotations
   separate so the compiler can report errors in them too.

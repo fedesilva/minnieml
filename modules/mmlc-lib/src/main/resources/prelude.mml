@@ -231,12 +231,12 @@ fn buffer_write_float(b: Buffer, n: Float): Unit = @metal:ffi;;
 fn buffer_writeln_float(b: Buffer, n: Float): Unit = @metal:ffi;;
 
 // Numeric converters
-// float_to_int and double_to_int truncate toward zero. NaN, infinity and values
-// whose truncated result falls outside the Int range produce LLVM poison.
+// float_to_int and double_to_int truncate toward zero. They panic on NaN, infinity
+// or a truncated result outside the Int range.
 fn int_to_float(i: Int): Float = @metal:tpl["sitofp i32 %operand to float"];;
-fn float_to_int(f: Float): Int = @metal:tpl["fptosi float %operand to i32"];;
+fn float_to_int(f: Float): Int = @metal:ffi;;
 fn int_to_double(i: Int): Double = @metal:tpl["sitofp i32 %operand to double"];;
-fn double_to_int(d: Double): Int = @metal:tpl["fptosi double %operand to i32"];;
+fn double_to_int(d: Double): Int = @metal:ffi;;
 fn float_to_double(f: Float): Double = @metal:tpl["fpext float %operand to double"];;
 fn double_to_float(d: Double): Float = @metal:tpl["fptrunc double %operand to float"];;
 

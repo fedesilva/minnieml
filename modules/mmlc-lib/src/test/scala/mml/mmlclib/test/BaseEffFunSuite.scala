@@ -278,7 +278,7 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
   /** Compiles a temporary executable and passes its path and working directory to `run`. The
     * fixture stays available until the program checks finish.
     */
-  private def withCompiledProgram(
+  protected def withCompiledProgram(
     source:    String,
     name:      String,
     configure: CompilerConfig => CompilerConfig

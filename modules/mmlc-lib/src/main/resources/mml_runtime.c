@@ -630,6 +630,26 @@ String str_strip_margin(String s)
     return (String){checked_length(write_pos), new_data};
 }
 
+// --- Floating-point to Integer Conversions ---
+// Truncate toward zero or panic if the result cannot fit in Int. Float widens exactly
+// to double. The open bounds admit fractions at either endpoint and reject NaN.
+static int32_t checked_truncate_to_int(double value, const char *error)
+{
+    if (!(value > (double)INT32_MIN - 1.0 && value < (double)INT32_MAX + 1.0))
+        mml_panic(error);
+    return (int32_t)value;
+}
+
+int32_t float_to_int(float value)
+{
+    return checked_truncate_to_int(value, "float_to_int: integer out of range");
+}
+
+int32_t double_to_int(double value)
+{
+    return checked_truncate_to_int(value, "double_to_int: integer out of range");
+}
+
 // --- Integer to String Conversion ---
 String int64_to_str(int64_t value)
 {

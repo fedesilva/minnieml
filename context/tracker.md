@@ -16,13 +16,6 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 ## Active Tasks
 
-### Float and Double conversions to Int
-
-- **Tracker:** [Panic on invalid Float and Double conversions to Int](tasks/float-to-int-range.md)
-- **Status:** planned
-- **Current focus:** Specify range checks and boundary tests for both precisions.
-  Panic on NaN, infinity or a truncated value outside the signed 32-bit range.
-
 ### Intrinsic arrays
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
@@ -95,3 +88,21 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 - **Status:** planned
 - **Current focus:** Low priority. Support native void and pointers to MML types such as
   `*String`; survey and reconcile other transcription gaps, including destructor names.
+
+### Negative arguments in calls
+
+- **Tracker:** [Decide how calls group negative arguments](tasks/negative-arguments.md)
+- **Status:** design
+- **Current focus:** Compare keeping parentheses with allowing a bare negative argument in a call.
+
+### Cascading diagnostics after grouping failures
+
+- **Tracker:** [Prevent cascading diagnostics after expression grouping fails](tasks/grouping-diagnostics.md)
+- **Status:** planned
+- **Current focus:** Trace misleading operator errors after a failed call and preserve independent errors.
+
+### Operator mismatch diagnostics
+
+- **Tracker:** [Show types in operator mismatch diagnostics](tasks/operator-mismatch.md)
+- **Status:** planned
+- **Current focus:** Show operand types, any expected result type and relevant signatures for genuine mismatches.

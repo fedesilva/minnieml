@@ -1924,9 +1924,9 @@ fn int64_to_str(n: Int64): String = @metal:ffi[mem=alloc];
 
 // Numeric converters
 fn int_to_float(n: Int): Float = @metal:tpl["sitofp i32 %operand to float"];
-fn float_to_int(f: Float): Int = @metal:tpl["fptosi float %operand to i32"];
+fn float_to_int(f: Float): Int = @metal:ffi;
 fn int_to_double(i: Int): Double = @metal:tpl["sitofp i32 %operand to double"];
-fn double_to_int(d: Double): Int = @metal:tpl["fptosi double %operand to i32"];
+fn double_to_int(d: Double): Int = @metal:ffi;
 fn float_to_double(f: Float): Double = @metal:tpl["fpext float %operand to double"];
 fn double_to_float(d: Double): Float = @metal:tpl["fptrunc double %operand to float"];
 
@@ -1949,13 +1949,11 @@ fn ar_int_get(arr: IntArray, i: Int): Int = @metal:ffi;
 // IntArray, FloatArray and DoubleArray also provide unchecked get and set.
 ```
 
-`float_to_int` and `double_to_int` truncate toward zero with `fptosi`. For NaN, infinities, and
-values whose truncation falls outside the Int range, `fptosi` yields poison. Branching on that
-result is undefined behavior. In an executable, so is passing it as a scalar argument to a runtime
-function: MML codegen emits no `noundef`, but Clang marks those parameters `noundef` when it
-compiles `mml_runtime.c`, and executable builds link that bitcode into the program before `opt`.
-Branching on the poison, or passing it to the runtime in an executable, can change the whole
-program's behavior, not only the value, with the optimization level and target.
+`float_to_int` and `double_to_int` share a runtime check in `mml_runtime.c`. A Float widens
+exactly to Double, which can represent both bounds of the open interval
+`-2147483649 < value < 2147483648`. Only values in that interval truncate toward zero
+to a signed 32-bit Int. The comparisons reject NaN and both infinities as well. On failure
+the runtime panics with the conversion name and range error before the integer cast.
 
 `injectStringConverters` supplies `ToString` with `to_str(value: 'T): String` and
 twelve concrete instances: Int, Int8, Int16, Int64, Float, Double, Bool, Char, SizeT, Unit,

@@ -1730,11 +1730,14 @@ For example, `float_to_double 0.1` widens the rounded Float. Its `to_str` result
 Converting to Float can lose precision. For example, `int_to_float 16777217`
 rounds to `16777216.0`.
 
-`double_to_int (-2.9D)` gives `-2`. Both conversions to `Int` use LLVM's
-[`fptosi`](https://llvm.org/docs/LangRef.html#fptosi-to-instruction). For NaN,
-infinity or a truncated value outside the signed 32-bit range, the result is
-[poison](#basic-types). Branching on a comparison of that result has undefined
-behavior. Check the input before converting it.
+`float_to_int` and `double_to_int` truncate toward zero. For example,
+`double_to_int (-2.9D)` gives `-2`. Both functions panic at runtime on NaN,
+either infinity, or a truncated result outside the signed 32-bit range
+(`-2147483648` through `2147483647`). So `double_to_int (-2147483648.5D)`
+gives `-2147483648`, while `double_to_int (-2147483649.0D)` panics.
+
+The conversion uses the stored value. For example, `int_to_float 2147483647`
+rounds up to `2147483648.0`, so converting that Float back to Int panics.
 
 #### Float and Double math
 
