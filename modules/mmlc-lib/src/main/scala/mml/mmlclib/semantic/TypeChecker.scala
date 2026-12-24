@@ -6,6 +6,7 @@ import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{ApplicationQueries, DeclarationQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{CompilationError, DiagnosticId, DiagnosticRelation, DiagnosticStore}
+import mml.mmlclib.semantic.stdlib.{standardIntNegationId, stdlibTypeId}
 
 import scala.annotation.tailrec
 
@@ -2533,6 +2534,7 @@ object TypeChecker:
   private def areTypesCompatible(t1: Type, t2: Type, module: Module): Boolean =
     TypeCompatibility.same(t1, t2, module.resolvables)
 
+  /** Resolves aliases and returns user-defined and native structs as `TypeStruct` values. */
   private def resolveStructType(typeSpec: Type, module: Module): Option[TypeStruct] =
     TypeQueries.canonical(typeSpec, module.resolvables).flatMap {
       case ts: TypeStruct => Some(ts)

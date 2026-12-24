@@ -323,29 +323,9 @@ object ParsingErrorChecker:
         value.copy(typeAsc = types.ascription, typeSpec = types.computed)
       )
 
-    case value: LiteralInt =>
+    case value: LiteralValue =>
       stampTypes(value).map(types =>
-        value.copy(typeAsc = types.ascription, typeSpec = types.computed)
-      )
-
-    case value: LiteralFloat =>
-      stampTypes(value).map(types =>
-        value.copy(typeAsc = types.ascription, typeSpec = types.computed)
-      )
-
-    case value: LiteralString =>
-      stampTypes(value).map(types =>
-        value.copy(typeAsc = types.ascription, typeSpec = types.computed)
-      )
-
-    case value: LiteralBool =>
-      stampTypes(value).map(types =>
-        value.copy(typeAsc = types.ascription, typeSpec = types.computed)
-      )
-
-    case value: LiteralUnit =>
-      stampTypes(value).map(types =>
-        value.copy(typeAsc = types.ascription, typeSpec = types.computed)
+        value.withTypes(typeAsc = types.ascription, typeSpec = types.computed)
       )
 
     case value: NativeImpl =>

@@ -150,18 +150,20 @@ class CloneContractTests extends BaseEffFunSuite:
 
   test("native Clone helpers explicitly name allocating FFI symbols"):
     semNotFailed("let value = 1;").map { module =>
-      List("String", "Buffer", "Rng", "IntArray", "StringArray", "FloatArray").foreach { name =>
-        val helper = module.members
-          .collectFirst {
-            case binding: Bnd if binding.name == s"clone_$name" => binding
-          }
-          .getOrElse(fail(s"Missing native clone binding for $name"))
-        val natives = TermTraversal.collect(helper.value) { case native: NativeImpl => native }
-        assertEquals(natives.map(_.nativeSymbol), List(Some(s"__clone_$name")))
-        assertEquals(natives.map(_.memEffect), List(Some(MemEffect.Alloc)))
-        val instance = cloneBindingFor(typeReference(name, module.resolvables), module)
-          .getOrElse(fail(s"Missing Clone instance for $name"))
-        val calls = TermTraversal.collect(instance.value) { case ref: Ref => ref.resolvedId }
-        assert(calls.contains(helper.id))
-      }
+      List("String", "Buffer", "Rng", "IntArray", "StringArray", "FloatArray", "DoubleArray")
+        .foreach { name =>
+          val helper = module.members
+            .collectFirst {
+              case binding: Bnd if binding.name == s"clone_$name" => binding
+            }
+            .getOrElse(fail(s"Missing native clone binding for $name"))
+          val natives = TermTraversal.collect(helper.value) { case native: NativeImpl => native }
+          assertEquals(natives.map(_.nativeSymbol), List(s"__clone_$name".some))
+          assertEquals(natives.map(_.memEffect), List(MemEffect.Alloc.some))
+
+          val instance = cloneBindingFor(typeReference(name, module.resolvables), module)
+            .getOrElse(fail(s"Missing Clone instance for $name"))
+          val calls = TermTraversal.collect(instance.value) { case ref: Ref => ref.resolvedId }
+          assert(calls.contains(helper.id))
+        }
     }

@@ -1,0 +1,16 @@
+// The closure owns the clone after the original array leaves scope.
+fn snapshot(): Unit -> Double =
+  let values = ar_double_new 2;
+  ar_double_set values 0 0.5D;
+  unsafe_ar_double_set values 1 16777217.0D;
+  let copy = ^values;
+  ar_double_set values 1 0.0D;
+  ~{ unsafe_ar_double_get copy 0 + ar_double_get copy 1; };
+;
+
+pub fn main(): Int =
+  let read = snapshot ();
+  let total = read ();
+  println (to_str total);
+  if total == 16777217.5D then 0; else 1;;
+;

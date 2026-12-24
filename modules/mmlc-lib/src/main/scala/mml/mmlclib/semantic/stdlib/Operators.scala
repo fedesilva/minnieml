@@ -1,46 +1,52 @@
-package mml.mmlclib.semantic
+package mml.mmlclib.semantic.stdlib
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.semantic.{BindingIds, ResolvablesIndexer}
 
-/** Inject Num and its concrete Int/Float instances alongside the free integer and Boolean
-  * operators. ProtocolChecker validates and lowers these instances exactly as source instances. For
-  * example, both `1 + 2` and `1.0 + 2.0` resolve through Num's binary + signature.
+/** Inject Num and its concrete Int, Float, and Double instances alongside the free integer and
+  * Boolean operators. ProtocolChecker validates and lowers these instances exactly as source
+  * instances. For example, `1 + 2`, `1.0 + 2.0`, and `1.0D + 2.0D` resolve through Num's binary +
+  * signature.
   */
 def injectStandardOperators(module: Module): Module =
   val parameter = TypeVariable(SourceOrigin.Synth, "T")
   val numeric   = numericOperators(parameter, standardType("Bool"))
-  val protocol = Protocol(
-    source        = SourceOrigin.Synth,
-    nameNode      = Name.synth("Num"),
-    typeParameter = parameter,
-    signatures = numeric.map { definition =>
+
+  val protocol = standardProtocol(
+    "Num",
+    parameter,
+    numeric.map { definition =>
       val operator = definition.operator
       ProtocolSignature(
         source     = SourceOrigin.Synth,
         nameNode   = Name.synth(operator.name),
         params     = operator.parameters(parameter.some),
         returnType = definition.resultType,
-        meta       = operator.metadata,
-        id         = BindingIds.protocolSignature(numProtocolId, operator.metadata.mangledName).some
+        meta       = operator.metadata
       )
-    },
-    id = numProtocolId.some
+    }
   )
+
   // Int keeps the standard operator IDs used by compiler-recognized operations such as negation.
-  // Float has separate instance IDs so the two implementations cannot collide.
+  // Float and Double share the floating-point templates, but each takes its implementation IDs from
+  // its own instance ID, distinct from Int's and from each other's.
   val integer = numericInstance(
     "Int",
     numeric,
     _.integerTemplate,
     operator => standardOperatorId(operator.name, operator.parameterNames.size)
   )
-  val floating = numericInstance(
-    "Float",
-    numeric,
-    _.floatTemplate,
-    operator => s"${numInstanceId("Float")}::${operator.metadata.mangledName}"
-  )
+  val floatingPoint = List("Float", "Double").map { typeName =>
+    numericInstance(
+      typeName,
+      numeric,
+      _.floatingPointTemplate,
+      operator =>
+        BindingIds.instanceMember(stdlibInstanceId("Num", typeName), operator.metadata.mangledName)
+    )
+  }
+
   val free = List(
     freeBinary("%", 80, "srem %type %operand1, %operand2", "Int"),
     freeBinary("<<", 55, "shl %type %operand1, %operand2", "Int"),
@@ -50,22 +56,16 @@ def injectStandardOperators(module: Module): Module =
     freeBinary("or", 30, "or %type %operand1, %operand2", "Bool"),
     freeUnary("not", "xor %type 1, %operand", "Bool")
   )
+
   ResolvablesIndexer.refresh(
-    module.copy(members = List(protocol, integer, floating) ++ free ++ module.members)
+    module.copy(members = (protocol :: integer :: floatingPoint) ++ free ++ module.members)
   )
 
 /** The exact implementation identity permits MinInt folding only after Int negation is selected. */
 private[semantic] val standardIntNegationId: String = standardOperatorId("-", 1)
 
-private val numProtocolId = BindingIds.declaration("stdlib", "Num", "protocol")
-
-private def numInstanceId(typeName: String): String = s"stdlib::instance::Num::$typeName"
-
 private def standardOperatorId(name: String, arity: Int): String =
   BindingIds.declaration("stdlib", OpMangling.mangleOp(name, arity))
-
-private def standardType(name: String): TypeRef =
-  TypeRef(SourceOrigin.Synth, name, stdlibTypeId(name))
 
 private case class StandardOperator(
   name:           String,
@@ -84,11 +84,14 @@ private case class StandardOperator(
       mangledName  = OpMangling.mangleOp(name, parameterNames.size)
     )
 
+/** One Num member: its operator syntax, its Num signature's return type (`'T` or `Bool`), and the
+  * native templates for the Int instance and for the Float and Double instances.
+  */
 private case class NumericOperator(
-  operator:        StandardOperator,
-  resultType:      Type,
-  integerTemplate: String,
-  floatTemplate:   String
+  operator:              StandardOperator,
+  resultType:            Type,
+  integerTemplate:       String,
+  floatingPointTemplate: String
 )
 
 private def binaryOperator(name: String, precedence: Int): StandardOperator =
@@ -116,7 +119,8 @@ private def numericOperators(parameter: Type, boolean: Type): List[NumericOperat
   ).map { (name, integer, floating) =>
     NumericOperator(binaryOperator(name, 50), boolean, integer, floating)
   }
-  // Float negation preserves subtraction from positive zero, including its signed-zero behavior.
+  // Floating-point negation computes `0.0 - x` instead of flipping the sign bit, so negating
+  // +0.0 or -0.0 yields +0.0.
   val negation = NumericOperator(
     unaryOperator("-"),
     parameter,
@@ -139,13 +143,7 @@ private def numericInstance(
       origin = BindingOrigin.Operator
     )
   }
-  ProtocolInstance(
-    source       = SourceOrigin.Synth,
-    protocol     = ProtocolRef(SourceOrigin.Synth, Name.synth("Num"), numProtocolId.some),
-    concreteType = standardType(typeName),
-    members      = members,
-    id           = numInstanceId(typeName).some
-  )
+  standardInstance("Num", typeName, members)
 
 private def freeBinary(name: String, precedence: Int, template: String, typeName: String): Bnd =
   freeOperator(binaryOperator(name, precedence), template, standardType(typeName))

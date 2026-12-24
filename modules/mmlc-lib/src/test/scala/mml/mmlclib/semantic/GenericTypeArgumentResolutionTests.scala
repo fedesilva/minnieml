@@ -4,6 +4,7 @@ import cats.effect.IO
 import mml.mmlclib.ast.*
 import mml.mmlclib.compiler.{CompilerConfig, CompilerState}
 import mml.mmlclib.parser.SourceInfo
+import mml.mmlclib.semantic.stdlib.injectBasicTypes
 import mml.mmlclib.test.BaseEffFunSuite
 
 class GenericTypeArgumentResolutionTests extends BaseEffFunSuite:

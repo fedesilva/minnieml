@@ -11,6 +11,8 @@ tree-sitter test
 samples=(
   "$repo_root/benchmark/nqueens.mml"
   "$repo_root/benchmark/mat-mul.mml"
+  "$repo_root/benchmark/nbody.mml"
+  "$repo_root/benchmark/nbody-safe.mml"
   "$repo_root/mml/samples/astar2.mml"
   "$repo_root/mml/samples/raytracer.mml"
   "$repo_root/mml/samples/lambda-factorial.mml"

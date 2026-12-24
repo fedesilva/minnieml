@@ -13,6 +13,7 @@
 (native_attribute name: (identifier) @attribute)
 (integer) @number
 (float) @number
+(double) @number
 (string) @string
 (boolean) @boolean
 (unit) @constant.builtin

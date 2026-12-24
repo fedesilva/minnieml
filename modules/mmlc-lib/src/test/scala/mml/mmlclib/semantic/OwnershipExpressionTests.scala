@@ -15,7 +15,7 @@ class OwnershipExpressionTests extends BaseEffFunSuite:
 
   private def beforeOwnership(source: String): IO[CompilerState] =
     parseNotFailed(source).map { parsed =>
-      val module  = injectCommonFunctions(injectStandardOperators(injectBasicTypes(parsed)))
+      val module  = injectStandardLibrary(parsed)
       val initial = CompilerState.empty(module, SourceInfo(source), CompilerConfig.default)
       val phases = phasesBeforeTypeChecking ++ List(
         TypeChecker.rewriteModule,

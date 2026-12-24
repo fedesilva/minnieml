@@ -271,7 +271,7 @@ class OwnershipDiagnosticCauseTests extends BaseEffFunSuite:
   private def beforeOwnership: IO[CompilerState] =
     val source = "fn example(~text: String): Int = text.length;;"
     parseNotFailed(source).map { parsed =>
-      val module  = injectCommonFunctions(injectStandardOperators(injectBasicTypes(parsed)))
+      val module  = injectStandardLibrary(parsed)
       val initial = CompilerState.empty(module, SourceInfo(source), CompilerConfig.default)
       val phases = phasesBeforeTypeChecking ++ List(
         TypeChecker.rewriteModule,

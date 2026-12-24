@@ -108,11 +108,17 @@ Read only the documentation and code directly related to the target doc.
 - Closing a task or subtask combines verification, signoff, scoped completion, logging,
   and a local commit. Closing a subtask leaves the parent task open. Follow
   `context/task-tracking-rules.md`; passing checks alone does not authorize closing.
-- **For big tasks or projects**
-  - Split your work into smaller chunks, stop on completion and ask for review and signoff.
-- Use local `post-chores` when closing a tracked task or handing off compiler changes,
-  including compiler errands. Non-compiler errands and simple asks need only relevant checks;
-  delivering an intermediate artifact does not trigger post-chores or independent review.
+- Split large tasks into checkpoints. Stop for Author signoff before advancing.
+- **Review before signoff.** Complete local `post-chores` before handing off code,
+  marking it `ready_for_signoff`, or closing a task, subtask, or errand. This includes
+  intermediate code checkpoints, tooling, editor grammars, samples and tests.
+- **Self-review means running the local `code-review` skill** on the code changes.
+  Require all six specialists, a fresh verifier for each claim, and a clean result.
+  Report the review outcome before asking for signoff.
+  While review is incomplete, report progress or blockers and withhold signoff requests.
+  Questions, planning, and progress updates do not themselves submit work for acceptance.
+- Use local `tracking-doc-review` for tracking files. Exclude them from `code-review`
+  even when they accompany code. For other non-code changes, run relevant checks only.
 
 ## False Positive Cybersecurity blocks
 

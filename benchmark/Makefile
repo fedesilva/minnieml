@@ -34,6 +34,11 @@ EXPORT_FLAGS =
 RESULTS_DEP =
 endif
 
+NBODY_MML = $(BINDIR)/nbody-mml $(BINDIR)/nbody-safe-mml
+NBODY_OTHER = $(BINDIR)/nbody-c $(BINDIR)/nbody-safe-c $(BINDIR)/nbody-rs $(BINDIR)/nbody-go
+NBODY_BINARIES = $(NBODY_MML) $(NBODY_OTHER)
+NBODY_STEPS ?= 50000000
+
 all: $(BINDIR)/fizzbuzz-c $(BINDIR)/fizzbuzz-buffered-c $(BINDIR)/fizzbuzz-go $(BINDIR)/fizzbuzz-buffered-go \
      $(BINDIR)/fizzbuzz-rs $(BINDIR)/fizzbuzz-buffered-rs \
      $(BINDIR)/ackermann-c $(BINDIR)/ackermann-go $(BINDIR)/ackermann-c-chacho $(BINDIR)/ackermann-unfair-c $(BINDIR)/ackermann-rs \
@@ -41,7 +46,7 @@ all: $(BINDIR)/fizzbuzz-c $(BINDIR)/fizzbuzz-buffered-c $(BINDIR)/fizzbuzz-go $(
      $(BINDIR)/quicksort-c $(BINDIR)/quicksort-safe-c $(BINDIR)/quicksort-go $(BINDIR)/quicksort-rs \
      $(BINDIR)/matmul-c $(BINDIR)/matmul-safe-c $(BINDIR)/matmul-opt-c $(BINDIR)/matmul-restricted-c $(BINDIR)/matmul-go $(BINDIR)/matmul-bce-go $(BINDIR)/matmul-opt-go \
      $(BINDIR)/matmul-opt-bce-go $(BINDIR)/matmul-rs $(BINDIR)/matmul-opt-rs \
-     $(BINDIR)/nqueens-c $(BINDIR)/nqueens-go $(BINDIR)/nqueens-rs \
+     $(BINDIR)/nqueens-c $(BINDIR)/nqueens-go $(BINDIR)/nqueens-rs $(NBODY_OTHER) \
      $(BINDIR)/euclidean-ext-c $(BINDIR)/euclidean-ext-rs \
      $(BINDIR)/Sieve.class $(BINDIR)/Quicksort.class $(BINDIR)/Matmul.class \
      $(BINDIR)/sieve-java-native $(BINDIR)/quicksort-java-native $(BINDIR)/matmul-java-native
@@ -55,7 +60,7 @@ MML_BINARIES = $(BINDIR)/sieve-mml $(BINDIR)/sieve-safe-mml \
      $(BINDIR)/matmul-nested-mml $(BINDIR)/matmul-safe-mml \
      $(BINDIR)/matmul-opt-mml $(BINDIR)/matmul-opt-nested-mml $(BINDIR)/matmul-opt-safe-mml \
      $(BINDIR)/nqueens-mml $(BINDIR)/euclidean-ext-mml \
-     $(BINDIR)/ackermann-mml \
+     $(BINDIR)/ackermann-mml $(NBODY_MML) \
      $(SELF_SIEVE_BINARIES) $(SELF_MATMUL_BINARIES) $(SELF_MATMUL_OPT_BINARIES)
 
 $(BINDIR):
@@ -322,6 +327,21 @@ $(BINDIR)/matmul-opt-mml-O3-tco: mat-mul-opt.mml | $(BINDIR)
 $(BINDIR)/matmul-opt-mml-O3-no-tco: mat-mul-opt.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O3 --no-tco -o $@ $<
 
+# N-body
+nbody: $(NBODY_BINARIES)
+
+$(NBODY_MML): $(BINDIR)/%-mml: %.mml Makefile | $(BINDIR)
+	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
+
+$(BINDIR)/nbody-c $(BINDIR)/nbody-safe-c: $(BINDIR)/%-c: %.c nbody.h Makefile | $(BINDIR)
+	$(CC) $(CFLAGS) -ffp-contract=off -o $@ $< -lm
+
+$(BINDIR)/nbody-rs: nbody.rs Makefile | $(BINDIR)
+	rustc -O -o $@ $<
+
+$(BINDIR)/nbody-go: nbody.go Makefile | $(BINDIR)
+	go build -o $@ $<
+
 # N-Queens
 $(BINDIR)/nqueens-c: nqueens.c | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $<
@@ -552,6 +572,29 @@ bench-matmul-time: $(BINDIR)/matmul-c $(BINDIR)/matmul-safe-c $(BINDIR)/matmul-r
 	/usr/bin/time -l $(BINDIR)/matmul-opt-bce-go
 	/usr/bin/time -l $(BINDIR)/matmul-java-native
 
+check-nbody: $(NBODY_BINARIES)
+	@set -e; for binary in $^; do \
+		for steps in 1000 50000000; do \
+			echo "$$binary $$steps"; \
+			if [ "$$steps" = 1000 ]; then final=-0.169087605; else final=-0.169059907; fi; \
+			actual=$$("$$binary" "$$steps"); \
+			if [ "$$actual" != "$$(printf '%s\n' -0.169075164 "$$final")" ]; then \
+				echo "Unexpected energy output: $$actual" >&2; exit 1; \
+			fi; \
+		done; \
+	done
+
+bench-nbody: $(NBODY_BINARIES) $(RESULTS_DEP)
+	hyperfine -N --warmup 3 --runs $(or $(BENCH_RUNS),10) \
+		$(call EXPORT_FLAGS,nbody) \
+		$(foreach binary,$(NBODY_BINARIES),'$(binary) $(NBODY_STEPS)')
+
+bench-nbody-time: $(NBODY_BINARIES)
+	@set -e; for binary in $^; do \
+		echo "$$binary $(NBODY_STEPS)"; \
+		/usr/bin/time -l "$$binary" $(NBODY_STEPS); \
+	done
+
 bench-nqueens: $(BINDIR)/nqueens-c $(BINDIR)/nqueens-go $(BINDIR)/nqueens-mml $(BINDIR)/nqueens-rs $(RESULTS_DEP)
 	hyperfine -N --warmup 5 --runs $(or $(BENCH_RUNS),20) \
 		$(call EXPORT_FLAGS,nqueens) \
@@ -596,16 +639,17 @@ bench-ackermann-time: $(BINDIR)/ackermann-c $(BINDIR)/ackermann-c-chacho $(BINDI
 	/usr/bin/time -l $(BINDIR)/ackermann-rs
 	/usr/bin/time -l $(BINDIR)/ackermann-go
 
-bench: bench-sieve bench-quicksort bench-matmul bench-nqueens bench-euclidean bench-ackermann \
+bench: bench-sieve bench-quicksort bench-matmul bench-nbody bench-nqueens bench-euclidean bench-ackermann \
        bench-self-sieve bench-self-matmul bench-self-matmul-opt
 
-bench-time: bench-sieve-time bench-quicksort-time bench-matmul-time bench-nqueens-time \
+bench-time: bench-sieve-time bench-quicksort-time bench-matmul-time bench-nbody-time bench-nqueens-time \
             bench-euclidean-time bench-ackermann-time bench-self-sieve-time bench-self-matmul-time \
             bench-self-matmul-opt-time
 
 clean:
 	rm -rf $(BINDIR) $(BUILDDIR)
 
+.PHONY: nbody check-nbody bench-nbody bench-nbody-time
 .PHONY: all java java-native mml bench-mml clean bench bench-time bench-fizzbuzz bench-fizzbuzz-time bench-sieve bench-sieve-time bench-quicksort \
 	bench-quicksort-time bench-matmul bench-matmul-time bench-nqueens bench-nqueens-time \
 	bench-euclidean bench-euclidean-time bench-self-sieve bench-self-sieve-time \

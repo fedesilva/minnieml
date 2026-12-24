@@ -462,16 +462,19 @@ object LlvmToolchain:
   ): IO[Either[LlvmCompilationError, Int]] =
     val outputFile = outputDir.resolve(s"${programName}_opt.bc").toAbsolutePath.toString
     val cpuFlags   = targetCpu.toList.map(cpu => s"--mcpu=$cpu")
-    val internalize =
-      if config.mode == CompilationMode.Exe then ",internalize,globaldce" else ""
-    val internalizeFlags =
-      if config.mode == CompilationMode.Exe then List("--internalize-public-api-list=main")
-      else Nil
+    val defaults   = s"default<O${config.optLevel}>"
+
+    // Give the optimizer local linkage facts for the linked executable's globals.
+    val (passes, internalizeFlags) =
+      if config.mode == CompilationMode.Exe then
+        (s"internalize,$defaults,globaldce", List("--internalize-public-api-list=main"))
+      else (defaults, Nil)
+
     // Instrument after internalization so sanitizer globals retain their required linkage.
     val sanitizer      = if config.asan then ",asan" else ""
     val sanitizerFlags = if config.asan then List("--asan-use-after-scope") else Nil
     val command =
-      List("opt", s"--passes=default<O${config.optLevel}>$internalize$sanitizer") ++
+      List("opt", s"--passes=$passes$sanitizer") ++
         cpuFlags ++ internalizeFlags ++ sanitizerFlags ++ config.llvmOptArgs ++
         List(inputFile, "-o", outputFile)
     logPhase(s"Optimizing Bitcode", config.printPhases)

@@ -233,9 +233,8 @@ private def emitPlannedModule(
 
 /** Emits a binding (variable declaration) or function/operator.
   *
-  * For Bnd with Lambda (functions/operators), delegates to function emission. For literal
-  * initializations, emits a direct global assignment. For non-literal initializations, emits a
-  * global initializer function.
+  * Lambda bindings go through function emission. Other bindings use static values or initializer
+  * functions, except Unit literals, which need no storage.
   *
   * @param bnd
   *   the binding to emit
@@ -314,7 +313,7 @@ private def emitBndLambda(
 
         case _ =>
           val emittedName = state.mangleName(fnName)
-          val linkage     = if bnd.visibility == Visibility.Public then "" else "internal "
+          val linkage     = bindingLinkage(bnd.visibility)
           compileBndLambda(
             bnd,
             lambda,
@@ -329,144 +328,61 @@ private def emitBndLambda(
   }
 }
 
-/** Emits a regular value binding.
+/** Emit a module value with the binding's visibility. Int, Bool and String literals have static
+  * initializers. Other stored values, including floating-point literals, are written by module
+  * initializer functions.
   */
-private def emitValueBinding(bnd: Bnd, state: CodeGenState): Either[CodeGenError, CodeGenState] = {
-  val mangledName = state.mangleName(bnd.name)
+private def emitValueBinding(bnd: Bnd, state: CodeGenState): Either[CodeGenError, CodeGenState] =
+  val name = state.mangleName(bnd.name)
 
-  // Check if binding value is a direct literal at AST level
-  bnd.value.terms match {
-    case List(term) =>
-      term match {
-        case lit: LiteralString =>
-          // Generate static String global: @a = global %String { i32 4, ptr @str.0 }
-          val (newState, constant) = state.addStringConstant(lit.value)
-          val llvmTypeE = bnd.typeSpec match {
-            case Some(typeSpec) => getLlvmType(typeSpec, newState)
-            case None =>
-              Left(
-                CodeGenError(CodeGenReason.MissingStringBindingType(bnd), Some(bnd))
-              )
-          }
-          llvmTypeE.map { llvmType =>
-            val staticValue = s"{ i32 ${constant.byteLength}, ptr @${constant.name} }"
-            newState.emit(emitGlobalVariable(mangledName, llvmType, staticValue))
-          }
+  def emitStatic(
+    current:     CodeGenState,
+    value:       String,
+    missingType: => CodeGenReason
+  ): Either[CodeGenError, CodeGenState] =
+    for
+      spec <- bnd.typeSpec.toRight(CodeGenError(missingType, bnd.some))
+      typ <- getLlvmType(spec, current)
+    yield current.emit(emitGlobalVariable(name, typ, bnd.visibility, value.some))
 
-        case lit: LiteralInt =>
-          // Generate static int global: @a = global i32 42
-          val llvmTypeE = bnd.typeSpec match {
-            case Some(typeSpec) => getLlvmType(typeSpec, state)
-            case None =>
-              Left(
-                CodeGenError(CodeGenReason.MissingIntBindingType(bnd), Some(bnd))
-              )
-          }
-          llvmTypeE.map { llvmType =>
-            state.emit(emitGlobalVariable(mangledName, llvmType, lit.value.toString))
-          }
+  bnd.value.terms match
+    case List(lit: LiteralString) =>
+      val (current, bytes) = state.addStringConstant(lit.value)
+      val value            = s"{ i32 ${bytes.byteLength}, ptr @${bytes.name} }"
+      emitStatic(current, value, CodeGenReason.MissingStringBindingType(bnd))
 
-        case lit: LiteralBool =>
-          // Generate static bool global: @a = global i1 true
-          val llvmTypeE = bnd.typeSpec match {
-            case Some(typeSpec) => getLlvmType(typeSpec, state)
-            case None =>
-              Left(
-                CodeGenError(CodeGenReason.MissingBoolBindingType(bnd), Some(bnd))
-              )
-          }
-          llvmTypeE.map { llvmType =>
-            val staticValue = if lit.value then "true" else "false"
-            state.emit(emitGlobalVariable(mangledName, llvmType, staticValue))
-          }
+    case List(lit: LiteralInt) =>
+      emitStatic(state, lit.value.toString, CodeGenReason.MissingIntBindingType(bnd))
 
-        case _: LiteralUnit =>
-          // Unit literals don't generate globals, they're compile-time only
-          Right(state)
+    case List(lit: LiteralBool) =>
+      emitStatic(state, lit.value.toString, CodeGenReason.MissingBoolBindingType(bnd))
 
-        case _ =>
-          // Fall back to existing runtime initialization logic for complex expressions
-          val origState  = state
-          val initFnName = s"_init_global_$mangledName"
-          compileExpr(bnd.value, state).flatMap { _ =>
-            // Get the binding's type specification for proper LLVM type
-            val llvmTypeE = bnd.typeSpec match {
-              case Some(typeSpec) => getLlvmType(typeSpec, origState)
-              case None =>
-                Left(
-                  CodeGenError(CodeGenReason.MissingBindingType(bnd), Some(bnd))
-                )
-            }
-
-            llvmTypeE.flatMap { llvmType =>
-              val initValue = "zeroinitializer" // Safe default for all types
-              val state2 = origState
-                .emit(emitGlobalVariable(mangledName, llvmType, initValue))
-                .emit(s"define internal void @$initFnName() #0 {")
-                .emit("entry:")
-              compileExpr(bnd.value, state2.withRegister(0)).map { compileRes2 =>
-                val (stateWithAlias, aliasTag, noaliasTag) = bnd.typeSpec match
-                  case Some(spec) => AliasScopeEmitter.getAliasScopeTags(spec, compileRes2.state)
-                  case None => (compileRes2.state, None, None)
-                val storeLine =
-                  emitStore(
-                    compileRes2.operandStr,
-                    llvmType,
-                    s"@$mangledName",
-                    aliasScope = aliasTag,
-                    noalias    = noaliasTag
-                  )
-                stateWithAlias
-                  .emit(storeLine)
-                  .emit("  ret void")
-                  .emit("}")
-                  .emit("")
-                  .addInitializer(initFnName)
-              }
-            }
-          }
-      }
+    case List(_: LiteralUnit) => state.asRight
 
     case _ =>
-      // Multiple terms - not a simple literal, use runtime initialization
-      val origState  = state
-      val initFnName = s"_init_global_$mangledName"
-      compileExpr(bnd.value, state).flatMap { _ =>
-        val llvmTypeE = bnd.typeSpec match {
-          case Some(typeSpec) => getLlvmType(typeSpec, origState)
-          case None =>
-            Left(CodeGenError(CodeGenReason.MissingBindingType(bnd), Some(bnd)))
-        }
+      val initFnName = s"_init_global_$name"
 
-        llvmTypeE.flatMap { llvmType =>
-          val initValue = "zeroinitializer"
-          val state2 = origState
-            .emit(emitGlobalVariable(mangledName, llvmType, initValue))
-            .emit(s"define internal void @$initFnName() #0 {")
-            .emit("entry:")
-          compileExpr(bnd.value, state2.withRegister(0)).map { compileRes2 =>
-            val (stateWithAlias, aliasTag, noaliasTag) = bnd.typeSpec match
-              case Some(spec) => AliasScopeEmitter.getAliasScopeTags(spec, compileRes2.state)
-              case None => (compileRes2.state, None, None)
-            val storeLine =
-              emitStore(
-                compileRes2.operandStr,
-                llvmType,
-                s"@$mangledName",
-                aliasScope = aliasTag,
-                noalias    = noaliasTag
-              )
-            stateWithAlias
-              .emit(storeLine)
-              .emit("  ret void")
-              .emit("}")
-              .emit("")
-              .addInitializer(initFnName)
-          }
-        }
-      }
-  }
-}
+      for
+        // Report expression errors first. Only the initializer body may contain instructions.
+        _ <- compileExpr(bnd.value, state)
+        spec <- bnd.typeSpec.toRight(CodeGenError(CodeGenReason.MissingBindingType(bnd), bnd.some))
+        typ <- getLlvmType(spec, state)
+
+        entry = state
+          .emit(emitGlobalVariable(name, typ, bnd.visibility, None))
+          .emit(s"define internal void @$initFnName() #0 {")
+          .emit("entry:")
+        result <- compileExpr(bnd.value, entry.withRegister(0))
+      yield
+        val (current, alias, noalias) = AliasScopeEmitter.getAliasScopeTags(spec, result.state)
+        val store =
+          emitStore(result.operandStr, typ, s"@$name", aliasScope = alias, noalias = noalias)
+        current
+          .emit(store)
+          .emit("  ret void")
+          .emit("}")
+          .emit("")
+          .addInitializer(initFnName)
 
 /** Emits a synthesized C-style main function that wraps the user's entry point.
   *

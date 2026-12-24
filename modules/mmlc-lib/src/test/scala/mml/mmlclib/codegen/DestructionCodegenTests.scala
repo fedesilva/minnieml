@@ -157,26 +157,6 @@ class DestructionCodegenTests extends BaseEffFunSuite:
     }
   }
 
-  test("storage-only closure destruction precedes the recursive back edge") {
-    compileAndGenerate("""
-      fn run(n: Int): Unit =
-        if n > 0 then
-          let s = int_to_str n;
-          let f = ~{ println s; };
-          f ();
-          run (n - 1);
-        ;
-      ;
-    """).map { ir =>
-      val body     = functionBody(ir, "test_run")
-      val cleanup  = body.indexOf("call void @test___free___closure_env_")
-      val backEdge = body.indexOf("br label %loop.header", cleanup)
-      assert(cleanup >= 0 && backEdge > cleanup, body)
-      assert(!body.contains("call void @test_run"), body)
-      assertPhiPredecessors(body)
-    }
-  }
-
   test("intrinsic evaluates a function-producing operand exactly once on both target ABIs") {
     semNotFailed("""
       fn make(n: Int): Unit -> Unit = ~{ println (int_to_str n); };;

@@ -567,7 +567,7 @@ Both operands are integers. There is no boxing, dictionary argument, or
 operator call to inline. The October templates emitted plain add and multiply.
 December's `nsw` flags let LLVM assume that the signed results fit in
 32 bits. Overflow produces LLVM's poison value. Subtraction emits plain
-`sub` and wraps. [Integer operator definitions](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/StandardOperators.scala#L102) ·
+`sub` and wraps. [Integer operator definitions](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Operators.scala#L103) ·
 [MML integer semantics](../../docs/language-reference.md#basic-types) ·
 [LLVM arithmetic semantics](https://llvm.org/docs/LangRef.html#add-instruction)
 

@@ -184,8 +184,8 @@ def codeGenMessage(reason: CodeGenReason): String = reason match
     s"Could not determine MML type name for hole from spec: $typeSpec"
   case CodeGenReason.MissingHoleType =>
     "Missing type information for hole - TypeChecker should have provided this"
-  case CodeGenReason.MissingStringLiteralType =>
-    "LiteralString missing type specification"
+  case CodeGenReason.MissingLiteralType =>
+    "Missing type information for literal"
   case CodeGenReason.MissingBinaryTemplate(opRef) =>
     s"No native template found for binary operator '${opRef.name}'"
   case CodeGenReason.MissingUnaryTemplate(opRef) =>

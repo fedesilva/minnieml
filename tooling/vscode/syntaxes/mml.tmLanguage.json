@@ -116,12 +116,16 @@
                     ]
                 },
                 {
-                    "name": "constant.numeric.integer.mml",
-                    "match": "\\b[0-9]+\\b"
+                    "name": "constant.numeric.double.mml",
+                    "match": "(?:\\b[0-9]+)?\\.[0-9]+D\\b"
                 },
                 {
                     "name": "constant.numeric.float.mml",
-                    "match": "\\b[0-9]*\\.[0-9]+\\b"
+                    "match": "(?:\\b[0-9]+)?\\.[0-9]+\\b"
+                },
+                {
+                    "name": "constant.numeric.integer.mml",
+                    "match": "\\b[0-9]+\\b"
                 }
             ]
         },

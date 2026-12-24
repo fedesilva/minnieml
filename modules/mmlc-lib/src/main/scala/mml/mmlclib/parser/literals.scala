@@ -6,23 +6,32 @@ import mml.mmlclib.ast.*
 
 import MmlWhitespace.*
 
-/** Parses numeric literals.
+/** Parses numeric literals. A literal with a fractional part is a Float, or a Double when it ends
+  * with `D`; digits alone are an Int, up to 2147483648, the magnitude of the minimum Int. Larger
+  * values fail to parse.
+  *
+  * The alternatives run Double, then Float, then Int, because each later form matches a prefix of
+  * an earlier one. Only the Double alternative checks a word boundary: a `D` followed by a letter,
+  * digit, or `_` does not complete a Double, so `1.5Dx` parses as the Float `1.5` followed by the
+  * name `Dx`. Float and Int stop at their last digit, so `1.5x` and `1coco` split the same way.
+  * Rejecting these malformed numbers is a follow-up in `context/tasks/double-and-n-body.md`.
   *
   * Examples:
   * {{{
   * 42
   * 3.14
   * .5
+  * 3.14D
+  * .5D
   * }}}
   */
 private[parser] def numericLitP(info: SourceInfo)(using P[Any]): P[LiteralValue] =
   import fastparse.NoWhitespace.*
   P(
-    tokenP(info)((CharIn("0-9").rep(1) ~ "." ~ CharIn("0-9").rep(1)).!)
-      .map { token =>
-        LiteralFloat(token.location, token.value.toFloat)
-      } |
-      tokenP(info)(("." ~ CharIn("0-9").rep(1)).!).map { token =>
+    tokenP(info)(decimalP.! ~ "D" ~ wordBoundary).map { token =>
+      LiteralDouble(token.location, token.value.toDouble)
+    } |
+      tokenP(info)(decimalP.!).map { token =>
         LiteralFloat(token.location, token.value.toFloat)
       } |
       tokenP(info)(CharIn("0-9").rep(1).!).flatMap { token =>
@@ -31,6 +40,11 @@ private[parser] def numericLitP(info: SourceInfo)(using P[Any]): P[LiteralValue]
           case None => Fail
       }
   )
+
+/** Matches a number with a fractional part, with or without an integer part: `3.14` or `.5`. */
+private def decimalP[$: P]: P[Unit] =
+  import fastparse.NoWhitespace.*
+  P(CharIn("0-9").rep ~ "." ~ CharIn("0-9").rep(1))
 
 /** Parses string literals enclosed in double quotes.
   *

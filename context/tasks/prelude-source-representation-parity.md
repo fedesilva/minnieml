@@ -68,7 +68,7 @@ Source inspection establishes the following cases; this is not a successful pars
 
 Evidence sources:
 
-- [Synthetic type definitions](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/package.scala)
+- [Synthetic type definitions](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Types.scala)
 - [Native representation grammar](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/parser/types.scala)
 - [Binding identifier grammar](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/parser/identifiers.scala)
 - [Native implementation grammar](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/parser/expressions.scala)

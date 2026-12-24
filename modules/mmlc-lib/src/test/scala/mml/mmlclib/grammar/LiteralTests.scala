@@ -7,98 +7,26 @@ import munit.*
 
 class LiteralTests extends BaseEffFunSuite:
 
-  test("String Literal has correct typespec") {
-    parseNotFailed(
-      """
-        let a = "hello";
-      """.stripMargin
-    ).map { m =>
-      prettyPrintAst(m)
-      assert(m.members.head.isInstanceOf[Bnd])
-      m.members.head
-    }.map {
-      case bnd: Bnd =>
-        bnd.value.terms.head.typeSpec match
-          case Some(TypeRef(_, "String", _, _)) =>
-          // pass
-          case other =>
-            fail(s"Expected `Some(TypeRef(\"String\"))`, got $other")
-      case _ => fail("Expected a let")
+  for (syntax, typeName) <- List(
+      "\"hello\"" -> "String",
+      "1" -> "Int",
+      "1.0" -> "Float",
+      "1.0D" -> "Double",
+      "true" -> "Bool",
+      "()" -> "Unit"
+    )
+  do
+    test(s"$typeName literal has correct typespec") {
+      parseNotFailed(s"let a = $syntax;").map { m =>
+        m.members.head match
+          case bnd: Bnd =>
+            bnd.value.terms.head.typeSpec match
+              case Some(TypeRef(_, `typeName`, _, _)) =>
+              case other =>
+                fail(s"Expected `Some(TypeRef(\"$typeName\"))`, got $other\n${prettyPrintAst(bnd)}")
+          case _ => fail("Expected a let")
+      }
     }
-  }
-
-  test("Int Literal has correct typespec") {
-    parseNotFailed(
-      """
-        let a = 1;
-      """.stripMargin
-    ).map { m =>
-      assert(m.members.head.isInstanceOf[Bnd])
-      m.members.head
-    }.map {
-      case bnd: Bnd =>
-        bnd.value.terms.head.typeSpec match
-          case Some(TypeRef(_, "Int", _, _)) =>
-          // pass
-          case other =>
-            fail(s"Expected `Some(TypeRef(\"Int\"))`, got $other")
-      case _ => fail("Expected a let")
-    }
-  }
-
-  test("Float literal has correct typespec") {
-    parseNotFailed(
-      """
-        let f = 1.0;
-      """.stripMargin
-    ).map { m =>
-      assert(m.members.head.isInstanceOf[Bnd])
-      m.members.head
-    }.map {
-      case bnd: Bnd =>
-        bnd.value.terms.head.typeSpec match
-          case Some(TypeRef(_, "Float", _, _)) =>
-          case other =>
-            fail(s"Expected `Some(TypeRef(\"Float\"))`, got $other \n ${prettyPrintAst(bnd)} ")
-      case _ => fail("Expected a let")
-    }
-  }
-
-  test("Bool literal has correct typespec") {
-    parseNotFailed(
-      """
-        let a = true;
-      """.stripMargin
-    ).map { m =>
-      assert(m.members.head.isInstanceOf[Bnd])
-      m.members.head
-    }.map {
-      case bnd: Bnd =>
-        bnd.value.terms.head.typeSpec match
-          case Some(TypeRef(_, "Bool", _, _)) =>
-          case other =>
-            fail(s"Expected `Some(TypeRef(\"Bool\"))`, got $other")
-      case _ => fail("Expected a let")
-    }
-  }
-
-  test("Unit literal has correct typespec") {
-    parseNotFailed(
-      """
-        let a = ();
-      """.stripMargin
-    ).map { m =>
-      assert(m.members.head.isInstanceOf[Bnd])
-      m.members.head
-    }.map {
-      case bnd: Bnd =>
-        bnd.value.terms.head.typeSpec match
-          case Some(TypeRef(_, "Unit", _, _)) =>
-          case other =>
-            fail(s"Expected `Some(TypeRef(\"Unit\"))`, got $other")
-      case _ => fail("Expected a let")
-    }
-  }
 
   test("parses floats correctly") {
     parseNotFailed(
@@ -162,4 +90,36 @@ class LiteralTests extends BaseEffFunSuite:
             fail(s"Expected [LiteralFloat, Ref(+.), LiteralFloat], got: ${prettyPrintAst(bnd)}")
       case _ => fail("Expected a binding")
     }
+  }
+
+  test("parses Double literals at full precision, with or without an integer part") {
+    parseNotFailed(
+      """
+        let mass = 4.84143144246472090D;
+        let step = .01D;
+      """
+    ).map { m =>
+      m.members.collect { case bnd: Bnd => bnd.value.terms } match
+        case List(List(LiteralDouble(_, mass)), List(LiteralDouble(_, step))) =>
+          assertEquals(clue(mass), clue(4.84143144246472090))
+          assertEquals(clue(step), clue(0.01))
+        case _ =>
+          fail(s"Expected one LiteralDouble per binding, got: ${prettyPrintAst(m)}")
+    }
+  }
+
+  test("whitespace before D does not form a Double literal") {
+    // `1.5 D` is the Float `1.5` followed by the name `D`, which is undefined.
+    semVisibleState("let x = 1.5 D;").map { result =>
+      assertEquals(result.errors.map(undefinedValueName), List("D"))
+    }
+  }
+
+  test("a Double literal followed by whitespace and another argument stays a Double") {
+    semNotFailed(
+      """
+        fn add(a: Double, b: Double): Double = a + b;;
+        let sum = add 1.5D 2.5D;
+      """
+    )
   }

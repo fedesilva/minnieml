@@ -103,6 +103,10 @@ during, and after approved work: current implementation, evidence, decisions, bl
 action. Keep detail there or in linked evidence records, not duplicated in the tracker.
 Do not rewrite historical evidence or treat another branch's completed checklist as current.
 
+Record bugs found outside the task's scope in its **Risks / Notes** section. Describe the
+impact and evidence, distinguishing confirmed behavior from suspected problems. Leave the
+decision to create a separate task to the Author.
+
 ## Authority and planning
 
 - Create or edit Tracked Items only when asked or within an approved task plan that includes
@@ -146,6 +150,12 @@ planning. It does not authorize implementation.
 `needs_work` means review or verification identified revisions required before signoff.
 It does not expand the approved scope.
 
+Use `ready_for_signoff` only after the applicable checks pass. For code changes,
+including checkpoints and subtasks, complete local `post-chores` and record the scope,
+verification results and clean `code-review` outcome in Task Working Memory first.
+Keep active work `in_progress` while review is pending. If code changes, withdraw
+readiness until those changes pass review.
+
 Record deferral and missing approvals in task working memory; do not turn them into a
 claim that implementation ran. Migrating an old task does not approve its implementation.
 
@@ -173,11 +183,13 @@ completion. Explicit limits such as "do not commit" override these defaults. Pus
 All logging instructions in this lifecycle are conditional on the [Changelog](#changelog)
 rules below. Closing or committing work does not by itself require a changelog entry.
 
-1. Run applicable verification from `context/coding-rules.md`. Use local `post-chores` for
-   tracked-task completion and compiler work; non-compiler errands need only relevant checks.
+1. Complete local `post-chores` for the confirmed task, subtask, or errand before
+   recording signoff, marking completion, or committing under a close command.
    Record failures, ignores, and explicit waivers accurately. A close command does not
    waive required checks or authorize unrelated implementation.
-2. Before completing a task, verify that no open subtasks or unchecked plan items remain.
+2. Before closing a task, review **Risks / Notes** and present any outstanding findings
+   to the Author so they can decide which to record as separate tasks.
+   Verify that no open subtasks or unchecked plan items remain.
    For a subtask, verify only its scoped checklist and leave unfinished sibling items and
    the parent open. Record the signoff supplied by the close command. Report unfinished
    scoped work or failing checks instead of claiming completion; scope reductions require
@@ -188,7 +200,7 @@ rules below. Closing or committing work does not by itself require a changelog e
    Preserve unrelated changes. If the commit fails, report the failure and leave a clear
    task or errand note that the commit remains pending; do not report closure as complete.
 
-Subtasks can be checked off within approved work when supported by evidence. Passing checks
+Check off a subtask within approved work only after applicable checks and required signoff. Passing checks
 alone and automatic checklist updates do not authorize whole-task completion or a commit.
 An explicit `close subtask` command authorizes the scoped commit.
 Task creation and archive operations do not authorize commits. Never delete task history
@@ -248,8 +260,7 @@ links. External actions require an explicit request; do not recreate a sync obli
 
 ## Review routing
 
-For tracking consistency, use `.skills/tracking-doc-review/SKILL.md` in the current agent.
-For code and affected technical documents, use `.skills/code-review/SKILL.md` when
-post-chores applies or the Author requests review. Post-chores covers tracked-task completion
-and compiler handoffs, including compiler errands, not non-compiler errands or simple asks.
+Use local `tracking-doc-review` in the current agent for tracking files. When code
+and tracking change together, run local `code-review` on the code only. Updating
+tracking records alone never triggers or restarts code review.
 QA rules and verification commands remain owned by their repository files.

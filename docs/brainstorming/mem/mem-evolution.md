@@ -151,6 +151,17 @@ The implementation names the cleanup operation, replacing the
 `[mem=heap, free=...]` cleanup contract. Allocation and representation remain
 separate concerns.
 
+### Owned pointers
+
+Use one generic `Ptr 'T` for owned storage in place of element-specific types
+such as `FloatPtr` and `DoublePtr`. `Ptr 'T` should implement `Unique` and release
+the allocation on drop.
+
+Reading `a.data` borrows the pointer for at most the lifetime of `a`. A consuming
+parameter such as `~data: Ptr 'T` requires an owned pointer. The compiler should
+therefore reject `FloatArray a.length a.data`, which would give two arrays
+ownership of the same allocation.
+
 ### Aggregates
 
 Users can implement `Unique` for native types and for MML types.

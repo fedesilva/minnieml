@@ -1,5 +1,6 @@
 package mml.mmlclib.semantic
 
+import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.test.BaseEffFunSuite
 
@@ -29,6 +30,11 @@ class LiteralSourceOriginTests extends BaseEffFunSuite:
     val synthFloat = LiteralFloat(synth, 1.25f, Some(TypeRef(synth, "Float")), None)
     assertEquals(LiteralFloat.unapply(locFloat), Some((locOrigin, 1.25f)))
     assertEquals(LiteralFloat.unapply(synthFloat), Some((synth, 1.25f)))
+
+    val locDouble   = LiteralDouble(span, 1.25)
+    val synthDouble = LiteralDouble(synth, 1.25, TypeRef(synth, "Double").some, none)
+    assertEquals(LiteralDouble.unapply(locDouble), (locOrigin, 1.25).some)
+    assertEquals(LiteralDouble.unapply(synthDouble), (synth, 1.25).some)
 
     val locUnit   = LiteralUnit(span)
     val synthUnit = LiteralUnit(synth, Some(TypeRef(synth, "Unit")), None)

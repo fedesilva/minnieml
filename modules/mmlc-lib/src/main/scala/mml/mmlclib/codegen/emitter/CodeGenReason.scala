@@ -94,7 +94,7 @@ enum CodeGenReason derives CanEqual:
   case MissingHoleSpan
   case MissingHoleNominalType(typeSpec: Type)
   case MissingHoleType
-  case MissingStringLiteralType
+  case MissingLiteralType
   case MissingBinaryTemplate(opRef: Ref)
   case MissingUnaryTemplate(opRef: Ref)
   case NonNativeType(name: String)

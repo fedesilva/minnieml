@@ -250,37 +250,44 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
     }
   }
 
-  test("loopified move lambda frees its heap capture once before the back-edge") {
-    val source = """
-      fn run(i: Int): Unit =
-        if i > 0 then
-          let m = int_to_str i;
-          let g = ~{ println m; };
-          g ();
-          run (i - 1);
+  for (capturedType, allocation, use) <- List(
+      ("String", "int_to_str i", "println value"),
+      ("DoubleArray", "ar_double_new i", "println (to_str (ar_double_len value))")
+    )
+  do
+    test(s"loopified move lambda frees its $capturedType once before the back edge"):
+      val source = s"""
+        fn run(i: Int): Unit =
+          if i > 0 then
+            let value = $allocation;
+            let g = ~{ $use; };
+            g ();
+            run (i - 1);
+          ;
         ;
-      ;
-    """
+      """
 
-    compileAndGenerate(source, config = CompilerConfig.default.copy(noTco = false)).map { llvmIr =>
-      val loop  = functionBody(llvmIr, "test_run")
-      val owned = assertOwnedEnvironment(llvmIr, loop, "%struct.String", "__free_String")
+      val config = CompilerConfig.default.copy(noTco = false)
+      compileAndGenerate(source, config = config).map { llvmIr =>
+        val loop    = functionBody(llvmIr, "test_run")
+        val release = s"__free_$capturedType"
+        val owned   = assertOwnedEnvironment(llvmIr, loop, s"%struct.$capturedType", release)
 
-      assertCalls(loop, owned.destructor, 1)
-      assertCalls(loop, "test_run", 0)
-      assertPhiPredecessors(loop)
-      assertEquals(phiCount(loop), 1)
+        assertCalls(loop, owned.destructor, 1)
+        assertCalls(loop, "test_run", 0)
+        assertPhiPredecessors(loop)
+        assertEquals(phiCount(loop), 1)
 
-      val backEdges = basicBlocks(loop).filter(_.instructions.last == "br label %loop.header")
-      val iteration = backEdges.filter(_.body.contains(s"@${owned.destructor}("))
-      assertEquals(iteration.length, 1, loop)
+        val backEdges = basicBlocks(loop).filter(_.instructions.last == "br label %loop.header")
+        val iteration = backEdges.filter(_.body.contains(s"@${owned.destructor}("))
+        assertEquals(iteration.length, 1, loop)
 
-      val entry = closureEntry(iteration.head.body)
-      assertCalls(loop, entry, 1)
-      assertCaptureLifetime(iteration.head.body, owned.capture, entry, owned.destructor)
-      assertCalls(expandNativeAdapters(llvmIr, loop), "__free_String", 0)
-    }
-  }
+        val entry = closureEntry(iteration.head.body)
+        assertCalls(loop, entry, 1)
+        assertCaptureLifetime(iteration.head.body, owned.capture, entry, owned.destructor)
+        assertCalls(expandNativeAdapters(llvmIr, functionBody(llvmIr, entry)), release, 0)
+        assertCalls(expandNativeAdapters(llvmIr, loop), release, 0)
+      }
 
   test("loopified borrow closures carried across iterations are rejected") {
     val source =

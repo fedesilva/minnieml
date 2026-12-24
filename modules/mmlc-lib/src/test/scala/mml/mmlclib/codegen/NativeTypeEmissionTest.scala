@@ -66,7 +66,7 @@ class NativeTypeEmissionTest extends BaseEffFunSuite:
     compileAndGenerate(source).map { llvmIr =>
       assert(llvmIr.contains("declare ptr @mk_opaque()"), s"missing ptr return:\n$llvmIr")
       assert(
-        llvmIr.contains("@test_handle = global ptr zeroinitializer"),
+        llvmIr.contains("@test_handle = internal global ptr zeroinitializer"),
         s"missing ptr global:\n$llvmIr"
       )
       assert(

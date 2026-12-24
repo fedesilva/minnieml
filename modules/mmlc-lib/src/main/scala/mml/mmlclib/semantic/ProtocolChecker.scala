@@ -6,6 +6,7 @@ import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DeclarationQueries, TypeFailureQueries}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticId, DiagnosticStore}
+import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 /** Validates protocol declarations and turns instance members into ordinary functions with the
   * types and constraints required by their signatures. The registry connects each protocol

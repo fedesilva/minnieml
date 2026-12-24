@@ -102,6 +102,18 @@ let result = identity Number 7;"""
     }
   }
 
+  test("Float and Double literals are number tokens; a Double token spans its D suffix") {
+    val source = """let ratio = 1.5;
+let mass = 1.5D;"""
+    semNotFailed(source).map { module =>
+      val tokens = decodeTokens(SemanticTokens.compute(module))
+      assertEquals(
+        tokens.filter(_.tokenType == TokenType.Number),
+        List(DecodedToken(1, 13, 3, TokenType.Number), DecodedToken(2, 12, 4, TokenType.Number))
+      )
+    }
+  }
+
   test("local generic templates supply source tokens once across multiple instances") {
     val source = """fn main(): Int =
   fn identity(~value: 'T): 'T = value;;

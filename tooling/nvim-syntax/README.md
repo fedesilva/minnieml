@@ -16,7 +16,7 @@ Syntax highlighting and LSP support for MinnieML (`.mml`) files in Neovim.
   - Keywords: `fn`, `let`, `op`, `type`, `module`, `inline`, `protocol`, `instance`, contextual `where`, `if`/`then`/`else`
   - Comments: line comments (`//`) and documentation comments (`/* ... */`)
   - Operators: symbolic (`+`, `-`, `==`, etc.) and alphanumeric (`and`, `or`, `not`)
-  - Literals: strings, integers, floats, booleans
+  - Literals: strings, integers, floats, doubles, booleans
   - Types: uppercase identifiers (`Int`, `String`, `Bool`, etc.)
   - Metal annotations: `@metal:repr`, `@metal:ffi`, `@metal:tpl`
   - Special constants: `()`, `???`, `_`
@@ -156,7 +156,7 @@ You should see: `filetype=mml`
 
 ### Testing
 
-Check contextual constraint highlighting with the real syntax engine, independently of LSP:
+Run the contextual constraint and numeric highlighting tests in Neovim without LSP.
 
 ```sh
 NVIM_LOG_FILE=/dev/null nvim --headless -u NONE -i NONE -l tooling/nvim-syntax/test/syntax.lua
@@ -257,8 +257,10 @@ The following MML-specific highlight groups are defined:
 - `mmlConstant` - (), ???, _
 - `mmlOperator` - operators
 - `mmlString` - string literals
-- `mmlNumber` - numeric literals
+- `mmlNumber` - integer literals
 - `mmlFloat` - float literals
+- `mmlDouble` - double literals such as `0.01D` and `.5D`. This group links directly to
+  `Float`, so customizing `mmlFloat` leaves doubles unchanged.
 - `mmlType` - type identifiers
 - `mmlNative` - @metal:repr, @metal:ffi, and @metal:tpl annotations
 - `mmlIdentifier` - variable/function names

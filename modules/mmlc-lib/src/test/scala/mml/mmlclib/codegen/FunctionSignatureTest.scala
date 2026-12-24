@@ -391,7 +391,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       val mainBody = functionBodyMatching(llvmIr, "test_main\\(\\) #0")
 
       assert(
-        llvmIr.contains("@test_chooser = global { ptr, ptr }"),
+        llvmIr.contains("@test_chooser = internal global { ptr, ptr }"),
         s"chooser should still lower as a fat-pointer global. IR:\n$llvmIr"
       )
       assert(

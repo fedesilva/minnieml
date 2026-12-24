@@ -1,6 +1,7 @@
 package mml.mmlclib.ast
 
 import cats.data.NonEmptyList
+import cats.syntax.all.*
 import mml.mmlclib.errors.DiagnosticId
 
 enum MemEffect derives CanEqual:
@@ -25,11 +26,7 @@ sealed trait Term extends AstNode, Typeable, FromSource:
     case x: Ref => x.copy(typeAsc = Some(t))
     case x: Placeholder => x.copy(typeAsc = Some(t))
     case x: Hole => x.copy(typeAsc = Some(t))
-    case x: LiteralInt => x.copy(typeAsc = Some(t))
-    case x: LiteralString => x.copy(typeAsc = Some(t))
-    case x: LiteralBool => x.copy(typeAsc = Some(t))
-    case x: LiteralUnit => x.copy(typeAsc = Some(t))
-    case x: LiteralFloat => x.copy(typeAsc = Some(t))
+    case x: LiteralValue => x.withTypes(typeSpec = x.typeSpec, typeAsc = t.some)
     case x: NativeImpl => x.copy(typeAsc = Some(t))
     case x: InvalidExpression => x.copy(typeAsc = Some(t))
     case _: ParseTermError => this
@@ -284,7 +281,18 @@ case class Hole(
 
 // **Literals**
 
-sealed trait LiteralValue extends Term, FromSource
+sealed trait LiteralValue extends Term, FromSource:
+
+  /** Returns this literal with the given computed type and ascription, keeping its value and
+    * source.
+    */
+  def withTypes(typeSpec: Option[Type], typeAsc: Option[Type]): LiteralValue = this match
+    case value: LiteralInt => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
+    case value: LiteralString => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
+    case value: LiteralBool => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
+    case value: LiteralUnit => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
+    case value: LiteralFloat => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
+    case value: LiteralDouble => value.copy(typeSpec = typeSpec, typeAsc = typeAsc)
 
 /** Retains the magnitude of Int32.MinValue until type checking selects concrete Int negation. */
 case class LiteralInt(
@@ -375,6 +383,25 @@ object LiteralFloat:
 
   def unapply(lit: LiteralFloat): Option[(SourceOrigin, Float)] =
     Some((lit.source, lit.value))
+
+case class LiteralDouble(
+  source:   SourceOrigin,
+  value:    Double,
+  typeSpec: Option[Type],
+  typeAsc:  Option[Type] = none
+) extends LiteralValue
+
+object LiteralDouble:
+  def apply(span: SrcSpan, value: Double): LiteralDouble =
+    new LiteralDouble(
+      SourceOrigin.Loc(span),
+      value,
+      TypeRef(SourceOrigin.Loc(span), "Double").some,
+      none
+    )
+
+  def unapply(lit: LiteralDouble): Option[(SourceOrigin, Double)] =
+    (lit.source, lit.value).some
 
 /** Marks the body of a function as a data type constructor The codegen will use the return type to
   * find the datatype fields. The typechecker will have to match the arguments types with the fields

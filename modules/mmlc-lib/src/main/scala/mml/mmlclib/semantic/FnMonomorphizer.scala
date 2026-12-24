@@ -481,24 +481,9 @@ object FnMonomorphizer:
           )
         )
 
-      case i: LiteralInt =>
-        i.copy(typeSpec = i.typeSpec.map(scope.tpe), typeAsc = i.typeAsc.map(scope.tpe))
-          .pure[Expand]
-
-      case s: LiteralString =>
-        s.copy(typeSpec = s.typeSpec.map(scope.tpe), typeAsc = s.typeAsc.map(scope.tpe))
-          .pure[Expand]
-
-      case b: LiteralBool =>
-        b.copy(typeSpec = b.typeSpec.map(scope.tpe), typeAsc = b.typeAsc.map(scope.tpe))
-          .pure[Expand]
-
-      case f: LiteralFloat =>
-        f.copy(typeSpec = f.typeSpec.map(scope.tpe), typeAsc = f.typeAsc.map(scope.tpe))
-          .pure[Expand]
-
-      case u: LiteralUnit =>
-        u.copy(typeSpec = u.typeSpec.map(scope.tpe), typeAsc = u.typeAsc.map(scope.tpe))
+      case lit: LiteralValue =>
+        lit
+          .withTypes(typeSpec = lit.typeSpec.map(scope.tpe), typeAsc = lit.typeAsc.map(scope.tpe))
           .pure[Expand]
 
       case n: NativeImpl =>

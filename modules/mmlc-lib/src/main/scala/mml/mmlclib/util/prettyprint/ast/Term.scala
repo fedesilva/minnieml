@@ -249,6 +249,10 @@ def prettyPrintTerm(
       val spanStr = if showSourceSpans then printSourceOrigin(lit.source) else ""
       s"${indentStr}LiteralFloat ${lit.value} $spanStr"
 
+    case lit: LiteralDouble =>
+      val spanStr = if showSourceSpans then printSourceOrigin(lit.source) else ""
+      s"${indentStr}LiteralDouble ${lit.value} $spanStr"
+
     case lit: LiteralUnit =>
       val spanStr = if showSourceSpans then printSourceOrigin(lit.source) else ""
       s"${indentStr}LiteralUnit $spanStr"

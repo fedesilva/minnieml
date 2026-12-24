@@ -361,12 +361,7 @@ object TypeResolver:
         for
           spec <- lit.typeSpec.traverse(resolveType(_, member, scope))
           ascription <- lit.typeAsc.traverse(resolveType(_, member, scope))
-        yield lit match
-          case value: LiteralInt => value.copy(typeSpec = spec, typeAsc = ascription)
-          case value: LiteralString => value.copy(typeSpec = spec, typeAsc = ascription)
-          case value: LiteralBool => value.copy(typeSpec = spec, typeAsc = ascription)
-          case value: LiteralUnit => value.copy(typeSpec = spec, typeAsc = ascription)
-          case value: LiteralFloat => value.copy(typeSpec = spec, typeAsc = ascription)
+        yield lit.withTypes(typeSpec = spec, typeAsc = ascription)
 
       case _ =>
         // Other terms don't have type ascriptions that need resolution

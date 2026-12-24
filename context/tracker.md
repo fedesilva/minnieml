@@ -6,11 +6,6 @@ Tasks and their open subitems are listed in priority order: first listed means f
 
 ## Global
 
-* QA
-  - Record QA findings in [QA misses](tasks/qa-misses.md). Select individual items or related
-  groups for cleanup; create dedicated tasks when they need their own plans.
-  - if you have QA findings, surface them clearly to The Author.
-
 ### Maxim
 
 As a general rule, we want to FIX things not PATCH bugs;

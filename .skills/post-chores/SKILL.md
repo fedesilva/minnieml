@@ -1,13 +1,14 @@
 ---
 name: post-chores
-description: Run final checks and review when closing a tracked task or handing off compiler changes, including compiler errands. Excludes non-compiler errands and simple asks.
+description: Verify work before closure and require clean self-review through the local code-review skill before any code handoff, including intermediate checkpoints. Use tracking-doc-review for tracking files.
 ---
 
 # Post Chores
 
-Apply only when closing a tracked task or handing off compiler changes. A sample,
-wording edit, or other intermediate artifact does not itself trigger this workflow.
-For non-compiler errands and simple asks, perform only checks relevant to the change.
+Apply before handing off code, marking it `ready_for_signoff`, or closing a task,
+subtask, or errand. For non-code work, stop after the applicable checks and focused
+tracking review. Report progress or blockers without requesting signoff while code
+review is pending.
 
 Read `AGENTS.md`, `context/coding-rules.md`, `context/qa-rules-and-coding-style.md`,
 and `context/dev-tools.md` directly. When tracking is involved, also read tracking rules,
@@ -43,24 +44,42 @@ Do not report tracking clean while a completed step is still presented as next, 
 or blocked work anywhere in the affected current records. Report unresolved ambiguity
 explicitly rather than passing it to the next task-pick as routine cleanup.
 
-Keep this review separate from code review. Pass its result as evidence when an independent
-review is also needed.
+Keep tracking files out of the code review diff, even when they accompany code.
 
-## Independent adversarial review
+## Self-review for code changes
 
-For code, tooling, workflow rules/skills, or affected technical documentation, invoke local
-`code-review` after ordinary checks. Pure task bookkeeping needs only the focused review.
-Give the fresh reviewer the exact scope, approved goal, source paths, verification evidence,
-skipped gates, and limitations. The code-review skill owns isolation, per-claim verification,
-fallback approval, reporting, and narrow re-review; do not substitute a compliance scan.
+Self-review means running the local `code-review` skill. Inspecting the diff, running
+tests or checking tracking consistency cannot satisfy this requirement. Include code
+at every checkpoint, including tooling, editor grammars, samples and tests. Require
+all six specialists and a fresh verifier for each atomic claim.
 
-Fix confirmed findings within approved scope, rerun affected checks, and use that skill's
-narrow re-review. Raise findings that need a new decision or unavailable evidence. Do not
-silently waive a failing required gate.
+1. After verification and any focused tracking review, follow `code-review` to spawn
+   a separate coordinator for the complete code diff, including generated and
+   untracked code. Supply the approved goal, scope, source paths, current
+   verification evidence, skipped gates, and limitations.
+   The coordinator dispatches the specialists and verifiers and returns their findings.
+2. If the review returns confirmed findings, end the read-only review and fix all
+   findings within the approved scope, each with the smallest edit; do not rewrite
+   surrounding comments or prose. Rerun affected checks and refresh the focused
+   tracking review when applicable.
+3. Invoke `code-review` again for a narrow re-review of each fix with fresh agents
+   and updated evidence. Repeat steps 2 and 3 for any remaining or new findings
+   until the review comes back clean. Include wording and comment fixes.
 
-## Handoff
+A clean result requires complete coverage of the original scope and all subsequent
+changes, completed independent verification, and no actionable findings. Recover
+missing coverage through `code-review`. If a decision, unavailable evidence, or
+a failing required check blocks completion, report the blocker and withhold handoff.
 
-Recheck status and the final diff. State changes, evidence, open findings, and verification
-limits. Distinguish semantic checks, LLVM validation, execution, sanitizers, and performance
-measurements. Keep task working memory current. Commit only when authorized, including
-by a close command under the tracking rules.
+## Code handoff
+
+Keep task working memory current. Recheck status and confirm the final code diff matches
+the reviewed scope. If it changed, rerun affected checks and repeat the review loop
+for the changed scope. Reuse completed review evidence for unchanged work.
+Check again after any closure edits and before committing.
+For tracking-only edits, repeat `tracking-doc-review` without restarting code review.
+
+Report the scope, checks, `code-review` coverage, findings and fixes,
+verifier outcomes and remaining limits before asking for signoff. Distinguish
+semantic checks, LLVM validation, execution, sanitizers, and performance measurements.
+Commit only when authorized, including by a close command under the tracking rules.

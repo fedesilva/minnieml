@@ -4,19 +4,21 @@ import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DestructionTargets, TypeMemoryQueries, TypeQueries}
 
-/** Proof used by ownership cleanup placement, independent of unfinished destructor bodies. */
+/** Checks whether destroying a closure and its owned captures only releases storage. */
 private[semantic] object StorageOnlyDestruction:
 
+  /** Binding IDs of native destructors that only release owned storage. */
   private val runtimeTargets = Set(
-    "stdlib::bnd::__free_String",
-    "stdlib::bnd::__free_Buffer",
-    "stdlib::bnd::__free_Rng",
-    "stdlib::bnd::__free_IntArray",
-    "stdlib::bnd::__free_StringArray",
-    "stdlib::bnd::__free_FloatArray",
-    "stdlib::bnd::free_cstr",
-    "stdlib::bnd::mml_free_raw"
-  )
+    "__free_String",
+    "__free_Buffer",
+    "__free_Rng",
+    "__free_IntArray",
+    "__free_StringArray",
+    "__free_FloatArray",
+    "__free_DoubleArray",
+    "free_cstr",
+    "mml_free_raw"
+  ).map(name => BindingIds.declaration("stdlib", name))
 
   /** Borrowed captures remain owned by their enclosing scope when an environment is released. */
   def ownedCaptures(lambda: Lambda): List[Ref] =

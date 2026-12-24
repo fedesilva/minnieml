@@ -228,9 +228,24 @@ def resolveToTypeFn(typeSpec: Type, resolvables: ResolvablesIndex): Option[TypeF
         case _ => None
     case _ => None
 
-/** Helper for generating syntactically correct LLVM IR global variable declaration */
-def emitGlobalVariable(name: String, typ: String, value: String): String =
-  s"@$name = global $typ $value"
+/** Only public definitions are visible to other LLVM modules. */
+private[emitter] def bindingLinkage(visibility: Visibility): String =
+  if visibility == Visibility.Public then "" else "internal "
+
+/** Emit a read-only binding when its value is available at definition time. A runtime initializer
+  * needs writable storage until it stores the binding's value.
+  */
+private[emitter] def emitGlobalVariable(
+  name:        String,
+  typ:         String,
+  visibility:  Visibility,
+  staticValue: Option[String]
+): String =
+  val storage = staticValue match
+    case Some(value) => s"constant $typ $value"
+    case None => s"global $typ zeroinitializer"
+
+  s"@$name = ${bindingLinkage(visibility)}$storage"
 
 /** Helper for generating syntactically correct LLVM IR function declaration */
 def emitFunctionDeclaration(name: String, returnType: String, params: List[String]): String =

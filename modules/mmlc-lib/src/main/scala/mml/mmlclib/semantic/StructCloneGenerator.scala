@@ -4,6 +4,7 @@ import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{NativeTypeQueries, TypeMemoryQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
+import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 import BindingIds.Allocation
 

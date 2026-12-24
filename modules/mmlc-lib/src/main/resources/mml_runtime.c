@@ -62,6 +62,12 @@ typedef struct FloatArray
     float *data;
 } FloatArray;
 
+typedef struct DoubleArray
+{
+    int32_t length;
+    double *data;
+} DoubleArray;
+
 // --- Random Number Generator ---
 typedef struct
 {
@@ -702,6 +708,35 @@ String double_to_str(double value)
     return copy_string_bytes(buffer, (size_t)length);
 }
 
+// Formats a value with `digits` decimals, as `%.*f` does. The length grows with `digits` and with
+// the value's integer digits (309 for 1e308), so it is measured before allocating. A negative digit
+// count panics, and so does one whose result could reach INT32_MAX bytes. A String's int32_t length
+// caps the result at INT32_MAX bytes, and Darwin's snprintf rejects a result of exactly that
+// length.
+String double_to_str_fixed(double value, int32_t digits)
+{
+    if (digits < 0)
+        mml_panic("to_str_fixed: negative digit count");
+    // snprintf returns an int and cannot report a result longer than INT_MAX bytes, so the bound is
+    // checked before calling snprintf. The 312 reserved bytes are a sign, at most 309 integer
+    // digits, the decimal point, and one byte that keeps the result below Darwin's INT32_MAX limit.
+    if (digits > INT32_MAX - 312)
+        mml_panic("to_str_fixed: digit count exceeds the String length bound");
+    int length = snprintf(NULL, 0, "%.*f", digits, value);
+    if (length < 0)
+        mml_panic("to_str_fixed: formatting failed");
+    char *data = (char *)malloc((size_t)length + 1);
+    if (!data)
+        mml_sys_oom_abort();
+    snprintf(data, (size_t)length + 1, "%.*f", digits, value);
+    return (String){checked_length((size_t)length), data};
+}
+
+String float_to_str_fixed(float value, int32_t digits)
+{
+    return double_to_str_fixed(value, digits);
+}
+
 String sizet_to_str(size_t value)
 {
     char buffer[32];
@@ -898,6 +933,21 @@ int run_process_with_output(const char *cmd, char *const argv[], char *output, s
     return WEXITSTATUS(status);
 }
 
+/** Check the index before a read or write. Missing storage or an out-of-range index
+ *  prints the array type, index and length to stderr and exits with status 1.
+ */
+FORCE_INLINE static void check_array_index(const char *type, const void *data,
+                                           int32_t length, int32_t idx)
+{
+    if (!data || idx < 0 || idx >= length)
+    {
+        fprintf(stderr, "%s index out of bounds: %lld (length: %lld)\n",
+                type, (long long)idx, (long long)length);
+        fflush(stderr);
+        exit(1);
+    }
+}
+
 // --- IntArray Functions ---
 FORCE_INLINE IntArray ar_int_new(int32_t size)
 {
@@ -920,36 +970,23 @@ FORCE_INLINE void ar_int_fill(IntArray arr, int32_t value)
 
 FORCE_INLINE void ar_int_set(IntArray arr, int32_t idx, int32_t value)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        fprintf(stderr, "IntArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("IntArray", arr.data, arr.length, idx);
     arr.data[idx] = value;
 }
 
 FORCE_INLINE void unsafe_ar_int_set(IntArray arr, int32_t idx, int32_t value)
-{    
+{
     arr.data[idx] = value;
 }
 
 FORCE_INLINE int32_t ar_int_get(IntArray arr, int32_t idx)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        
-        fprintf(stderr, "IntArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("IntArray", arr.data, arr.length, idx);
     return arr.data[idx];
 }
 
 FORCE_INLINE int32_t unsafe_ar_int_get(IntArray arr, int32_t idx)
-{    
+{
     return arr.data[idx];
 }
 
@@ -977,27 +1014,13 @@ FORCE_INLINE StringArray ar_str_new(int32_t size)
 
 FORCE_INLINE void ar_str_set(StringArray arr, int32_t idx, String value)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        
-        fprintf(stderr, "StringArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("StringArray", arr.data, arr.length, idx);
     arr.data[idx] = value;
 }
 
 FORCE_INLINE String ar_str_get(StringArray arr, int32_t idx)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        
-        fprintf(stderr, "StringArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("StringArray", arr.data, arr.length, idx);
     return arr.data[idx];
 }
 
@@ -1021,39 +1044,68 @@ FORCE_INLINE FloatArray ar_float_new(int32_t size)
 
 FORCE_INLINE void ar_float_set(FloatArray arr, int32_t idx, float value)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        fprintf(stderr, "FloatArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("FloatArray", arr.data, arr.length, idx);
     arr.data[idx] = value;
 }
 
 FORCE_INLINE void unsafe_ar_float_set(FloatArray arr, int32_t idx, float value)
-{    
+{
     arr.data[idx] = value;
 }
 
 FORCE_INLINE float ar_float_get(FloatArray arr, int32_t idx)
 {
-    if (!arr.data || idx < 0 || idx >= arr.length)
-    {
-        fprintf(stderr, "FloatArray index out of bounds: %lld (length: %lld)\n",
-                (long long)idx, (long long)arr.length);
-        fflush(stderr);
-        exit(1);
-    }
+    check_array_index("FloatArray", arr.data, arr.length, idx);
     return arr.data[idx];
 }
 
 FORCE_INLINE float unsafe_ar_float_get(FloatArray arr, int32_t idx)
-{    
+{
     return arr.data[idx];
 }
 
 FORCE_INLINE int32_t ar_float_len(FloatArray arr)
+{
+    return arr.length;
+}
+
+// --- DoubleArray Functions ---
+/** Allocates uninitialized doubles. Nonpositive sizes give an empty array. */
+FORCE_INLINE DoubleArray ar_double_new(int32_t size)
+{
+    if (size <= 0)
+        return (DoubleArray){0, NULL};
+
+    double *storage = (double *)malloc((size_t)size * sizeof(double));
+    if (!storage)
+        mml_sys_oom_abort();
+
+    return (DoubleArray){size, storage};
+}
+
+FORCE_INLINE void ar_double_set(DoubleArray arr, int32_t idx, double value)
+{
+    check_array_index("DoubleArray", arr.data, arr.length, idx);
+    arr.data[idx] = value;
+}
+
+FORCE_INLINE void unsafe_ar_double_set(DoubleArray arr, int32_t idx, double value)
+{
+    arr.data[idx] = value;
+}
+
+FORCE_INLINE double ar_double_get(DoubleArray arr, int32_t idx)
+{
+    check_array_index("DoubleArray", arr.data, arr.length, idx);
+    return arr.data[idx];
+}
+
+FORCE_INLINE double unsafe_ar_double_get(DoubleArray arr, int32_t idx)
+{
+    return arr.data[idx];
+}
+
+FORCE_INLINE int32_t ar_double_len(DoubleArray arr)
 {
     return arr.length;
 }
@@ -1118,6 +1170,12 @@ void __free_StringArray(StringArray arr)
 }
 
 void __free_FloatArray(FloatArray arr)
+{
+    if (arr.data)
+        free(arr.data);
+}
+
+void __free_DoubleArray(DoubleArray arr)
 {
     if (arr.data)
         free(arr.data);
@@ -1232,4 +1290,14 @@ FloatArray __clone_FloatArray(FloatArray arr)
 
     memcpy(new_data, arr.data, (size_t)arr.length * sizeof(float));
     return (FloatArray){arr.length, new_data};
+}
+
+DoubleArray __clone_DoubleArray(DoubleArray arr)
+{
+    if (!arr.data || arr.length <= 0)
+        return (DoubleArray){0, NULL};
+
+    DoubleArray copy = ar_double_new(arr.length);
+    memcpy(copy.data, arr.data, (size_t)arr.length * sizeof(double));
+    return copy;
 }

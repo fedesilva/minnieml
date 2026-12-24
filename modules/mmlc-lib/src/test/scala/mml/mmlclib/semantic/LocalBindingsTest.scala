@@ -444,7 +444,7 @@ class LocalBindingsTest extends BaseEffFunSuite:
         second 2;
       ;
     """).map { parsed =>
-      val module  = injectCommonFunctions(injectStandardOperators(injectBasicTypes(parsed)))
+      val module  = injectStandardLibrary(parsed)
       val initial = CompilerState.empty(module, SourceInfo(""), CompilerConfig.default)
       val phases = phasesBeforeTypeChecking ++ List(
         TypeChecker.rewriteModule

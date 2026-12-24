@@ -12,7 +12,7 @@ If the request names the wrong kind, both are in flight, or the target is unclea
 the Author to confirm which workstream to close and wait. Do not silently reinterpret
 the command. An open entry in `context/tracker.md` alone does not establish work in flight.
 
-Use local `post-chores` only for compiler work; otherwise run checks relevant to the change.
+Follow local `post-chores`. Run `code-review` only for code changes.
 Then use local `draft-commit` to prepare and execute the already authorized commit.
 Do not create or close a tracked task.
 The close command does not waive failing checks or authorize a push.

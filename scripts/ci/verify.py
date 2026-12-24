@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import sys
 
+from benchmark import DEFAULT_WARMUPS, NBODY_WARMUPS, RUNS, SECONDS_PER_RUN
 from process import run_command
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,7 +132,7 @@ def benchmark_statistics(document):
         codes = [sample["exit_code"] for sample in samples]
     else:
         return None
-    if len(times) != 10 or len(codes) != 10 or any(code != 0 for code in codes):
+    if len(times) != RUNS or len(codes) != RUNS or any(code != 0 for code in codes):
         return None
     if any(not math.isfinite(value) or value < 0 for value in times):
         return None
@@ -152,7 +153,9 @@ def report():
         lines.append(f"| {name} | {status} | {check.get('seconds', '—')} |")
     lines += ["", "Unavailable, pending, or running checks are not passing evidence.",
               "", "## MML benchmark execution", "",
-              "Two warmups; ten measured runs; 300-second execution limit per invocation.",
+              f"Hyperfine uses {NBODY_WARMUPS} warmups for n-body and {DEFAULT_WARMUPS} for "
+              f"other programs. Each program has {RUNS} measured runs with a "
+              f"{SECONDS_PER_RUN}-second limit per invocation.",
               "Measurements include process startup, the GNU timeout wrapper, and output capture.",
               "Compilation time is reported separately as benchmark-build above.", "",
               "| Binary (arguments) | Runs | Median (s) | Min (s) | Max (s) | Stddev (s) |",

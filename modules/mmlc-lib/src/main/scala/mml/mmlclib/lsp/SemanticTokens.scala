@@ -200,10 +200,7 @@ object SemanticTokens:
       case cond: Cond =>
         collectFromCond(cond, module)
 
-      case lit: LiteralInt =>
-        lit.spanOpt.flatMap(tokenAt(_, TokenType.Number)).toList
-
-      case lit: LiteralFloat =>
+      case lit @ (_: LiteralInt | _: LiteralFloat | _: LiteralDouble) =>
         lit.spanOpt.flatMap(tokenAt(_, TokenType.Number)).toList
 
       case lit: LiteralString =>

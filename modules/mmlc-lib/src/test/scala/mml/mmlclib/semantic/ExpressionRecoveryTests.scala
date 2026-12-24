@@ -4,6 +4,7 @@ import mml.mmlclib.ast.*
 import mml.mmlclib.compiler.{CompilerConfig, CompilerState}
 import mml.mmlclib.errors.DiagnosticRelation
 import mml.mmlclib.parser.SourceInfo
+import mml.mmlclib.semantic.stdlib.{injectBasicTypes, injectStandardOperators}
 import mml.mmlclib.test.BaseEffFunSuite
 
 class ExpressionRecoveryTests extends BaseEffFunSuite:

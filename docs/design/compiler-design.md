@@ -239,7 +239,7 @@ enum Capture:
   - `typeArgs` records the checked substitution in the generic declaration's binder order.
     `protocolType` records the rigid type variable justifying an abstract protocol operation;
     its target remains the protocol signature's ID until concrete instantiation.
-- **`LiteralInt`, `LiteralFloat`, `LiteralString`, `LiteralBool`, `LiteralUnit`**
+- **`LiteralInt`, `LiteralFloat`, `LiteralDouble`, `LiteralString`, `LiteralBool`, `LiteralUnit`**
 - **`Tuple`**: Tuple of expressions `(expr1, expr2, ...)`
 - **`Placeholder`**: Pattern matching placeholder `_`
 - **`Hole`**: Typed hole `???` (for incomplete code)
@@ -706,7 +706,7 @@ local templates in its existing resolvables index. Editor queries use that modul
 there is no saved copy of the source module.
 
 The semantic stage injects the standard library and wires phases in this order:
-0. **Stdlib injection**: Adds prelude types, operators, and functions (with stable `stdlib::<name>` IDs).
+0. **Stdlib injection** adds types, operators and functions with stable IDs under `stdlib::`.
    `CString` is an owned native byte pointer. `to_cstr` borrows a `String` and returns an
    allocated copy; its consuming `free_cstr` destructor binds to C's `free`. These use the
    ordinary native allocation and scope-destruction rules, including borrowed captures.
@@ -875,11 +875,11 @@ parameterless lambdas each introduce an ordinal scope path for nested allocation
 
 ### Semantic Phase 4: ConstructorGenerator
 
-**Purpose**: Generate synthetic constructor `Bnd` nodes for each `TypeStruct` declaration.
+**Purpose**: Generate field constructors for user structs and native structs.
 
 **Behavior**:
-- Walks all module members looking for `TypeStruct` definitions.
-- For each struct, inserts a `__mk_StructName` `Bnd` immediately after the `TypeStruct` member.
+- Visits `TypeStruct` declarations and native struct definitions with fields.
+- Inserts a `__mk_StructName` binding immediately after each eligible declaration.
 - The generated `Bnd` contains a `Lambda` with one `FnParam` per field, a `DataConstructor`
   body, and `BindingMeta` with `kind = BindingKind.Constructor`.
 
@@ -1800,12 +1800,23 @@ Expression codegen lowers the validated operations with the normal target ABI.
 
 ## 9. Standard library injection
 
-Library loading is not implemented yet.
+`SemanticStage` calls three injectors in
+[`semantic.stdlib`](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib)
+before duplicate-name checking. The compiler constructs these declarations directly.
+[`prelude.mml`](../../modules/mmlc-lib/src/main/resources/prelude.mml) is a reference listing.
 
-The compiler injects predefined types, operators, and functions before semantic analysis.
-Types and common functions are injected in `semantic/package.scala`; numeric and Boolean
-operators are injected in `semantic/StandardOperators.scala`. The common-function injection
-also adds `ToString` through `semantic/StandardConversions.scala`.
+1. `injectBasicTypes` in `Types.scala` adds native types and aliases.
+2. `injectStandardOperators` in `Operators.scala` adds `Num` and the free integer and
+   Boolean operators.
+3. `injectCommonFunctions` in `CommonFunctions.scala` adds runtime functions, wrapper
+   operators and the named conversions from `NumericConverters.scala` and
+   `StringConverters.scala`. It then injects the string conversion protocols from
+   `StringConverters.scala`, `FloatingPointMath` from `Math.scala` and `Clone` from
+   `Clones.scala`.
+
+`ProtocolBuilders.scala` assigns protocol and signature IDs under `stdlib::protocol::`
+and instance IDs under `stdlib::instance::`. The ownership phases use
+`semantic.CloneTargets` to look up Clone members in the protocol registry.
 
 ### Injected types
 
@@ -1819,10 +1830,12 @@ SizeT                          // i64
 Unit                           // void
 CharPtr                        // i8*
 FloatPtr                       // float*
+DoublePtr                      // double*
 String                         // Struct: { length: Int32, data: CharPtr }
 IntArray                       // Struct: { length: Int32, data: Int32Ptr }
 StringArray                    // Struct: { length: Int32, data: StringPtr }
 FloatArray                     // Struct: { length: Int32, data: FloatPtr }
+DoubleArray                    // Struct: { length: Int32, data: DoublePtr }
 Buffer                         // Opaque pointer (i8*)
 Rng                            // Opaque pointer (i8*)
 
@@ -1836,8 +1849,8 @@ Word  -> Int8
 
 `injectStandardOperators` injects one provisional `Num` protocol with eleven required
 signatures: four binary arithmetic operations, six comparisons, and unary negation. Its
-concrete `Int` and `Float` instances follow the same registration, signature checking,
-selection, and lowering as source-declared instances.
+concrete `Int`, `Float`, and `Double` instances follow the same registration, signature
+checking, selection, and lowering as source-declared instances.
 
 ```mml
 protocol Num 'T =
@@ -1858,25 +1871,27 @@ protocol Num 'T =
 Instance bodies are native LLVM templates. No runtime protocol dictionary is emitted.
 The selected member ID determines an ordinary concrete callable.
 
-| Operation | Int template instruction | Float template instruction |
+| Operation | Int template instruction | Float and Double template instruction |
 |---|---|---|
 | Binary `+`, `-`, `*`, `/` | `add`, `sub`, `mul`, `sdiv` | `fadd`, `fsub`, `fmul`, `fdiv` |
 | `==`, `!=` | `icmp eq`, `icmp ne` | `fcmp oeq`, `fcmp une` |
 | `<`, `>`, `<=`, `>=` | `icmp slt`, `icmp sgt`, `icmp sle`, `icmp sge` | `fcmp olt`, `fcmp ogt`, `fcmp ole`, `fcmp oge` |
 | Unary `-` | `sub %type 0, %operand` | `fsub %type 0.0, %operand` |
 
-Integer division is signed and truncates toward zero. Float inequality is unordered,
-so NaN compares unequal; the other Float comparisons are ordered. Unary Float negation
-uses subtraction from positive zero, including the resulting signed-zero behavior.
-There are no implicit Int/Float conversions and no injected dotted aliases.
+Integer division is signed and truncates toward zero. Float and Double share the floating-point
+templates; `%type` becomes `float` or `double`. Floating-point inequality is unordered, so NaN
+compares unequal; the other floating-point comparisons are ordered. Unary floating-point negation
+computes `0.0 - x` instead of flipping the sign bit, so negating +0.0 or -0.0 yields +0.0.
+There are no implicit numeric conversions and no injected dotted aliases.
 
 The protocol ID is `stdlib::protocol::Num`. Each signature has a separate ID under that
 protocol. Int implementations retain their stable `stdlib::bnd::<mangled operator>` IDs;
-Float implementations have distinct IDs under `stdlib::instance::Num::Float`. The checker
-uses the shared Int-negation identity when validating the minimum Int literal. Source
-lookup sees protocol signatures; lowered instance implementation names stay private.
+Float and Double implementations have distinct IDs under `stdlib::instance::Num::Float` and
+`stdlib::instance::Num::Double`. The checker uses the shared Int-negation identity when
+validating the minimum Int literal. Source lookup sees protocol signatures; lowered instance
+implementation names stay private.
 
-The following remain ordinary operators:
+The compiler also injects these free operators.
 
 - Int `%` at precedence 80, `<<` and `>>` at 55, all left-associative.
 - Int unary `+` at 95, right-associative.
@@ -1907,11 +1922,13 @@ fn rng_between(rng: Rng, min: Int, max: Int): Int = @metal:ffi;
 fn int_to_int64(n: Int): Int64 = @metal:tpl["sext i32 %operand to i64"];
 fn int64_to_str(n: Int64): String = @metal:ffi[mem=alloc];
 
-// Float math
+// Numeric converters
 fn int_to_float(n: Int): Float = @metal:tpl["sitofp i32 %operand to float"];
 fn float_to_int(f: Float): Int = @metal:tpl["fptosi float %operand to i32"];
-fn sqrt(x: Float): Float = @metal:tpl["call float @llvm.sqrt.f32(float %operand)"];
-fn fabs(x: Float): Float = @metal:tpl["call float @llvm.fabs.f32(float %operand)"];
+fn int_to_double(i: Int): Double = @metal:tpl["sitofp i32 %operand to double"];
+fn double_to_int(d: Double): Int = @metal:tpl["fptosi double %operand to i32"];
+fn float_to_double(f: Float): Double = @metal:tpl["fpext float %operand to double"];
+fn double_to_float(d: Double): Float = @metal:tpl["fptrunc double %operand to float"];
 
 // Buffer I/O
 fn mkBufferWithFd(fd: Int): Buffer = @metal:ffi[mem=alloc];
@@ -1923,26 +1940,44 @@ fn buffer_writeln_int(b: Buffer, n: Int): Unit = @metal:ffi;
 fn buffer_write_float(b: Buffer, n: Float): Unit = @metal:ffi;
 fn buffer_writeln_float(b: Buffer, n: Float): Unit = @metal:ffi;
 
-// IntArray, StringArray, FloatArray
+// IntArray, StringArray, FloatArray, DoubleArray
 fn ar_int_new(size: Int): IntArray = @metal:ffi[mem=alloc];
 fn ar_int_fill(arr: IntArray, value: Int): Unit = @metal:ffi;
 fn ar_int_set(arr: IntArray, i: Int, value: Int): Unit = @metal:ffi;
 fn ar_int_get(arr: IntArray, i: Int): Int = @metal:ffi;
-// ... unsafe variants, ar_int_len, plus analogous ar_str_* and ar_float_* families
+// All four families provide new, set, get and len. Only IntArray provides fill.
+// IntArray, FloatArray and DoubleArray also provide unchecked get and set.
 ```
 
-`injectStandardConversions` supplies `ToString` with `to_str(value: 'T): String` and
+`float_to_int` and `double_to_int` truncate toward zero with `fptosi`. For NaN, infinities, and
+values whose truncation falls outside the Int range, `fptosi` yields poison. Branching on that
+result is undefined behavior. In an executable, so is passing it as a scalar argument to a runtime
+function: MML codegen emits no `noundef`, but Clang marks those parameters `noundef` when it
+compiles `mml_runtime.c`, and executable builds link that bitcode into the program before `opt`.
+Branching on the poison, or passing it to the runtime in an executable, can change the whole
+program's behavior, not only the value, with the optimization level and target.
+
+`injectStringConverters` supplies `ToString` with `to_str(value: 'T): String` and
 twelve concrete instances: Int, Int8, Int16, Int64, Float, Double, Bool, Char, SizeT, Unit,
 String, and CString. Aliases reuse canonical instances. Each instance member names its native
-conversion symbol explicitly and carries `MemEffect.Alloc`; the original three numeric
-conversions retain their formatting. String uses its existing clone helper, and the remaining
-scalar conversions allocate checked copies in the runtime. Unit's source argument is evaluated
-but omitted from the native call. Ordinary protocol checking supplies each concrete signature.
-The reference prelude mirrors these declarations; the three named numeric conversion functions
-remain available as direct operations. Arrays, raw pointers, and opaque handles are excluded.
+converter symbol explicitly and carries `MemEffect.Alloc`; the Int, Float, and Int64 instances
+call `int_to_str`, `float_to_str`, and `int64_to_str`, which are also injected as ordinary
+functions. String uses its existing clone helper, and the remaining scalar converters allocate
+checked copies in the runtime. Unit's source argument is evaluated but omitted from the native
+call. Ordinary protocol checking supplies each concrete signature. The reference prelude mirrors
+these declarations. Arrays, raw pointers, and opaque handles are excluded.
 
-**Implementation**: `injectBasicTypes` and `injectCommonFunctions` live in
-`semantic/package.scala`; `injectStandardOperators` lives in `semantic/StandardOperators.scala`.
+`injectStringConverters` also supplies `ToFixedString` with
+`to_str_fixed(value: 'T, digits: Int): String` and Float and Double instances backed by
+`float_to_str_fixed` and `double_to_str_fixed`. Like the ToString members, each names its
+native symbol explicitly and carries `MemEffect.Alloc`, so the result is an owned String. The
+runtime formats with `%.*f`, widening a Float to `double` first. It panics on a negative digit
+count and on one whose result could reach `INT32_MAX` bytes: a String's length is an Int32, and
+Darwin's `snprintf` rejects a result of exactly `INT32_MAX` bytes.
+
+`injectStandardMath` supplies `FloatingPointMath` with `sqrt(x: 'T): 'T` and
+`fabs(x: 'T): 'T`. Its Float and Double instances call the LLVM intrinsics `llvm.sqrt` and
+`llvm.fabs` for `float` (`f32`) or `double` (`f64`).
 
 ---
 
@@ -2054,9 +2089,16 @@ evaluated-callee exits in evaluation order; operators preserve operand exits. En
 conditionals and loop back edges use these results as PHI predecessors. Deferred function
 bodies keep their block labels separate from the enclosing expression.
 
-String literals construct their `{ length, data }` value with SSA `insertvalue` instructions,
-pointing at global constant bytes. Registration encodes each distinct literal as UTF-8;
-the constant array, LLVM escapes, and String length all use those bytes. Global bindings and
+Module values follow the same linkage rules as functions. The emitter gives public
+definitions external linkage and protected and private definitions `internal` linkage.
+Direct Int, Bool and String literals define LLVM constants. Initializer functions write
+all other stored values, including Float and Double literals, to writable `global`
+storage. Unit literals need no storage.
+
+String literals in expressions construct their `{ length, data }` value with SSA
+`insertvalue` instructions, pointing at global constant bytes. Registration encodes each
+distinct literal as UTF-8. The constant array, LLVM escapes, and String length all use
+those bytes. Global bindings and
 expression literals share the registered constant. Literal evaluation requires no temporary stack
 allocation, including inside unoptimized loops. The String layout and native ABI are unchanged. Alias
 metadata describes actual memory operations, such as capture stores and loads, rather than
@@ -2092,6 +2134,14 @@ Runtime object and bitcode cache keys include the embedded runtime source conten
 as target and compiler flags. A cache miss refreshes the extracted C source before compiling.
 Changes to runtime layouts require rebuilding generated program objects and libraries.
 
+### LLVM optimization
+
+For executables, `opt` internalizes the linked program and runtime before running the
+default pipeline at the selected optimization level. Only `main` is on the public API
+list. This lets LLVM propagate values of globals that it can prove have no other writers.
+Dead-global elimination follows optimization. Libraries use the default pipeline alone
+so their exported definitions remain available to callers.
+
 ### AddressSanitizer instrumentation
 
 With `-s`, the emitter adds `sanitize_address` to both shared function attribute groups.
@@ -2102,8 +2152,8 @@ the LLVM ASan pass inserts the memory-access checks.
 Sanitized executable builds defer LLVM passes while compiling runtime bitcode with Clang's
 `-Xclang -disable-llvm-passes`. The linked module therefore contains sanitizer-eligible
 functions without the `nosanitize_address` flag that marks completed instrumentation.
-`opt` runs optimization, internalization and dead-global elimination, then
-`asan` once on the combined module with `--asan-use-after-scope`, retaining Clang's
+`opt` runs `asan` once on the combined module after dead-global elimination,
+with `--asan-use-after-scope`, retaining Clang's
 stack-scope checks. The command-line option supports both LLVM 20 and LLVM 23.
 Instrumenting after internalization preserves the linkage required
 by ASan's generated globals. Runtime bitcode cache identity includes the deferred-pass flags.
@@ -2378,7 +2428,8 @@ flowchart TD
 - **ast/**: `AstNode.scala` (AST definitions)
 - **parser/**: `Parser.scala`, `MmlWhitespace.scala`
 - **compiler/**: `IngestStage.scala`, `SemanticStage.scala`, `CodegenStage.scala`, `Compilation.scala`, `FileOperations.scala`
-- **semantic/**: Phase implementations (`ParsingErrorChecker`, `DuplicateNameChecker`, `IdAssigner`, `TypeResolver`, `ConstructorGenerator`, `ProtocolChecker`, `RefResolver`, `OperatorCoherence`, `ExpressionRewriter`, `Simplifier`, `TypeChecker`, `MemoryFunctionGenerator`, `ResolvablesIndexer`, `TailRecursionDetector`, `OwnershipAnalyzer`) plus stdlib injection in `package.scala`
+- **semantic/**: Phase implementations (`ParsingErrorChecker`, `DuplicateNameChecker`, `IdAssigner`, `TypeResolver`, `ConstructorGenerator`, `ProtocolChecker`, `RefResolver`, `OperatorCoherence`, `ExpressionRewriter`, `Simplifier`, `TypeChecker`, `MemoryFunctionGenerator`, `ResolvablesIndexer`, `TailRecursionDetector`, `OwnershipAnalyzer`)
+- **semantic/stdlib/**: [Standard library injection](#9-standard-library-injection)
 - **ast/queries/**: Shared facts over AST nodes and indexes, independent of semantic phases and
   registry state. `DeclarationQueries` supplies callable metadata, source names, and recorded
   instance implementation IDs; `ValueScope` constructs lexical value levels; `OperatorQueries`

@@ -6,6 +6,11 @@ import mml.mmlclib.api.ParserApi
 import mml.mmlclib.ast.*
 import mml.mmlclib.compiler.{CodegenStage, CompilerConfig, IngestStage}
 import mml.mmlclib.semantic.*
+import mml.mmlclib.semantic.stdlib.{
+  injectBasicTypes,
+  injectCommonFunctions,
+  injectStandardOperators
+}
 import mml.mmlclib.util.prettyprint.ast.prettyPrintAst
 
 import java.nio.file.{Files, Paths}

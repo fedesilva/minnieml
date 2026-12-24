@@ -107,6 +107,47 @@ let member = box.size;
         (identifier)))))
 
 ==================
+Double literals require an adjacent suffix and a word boundary
+==================
+let values = 0.01D .5D 2.0 .25 7;
+let names = 1.5Dx .5D0 1.0D_ 3D .5d;
+let separated = 1.5 D .5/*gap*/D;
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (expression
+      (double)
+      (double)
+      (float)
+      (float)
+      (integer)))
+  (let_declaration
+    (identifier)
+    (expression
+      (float)
+      (type_identifier)
+      (float)
+      (type_identifier)
+      (float)
+      (type_identifier)
+      (placeholder)
+      (integer)
+      (type_identifier)
+      (float)
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (expression
+      (float)
+      (type_identifier)
+      (float)
+      (doc_comment)
+      (type_identifier))))
+
+==================
 Local functions and sequencing
 ==================
 fn outer(x: Int): Int =

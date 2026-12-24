@@ -4,6 +4,7 @@ import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.TypeQueries
+import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 /** Candidate discovery and signature evidence are independent of expression checking. */
 object ProtocolSelection:

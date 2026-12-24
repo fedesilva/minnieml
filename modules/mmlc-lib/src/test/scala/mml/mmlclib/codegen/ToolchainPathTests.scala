@@ -2,7 +2,6 @@ package mml.mmlclib.codegen
 
 import cats.effect.IO
 import cats.syntax.all.*
-import mml.mmlclib.api.CompilerApi
 import mml.mmlclib.test.BaseEffFunSuite
 
 import java.nio.file.Files
@@ -10,8 +9,15 @@ import java.nio.file.Files
 class ToolchainPathTests extends BaseEffFunSuite:
 
   for mode <- List(CompilationMode.Exe, CompilationMode.Library) do
-    test(s"$mode preserves spaced build and output paths"):
-      withSourceFixture("pub fn main(): Int = 37;;", "PathFixture.mml") { (path, initialConfig) =>
+    test(s"$mode preserves spaced paths and exposes public bindings to the entry point"):
+      val source = """
+        pub let stride = 7;
+        let count = 5;
+        pub let size = count * stride;
+        pub fn main(): Int = size + 2;;
+      """
+
+      withSourceFixture(source, "PathFixture.mml"): (path, initialConfig) =>
         val directory = path.getParent
         val binary    = directory.resolve("output space/program file")
         val output =
@@ -20,19 +26,12 @@ class ToolchainPathTests extends BaseEffFunSuite:
         val config = initialConfig.copy(
           mode       = mode,
           outputDir  = directory.resolve("build space"),
-          outputName = output.toString.some,
-          emitOptIr  = true
+          outputName = output.toString.some
         )
 
         for
-          compiled <- CompilerApi.compileNativeQuiet(path, config)
-          state  = compiled.fold(error => fail(error), identity)
-          _      = assertEquals(state.errors, Vector.empty)
-          triple = state.resolvedTriple.getOrElse(fail("Missing native target triple"))
-          optimizedIr = config.outputDir
-            .resolve("out")
-            .resolve(triple)
-            .resolve(s"${state.module.name}_opt.ll")
+          (state, triple, optimizedIr) <- compileWithOptimizedIr(path, config)
+
           _ <- commandNotFailed(
             List("llvm-as", optimizedIr.toString, "-o", directory.resolve("checked.bc").toString),
             directory
@@ -48,8 +47,14 @@ class ToolchainPathTests extends BaseEffFunSuite:
               IO.blocking {
                 Files.writeString(
                   driver,
-                  "extern int pathfixture_main(void); " +
-                    "int main(void) { return pathfixture_main(); }\n"
+                  """extern int pathfixture_main(void);
+                    |extern const int pathfixture_stride;
+                    |extern int pathfixture_size;
+                    |int main(void) {
+                    |  if (pathfixture_stride != 7 || pathfixture_size != 35) return 1;
+                    |  return pathfixture_main();
+                    |}
+                    |""".stripMargin
                 )
               } *> commandNotFailed(
                 List(target.executable.toString, "-fuse-ld=lld") ++ target.flags ++ List(
@@ -65,4 +70,3 @@ class ToolchainPathTests extends BaseEffFunSuite:
             else IO.unit
           _ <- programExits(List(binary.toString), directory, expectedCode = 37)
         yield ()
-      }

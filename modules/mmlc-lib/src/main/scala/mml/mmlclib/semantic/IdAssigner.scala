@@ -74,7 +74,7 @@ object IdAssigner:
             val sourceName = DeclarationQueries.sourceName(binding)
             val name = member.operatorParameterCount
               .fold(sourceName)(OpMangling.mangleOp(sourceName, _))
-            val owner = BindingOwner(s"$id::$name")
+            val owner = BindingOwner(BindingIds.instanceMember(id, name))
             assignIdsToExpr(binding.value, owner).map { value =>
               member.copy(binding =
                 binding.copy(id = binding.id.orElse(owner.path.some), value = value)

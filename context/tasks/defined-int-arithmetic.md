@@ -28,7 +28,7 @@ Several code-generation tests explicitly require `add nsw`.
 
 Integer division and remainder emit unguarded `sdiv` and `srem`. Both have
 undefined behavior when the divisor is zero or the operands are the minimum
-integer and −1. [Compiler operators](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/StandardOperators.scala) ·
+integer and −1. [Compiler operators](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Operators.scala) ·
 [Prelude operators](../../modules/mmlc-lib/src/main/resources/prelude.mml)
 
 ## Outcome

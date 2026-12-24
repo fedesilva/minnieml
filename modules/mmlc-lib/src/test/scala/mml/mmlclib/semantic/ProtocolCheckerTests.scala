@@ -6,6 +6,7 @@ import mml.mmlclib.compiler.{CompilerConfig, CompilerState}
 import mml.mmlclib.errors.DiagnosticRelation
 import mml.mmlclib.lsp.{AstLookup, DiagnosticSeverity, Diagnostics, Range, SemanticTokens}
 import mml.mmlclib.parser.SourceInfo
+import mml.mmlclib.semantic.stdlib.injectBasicTypes
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.util.error.print.ErrorPrinter
 

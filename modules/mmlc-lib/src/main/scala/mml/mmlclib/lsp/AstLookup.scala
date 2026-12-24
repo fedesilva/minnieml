@@ -1,5 +1,6 @@
 package mml.mmlclib.lsp
 
+import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DeclarationQueries, SourceQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
@@ -481,20 +482,8 @@ object AstLookup:
       case expr: Expr =>
         findInExpr(expr, line, col)
 
-      case lit: LiteralInt =>
-        Some(LookupResult(lit.typeSpec, None, lit.spanOpt))
-
-      case lit: LiteralString =>
-        Some(LookupResult(lit.typeSpec, None, lit.spanOpt))
-
-      case lit: LiteralBool =>
-        Some(LookupResult(lit.typeSpec, None, lit.spanOpt))
-
-      case lit: LiteralFloat =>
-        Some(LookupResult(lit.typeSpec, None, lit.spanOpt))
-
-      case lit: LiteralUnit =>
-        Some(LookupResult(lit.typeSpec, None, lit.spanOpt))
+      case lit: LiteralValue =>
+        LookupResult(lit.typeSpec, none, lit.spanOpt).some
 
       case hole: Hole =>
         Some(LookupResult(hole.typeSpec, Some("???"), hole.spanOpt))

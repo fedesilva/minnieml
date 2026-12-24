@@ -82,13 +82,10 @@ syn region mmlString start=+"+ skip=+\\.+ end=+"+ contains=mmlEscape
 " Escape sequences in strings
 syn match mmlEscape contained "\\."
 
-" Numeric literals
-" Float: digits with decimal point
-syn match mmlFloat "\<[0-9]\+\.[0-9]\+\>"
-syn match mmlFloat "\<\.[0-9]\+\>"
-
-" Integer: just digits (must come after float to avoid conflicts)
+" Later matches at the same position take priority over the integer prefix.
 syn match mmlNumber "\<[0-9]\+\>"
+syn match mmlFloat "\%(\<[0-9]\+\)\?\.[0-9]\+\>"
+syn match mmlDouble "\%(\<[0-9]\+\)\?\.[0-9]\+D\>"
 
 " ============================================================================
 " Types
@@ -172,6 +169,7 @@ hi def link mmlString String
 hi def link mmlEscape SpecialChar
 hi def link mmlNumber Number
 hi def link mmlFloat Float
+hi def link mmlDouble Float
 
 " Types
 hi def link mmlType Type

@@ -1,11 +1,12 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.semantic.stdlib.stdlibProtocolId
 
 /** Selects executable Clone members through the registry's instance associations. */
 private[semantic] object CloneTargets:
 
-  val protocolId: String = BindingIds.declaration("stdlib", "Clone", "protocol")
+  val protocolId: String = stdlibProtocolId("Clone")
   val signatureId: String =
     BindingIds.protocolSignature(protocolId, OpMangling.mangleOp("^", 1))
 

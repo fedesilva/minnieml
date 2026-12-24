@@ -36,7 +36,7 @@ class MemberSourceSpanTests extends BaseEffFunSuite:
     "CRLF comments" -> "\r\n// trailing comment\r\n \t"
   )
 
-  List("42", "3.14", ".5", "true", "false", "()", "\"a // b \"").foreach { syntax =>
+  List("42", "3.14", ".5", "3.14D", ".5D", "true", "false", "()", "\"a // b \"").foreach { syntax =>
     test(s"literal $syntax ends before an intervening line comment") {
       val source = s"let value = $syntax // before terminator\r\n ;"
       parseNotFailed(source).map { module =>

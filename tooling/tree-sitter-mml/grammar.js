@@ -3,7 +3,7 @@ module.exports = grammar({
   name: 'mml',
 
   extras: $ => [/\s/, $.line_comment, $.doc_comment],
-  externals: $ => [$.doc_comment],
+  externals: $ => [$.doc_comment, $.float, $.double],
   word: $ => $.identifier,
 
   conflicts: $ => [[$.parameter, $._atom], [$.body], [$._type, $.function_type]],
@@ -103,7 +103,7 @@ module.exports = grammar({
     expression: $ => repeat1($._term),
     _term: $ => seq($._atom, optional($.type_ascription)),
     _atom: $ => choice(
-      $.identifier, $.type_identifier, $.operator, $.integer, $.float, $.string,
+      $.identifier, $.type_identifier, $.operator, $.integer, $.float, $.double, $.string,
       $.boolean, $.unit, $.hole, $.placeholder, $.group, $.tuple,
       $.lambda, $.conditional, $.selection, $.native_expression,
     ),
@@ -129,7 +129,6 @@ module.exports = grammar({
     type_variable: _ => /'[A-Z][a-zA-Z0-9]*/,
     operator: _ => token(prec(-1, /[=!#$%^&*+<>?\/\\|.\-]+/)),
     integer: _ => /[0-9]+/,
-    float: _ => /([0-9]+)?\.[0-9]+/,
     string: _ => seq('"', optional(/[^\"]+/), '"'),
     boolean: _ => choice('true', 'false'),
     unit: _ => '()',

@@ -4,6 +4,7 @@ import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DeclarationQueries, ValueScope}
 import mml.mmlclib.errors.DiagnosticId
+import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 /** Stores identities, associations, and declaration-failure causes. Lookups read current nodes from
   * the supplied index.
@@ -260,10 +261,10 @@ final case class ProtocolRegistry private (
     yield binding
 
   /** Read a signature and every usable concrete implementation from the current index. For Num's +,
-    * this can return the Int and Float bindings; neither is selected here. A signature with no
-    * instances still returns its protocol and signature with an empty implementation list. Rejected
-    * instances reserve their keys but contribute no implementation. An unmarked instance with a
-    * missing member association remains an internal registry error.
+    * this can return the Int, Float, and Double bindings; none is selected here. A signature with
+    * no instances still returns its protocol and signature with an empty implementation list.
+    * Rejected instances reserve their keys but contribute no implementation. An unmarked instance
+    * with a missing member association remains an internal registry error.
     */
   def signatureCandidates(
     signatureId: String,

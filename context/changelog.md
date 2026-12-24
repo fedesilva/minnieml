@@ -2,6 +2,30 @@
 
 Durable product changes belong here. Current task state belongs in task files.
 
+## 2026-12-24
+
+- Move standard library injection into `semantic.stdlib`. Share the builders for
+  native functions, conversions and Clone helpers while preserving declaration
+  order, binding IDs and ownership annotations.
+
+## 2026-12-23
+
+- Add `Double` literals, arithmetic, comparisons and numeric conversions. Support
+  `sqrt`, `fabs` and fixed-precision output for both `Float` and `Double`.
+- Add `DoubleArray` with checked and unchecked access, length and explicit cloning.
+  Share bounds checks across all four native array types.
+- Document Double literals, operators, conversions, fixed-precision output and
+  array access. Mirror `Num Double`, the Double conversions and both
+  `FloatingPointMath` instances in the reference prelude.
+- Highlight Double literals such as `0.01D` and `.5D` in Zed, Chrome, VS Code and
+  Neovim. Preserve leading-dot decimals next to identifiers, as in `f.5D`.
+- Add the Benchmarks Game n-body benchmark in checked and unchecked MML and C,
+  Rust and Go. The benchmark suite checks both reference workloads and times
+  all six implementations.
+- Internalize linked executables before LLVM optimization so it can propagate
+  module values. Give non-public module bindings internal linkage and emit
+  directly initialized Int, Bool and String literals as read-only constants.
+
 ## 2026-11-20
 
 - Protocol functions and operators can declare member-local type variables and constraints.

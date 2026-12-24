@@ -1,8 +1,11 @@
 // Reference transcription of the compiler-injected standard library; this file is not loaded.
-// Sources: ../scala/mml/mmlclib/semantic/package.scala (types and common functions)
-//          ../scala/mml/mmlclib/semantic/StandardOperators.scala (Num and free operators)
-//          ../scala/mml/mmlclib/semantic/StandardConversions.scala (ToString)
-//          ../scala/mml/mmlclib/semantic/StandardClones.scala (Clone and native cloning helpers)
+// Sources in ../scala/mml/mmlclib/semantic/stdlib/:
+//   Types.scala and CommonFunctions.scala (types, runtime functions and wrapper operators)
+//   Operators.scala (Num and free numeric and Boolean operators)
+//   NumericConverters.scala (conversions between numeric types)
+//   StringConverters.scala (named conversions, ToString and ToFixedString)
+//   Math.scala (FloatingPointMath)
+//   Clones.scala (Clone and native cloning helpers)
 // Names, native symbols, ownership markers, and templates match those injectors.
 // The native void and named-struct pointer spellings below describe injected AST types;
 // the source parser does not currently accept those two representation forms.
@@ -39,6 +42,7 @@ type Int64Ptr = @metal:repr[t=*i64];
 type Int32Ptr = @metal:repr[t=*i32];
 type StringPtr = @metal:repr[t=*%struct.String];
 type FloatPtr = @metal:repr[t=*float];
+type DoublePtr = @metal:repr[t=*double];
 
 type IntArray = @metal:repr[mem=heap] {
   length: Int32,
@@ -51,6 +55,10 @@ type StringArray = @metal:repr[mem=heap] {
 type FloatArray = @metal:repr[mem=heap] {
   length: Int32,
   data: FloatPtr
+};
+type DoubleArray = @metal:repr[mem=heap] {
+  length: Int32,
+  data: DoublePtr
 };
 
 // Numeric operations share one protocol; instance members inherit its types and metadata.
@@ -96,7 +104,20 @@ instance Num Float =
   op -(a) = @metal:tpl["fsub %type 0.0, %operand"];;
 ;
 
-// Integer-only and Boolean operators remain free functions.
+instance Num Double =
+  op +(a, b) = @metal:tpl["fadd %type %operand1, %operand2"];;
+  op -(a, b) = @metal:tpl["fsub %type %operand1, %operand2"];;
+  op *(a, b) = @metal:tpl["fmul %type %operand1, %operand2"];;
+  op /(a, b) = @metal:tpl["fdiv %type %operand1, %operand2"];;
+  op ==(a, b) = @metal:tpl["fcmp oeq %type %operand1, %operand2"];;
+  op !=(a, b) = @metal:tpl["fcmp une %type %operand1, %operand2"];;
+  op <(a, b) = @metal:tpl["fcmp olt %type %operand1, %operand2"];;
+  op >(a, b) = @metal:tpl["fcmp ogt %type %operand1, %operand2"];;
+  op <=(a, b) = @metal:tpl["fcmp ole %type %operand1, %operand2"];;
+  op >=(a, b) = @metal:tpl["fcmp oge %type %operand1, %operand2"];;
+  op -(a) = @metal:tpl["fsub %type 0.0, %operand"];;
+;
+
 op %(a: Int, b: Int): Int 80 left = @metal:tpl["srem %type %operand1, %operand2"];;
 op <<(a: Int, b: Int): Int 55 left = @metal:tpl["shl %type %operand1, %operand2"];;
 op >>(a: Int, b: Int): Int 55 left = @metal:tpl["ashr %type %operand1, %operand2"];;
@@ -105,7 +126,7 @@ op and(a: Bool, b: Bool): Bool 40 left = @metal:tpl["and %type %operand1, %opera
 op or(a: Bool, b: Bool): Bool 30 left = @metal:tpl["or %type %operand1, %operand2"];;
 op not(a: Bool): Bool 95 right = @metal:tpl["xor %type 1, %operand"];;
 
-// String conversion protocol
+// String converter protocols
 protocol ToString 'T =
   fn to_str(value: 'T): String;
 ;
@@ -158,6 +179,19 @@ instance ToString CString =
   fn to_str(value) = @metal:ffi[name="cstring_to_str", mem=alloc];;
 ;
 
+// Fixed-precision converter protocol; a negative digit count panics at run time.
+protocol ToFixedString 'T =
+  fn to_str_fixed(value: 'T, digits: Int): String;
+;
+
+instance ToFixedString Float =
+  fn to_str_fixed(value, digits) = @metal:ffi[name="float_to_str_fixed", mem=alloc];;
+;
+
+instance ToFixedString Double =
+  fn to_str_fixed(value, digits) = @metal:ffi[name="double_to_str_fixed", mem=alloc];;
+;
+
 // I/O and strings
 fn mml_sys_flush(): Unit = @metal:ffi;;
 
@@ -196,11 +230,30 @@ fn buffer_writeln_int(b: Buffer, n: Int): Unit = @metal:ffi;;
 fn buffer_write_float(b: Buffer, n: Float): Unit = @metal:ffi;;
 fn buffer_writeln_float(b: Buffer, n: Float): Unit = @metal:ffi;;
 
-// Numeric conversions and math
+// Numeric converters
+// float_to_int and double_to_int truncate toward zero. NaN, infinity and values
+// whose truncated result falls outside the Int range produce LLVM poison.
 fn int_to_float(i: Int): Float = @metal:tpl["sitofp i32 %operand to float"];;
 fn float_to_int(f: Float): Int = @metal:tpl["fptosi float %operand to i32"];;
-fn sqrt(x: Float): Float = @metal:tpl["call float @llvm.sqrt.f32(float %operand)"];;
-fn fabs(x: Float): Float = @metal:tpl["call float @llvm.fabs.f32(float %operand)"];;
+fn int_to_double(i: Int): Double = @metal:tpl["sitofp i32 %operand to double"];;
+fn double_to_int(d: Double): Int = @metal:tpl["fptosi double %operand to i32"];;
+fn float_to_double(f: Float): Double = @metal:tpl["fpext float %operand to double"];;
+fn double_to_float(d: Double): Float = @metal:tpl["fptrunc double %operand to float"];;
+
+protocol FloatingPointMath 'T =
+  fn sqrt(x: 'T): 'T;
+  fn fabs(x: 'T): 'T;
+;
+
+instance FloatingPointMath Float =
+  fn sqrt(x) = @metal:tpl["call float @llvm.sqrt.f32(float %operand)"];;
+  fn fabs(x) = @metal:tpl["call float @llvm.fabs.f32(float %operand)"];;
+;
+
+instance FloatingPointMath Double =
+  fn sqrt(x) = @metal:tpl["call double @llvm.sqrt.f64(double %operand)"];;
+  fn fabs(x) = @metal:tpl["call double @llvm.fabs.f64(double %operand)"];;
+;
 
 // Files
 fn open_file_read(path: String): Int = @metal:ffi;;
@@ -238,17 +291,27 @@ fn unsafe_ar_float_set(arr: FloatArray, idx: Int, value: Float): Unit = @metal:f
 fn unsafe_ar_float_get(arr: FloatArray, idx: Int): Float = @metal:ffi;;
 fn ar_float_len(arr: FloatArray): Int = @metal:ffi;;
 
+// Allocates uninitialized doubles. Nonpositive sizes give an empty array.
+fn ar_double_new(size: Int): DoubleArray = @metal:ffi[mem=alloc];;
+fn ar_double_set(arr: DoubleArray, idx: Int, value: Double): Unit = @metal:ffi;;
+fn ar_double_get(arr: DoubleArray, idx: Int): Double = @metal:ffi;;
+fn unsafe_ar_double_set(arr: DoubleArray, idx: Int, value: Double): Unit = @metal:ffi;;
+fn unsafe_ar_double_get(arr: DoubleArray, idx: Int): Double = @metal:ffi;;
+fn ar_double_len(arr: DoubleArray): Int = @metal:ffi;;
+
 fn __free_IntArray(~a: IntArray): Unit = @metal:ffi;;
 fn __free_StringArray(~a: StringArray): Unit = @metal:ffi;;
 fn __free_FloatArray(~a: FloatArray): Unit = @metal:ffi;;
+fn __free_DoubleArray(~a: DoubleArray): Unit = @metal:ffi;;
 
-// Native cloning helpers borrow their input and return newly allocated values.
+// Native cloning helpers borrow their input and return independent, owned copies.
 fn clone_String(s: String): String = @metal:ffi[name="__clone_String", mem=alloc];;
 fn clone_Buffer(b: Buffer): Buffer = @metal:ffi[name="__clone_Buffer", mem=alloc];;
 fn clone_Rng(rng: Rng): Rng = @metal:ffi[name="__clone_Rng", mem=alloc];;
 fn clone_IntArray(a: IntArray): IntArray = @metal:ffi[name="__clone_IntArray", mem=alloc];;
 fn clone_StringArray(a: StringArray): StringArray = @metal:ffi[name="__clone_StringArray", mem=alloc];;
 fn clone_FloatArray(a: FloatArray): FloatArray = @metal:ffi[name="__clone_FloatArray", mem=alloc];;
+fn clone_DoubleArray(a: DoubleArray): DoubleArray = @metal:ffi[name="__clone_DoubleArray", mem=alloc];;
 
 protocol Clone 'T =
   op ^(value: 'T): 'T 95 right;
@@ -276,6 +339,10 @@ instance Clone StringArray =
 
 instance Clone FloatArray =
   op ^(value) = clone_FloatArray value;;
+;
+
+instance Clone DoubleArray =
+  op ^(value) = clone_DoubleArray value;;
 ;
 
 // Buffer-writing operators

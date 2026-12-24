@@ -123,6 +123,10 @@
           "named": true
         },
         {
+          "type": "double",
+          "named": true
+        },
+        {
           "type": "float",
           "named": true
         },
@@ -1235,6 +1239,10 @@
     "type": "doc_comment",
     "named": true,
     "extra": true
+  },
+  {
+    "type": "double",
+    "named": true
   },
   {
     "type": "elif",

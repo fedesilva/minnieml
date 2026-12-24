@@ -70,15 +70,8 @@ The compiler needs to be installed before it's used if changes were made.
 
 ### Before closing - Post Task Chores
 
-**Critical**:
-  - Go through all these steps
-  - Do not wait for confirmation, or ask to run this, do it or the task is not done.
-    - **don't ask to do your job, just do your job**
-
-- **Scope**: These steps apply only when code changes were made *to the compiler*.
-  - not for context changes
-  - not for documentation changes
-  - not for mml samples.
+Run these checks for compiler changes without waiting for confirmation. The
+[handoff requirements](#workstream-handoff) describe which checks apply to other work.
 
 - Enforce QA rules and style guidelines.
   - Non negotiable.
@@ -128,16 +121,16 @@ The compiler needs to be installed before it's used if changes were made.
 
 ## Workstream handoff
 
-Use `.skills/post-chores/SKILL.md` when closing a tracked task or handing off compiler
-changes, including compiler errands. Non-compiler errands, simple asks, and intermediate
-artifacts do not trigger post-chores; perform only checks relevant to the change.
-The compiler gates above remain mandatory for compiler changes. Context-only and
-documentation-only work needs focused consistency, link, and diff checks rather than
-compiler builds, publishing, benchmarks, or memory runs. MML samples need verification
-appropriate to their changed behavior; they do not trigger the full compiler checklist.
-Review tracking documents with local `tracking-doc-review` in the current agent.
-When post-chores applies or the Author requests review, review code, tooling, workflow rules,
-and affected technical documents with local `code-review`, following its independence rules.
+Run local `post-chores` without waiting for confirmation before every code handoff,
+including intermediate checkpoints, and before closing any workstream.
+For self-review, run the local `code-review` skill on the complete code change and require
+a clean result. Passing checks and a focused `tracking-doc-review` cannot replace it.
+
+Keep tracking files out of code review. Use local `tracking-doc-review` for them.
+Non-code changes require only the relevant checks.
+Match verification to the change. Run the compiler gates above for compiler changes,
+check consistency, links and diffs for documentation and context, and exercise changed
+behavior for samples and tooling. Use local `code-review` for requested independent reviews.
 Do not claim a required check passed if it failed, was ignored, or could not run.
 
 ### Required code tour

@@ -27,15 +27,13 @@ def compileTerm(
 ): Either[CodeGenError, CompileResult] = {
   term match {
     case lit: LiteralInt =>
-      val typeName = lit.typeSpec.flatMap(getNominalTypeName(_).toOption).getOrElse("Int")
-      CompileResult(0, state, true, typeName, literalValue = lit.value.toString.some).asRight
+      compileNumericLiteral(lit, state, lit.value.toString)
 
     case lit: LiteralFloat =>
-      // LLVM rejects decimal float literals that aren't exactly representable in IEEE 754.
-      // Emit as double-precision hex (LLVM truncates to float).
-      val typeName = lit.typeSpec.flatMap(getNominalTypeName(_).toOption).getOrElse("Float")
-      val hexStr   = f"0x${java.lang.Double.doubleToRawLongBits(lit.value.toDouble)}%016X"
-      CompileResult(0, state, true, typeName, literalValue = hexStr.some).asRight
+      compileNumericLiteral(lit, state, floatingPointHex(lit.value.toDouble))
+
+    case lit: LiteralDouble =>
+      compileNumericLiteral(lit, state, floatingPointHex(lit.value))
 
     case lit: LiteralUnit =>
       // Unit is a zero-sized type, just return a dummy result

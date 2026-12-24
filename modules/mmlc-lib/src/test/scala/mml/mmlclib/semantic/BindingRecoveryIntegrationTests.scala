@@ -96,7 +96,7 @@ class BindingRecoveryIntegrationTests extends BaseEffFunSuite:
     functions.head
 
   private def resolved(ingested: CompilerState): CompilerState =
-    val module  = injectCommonFunctions(injectStandardOperators(injectBasicTypes(ingested.module)))
+    val module  = injectStandardLibrary(ingested.module)
     val checked = DuplicateNameChecker.rewriteModule(ingested.withModule(module))
     phasesBeforeExpressionRewriting.foldLeft(checked) { (state, phase) =>
       ResolvablesIndexer.rewriteModule(phase(state))

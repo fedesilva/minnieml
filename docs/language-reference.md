@@ -49,8 +49,9 @@ Available modifiers:
 
 If omitted, visibility defaults to `prot`.
 
-Most visibility rules are not enforced yet. One exception: when building an
-executable, `main` must be declared `pub`.
+An executable requires a `pub` entry point named `main`. In a native library,
+use `pub` for functions and module values that callers need to link against.
+See [Visibility](#visibility) for how this differs from source-level access checks.
 
 ### Let bindings
 
@@ -234,9 +235,9 @@ Type inference draws on two sources:
 
 When both are available, the surrounding expected type wins. If the available
 evidence does not point to one type, the compiler reports an inference error.
-For example, `{ x -> x + 1.0; }` infers `x: Float` from the other operand.
-`{ x, y -> x + y; }` needs annotations or an expected function type: `+` alone
-does not choose between Int and Float.
+For example, `{ x -> x + 1.0; }` infers `x: Float`, while `{ x -> x + 1.0D; }`
+infers `x: Double`. The `+` in `{ x, y -> x + y; }` needs an annotation or an
+expected function type to choose among `Int`, `Float` and `Double`.
 
 **Multiple parameters** are separated by commas:
 
@@ -705,12 +706,21 @@ fn process(name: String): Unit =
 ### Literals
 
 - **Integers**: `[0-9]+` (e.g. `42`, `0`, `1234`)
-- **Floats**: `[0-9]+\.[0-9]+` or `\.[0-9]+` (e.g. `3.14`, `.5`, `0.001`)
+- **Float** literals have a decimal point and at least one digit after it.
+  Examples include `3.14`, `.5` and `0.001`.
+- **Double** literals add an uppercase `D` immediately after the fractional digits,
+  as in `3.14D` or `.5D`. The next character cannot be an ASCII letter, digit or
+  underscore. In `1.5Dx` the parser reads `1.5` and the name `Dx` separately.
 - **Strings**: `"[^"]*"` — raw content, no escape processing during parsing. Multiline.
   Code generation encodes the content as UTF-8 and uses LLVM hex escapes for its bytes.
   A string's `length` counts bytes: `"é"` has length 2 and `"😀"` has length 4.
 - **Booleans**: `true`, `false`
 - **Unit**: `()`, the only value of type `Unit`
+
+Write `3.0D` for a whole number of type `Double`. Neither `3D` nor `3.0 D` is a
+Double literal. Exponent notation is unsupported. The compiler rounds the decimal
+directly to 32 bits for `Float` or 64 bits for `Double`. Widening a `Float` later
+preserves its rounded value. See [type conversion](#type-conversion).
 
 ### Term-level type ascriptions
 
@@ -913,11 +923,8 @@ Int32 returns its value directly, and Int64 is truncated to the C entry point's 
 
 ### Arrays
 
-MML does not have polymorphic types yet, so arrays are provided as monomorphic
-native types: `IntArray`, `StringArray`, and `FloatArray`. These are backed by C
-runtime implementations with dedicated accessor functions (`ar_int_get`,
-`ar_int_set`, `ar_float_get`, `ar_float_set`, etc.). Once the type checker
-supports parameterized array types, these can be replaced by a single polymorphic array type.
+`IntArray`, `StringArray`, `FloatArray` and `DoubleArray` are temporary native types
+until MML has a single generic array type. See [array operations](#array-operations).
 
 String and array lengths and indexes use signed Int32. `IntArray` stores 32-bit elements.
 Runtime lengths are checked before narrowing to Int32.
@@ -1006,9 +1013,9 @@ let original = User (concat "A" "da") 30;
 let copied = ^original;
 ```
 
-The source remains valid. Native String, Buffer, Rng, IntArray, StringArray, and FloatArray
-have declared Clone instances. A native representation or a function named `__clone_T`
-does not grant Clone support. An ownership-tracked Clone result must be owned; returning
+The source remains valid. Native String, Buffer, Rng, IntArray, StringArray, FloatArray, and
+DoubleArray have declared Clone instances. A native representation or a function named
+`__clone_T` does not grant Clone support. An ownership-tracked Clone result must be owned; returning
 its borrowed input is rejected. Clone can also be selected as a callable, for example
 `let duplicate: String -> String = (^);`.
 
@@ -1197,15 +1204,19 @@ a * b + c  // desugars to: + (* a b) c
 ### Visibility
 
 Declarations carry a visibility flag written as `pub`, `prot`, or `priv`.
-Most visibility rules are not enforced yet.
+The intended source-level access rules are
 
 - **Public**: Importable and referenceable from any module.
 - **Protected**: Visible to the defining module and related modules.
 - **Private**: Confined to the defining module.
 
-One rule is enforced today:
+The compiler does not yet enforce most access restrictions on source references.
+In executable mode, the entry point `main` must be declared `pub`.
 
-- In executable mode, the entry point `main` must be declared `pub`.
+Native linkage follows a separate rule. Only public function definitions and stored
+module values have external linkage in a library. A plain `let` defaults to `prot`,
+so a C caller needs `pub let` to link to the value. Direct Int, Bool and String
+literals have read-only storage.
 
 ### Function application
 
@@ -1530,12 +1541,13 @@ the compiler design document.
 | `IntArray`    | Struct: `{ length: Int32, data: Int32Ptr }`. Heap-allocated.  |
 | `StringArray` | Struct: `{ length: Int32, data: StringPtr }`. Heap-allocated. |
 | `FloatArray`  | Struct: `{ length: Int32, data: FloatPtr }`. Heap-allocated.  |
+| `DoubleArray` | Struct: `{ length: Int32, data: DoublePtr }`. Heap-allocated. |
 
 ### Operators
 
 The provisional `Num` protocol supplies arithmetic, comparison, and unary negation for
-`Int` and `Float`. Each operator has one precedence and associativity shared by both
-instances. Integer remainder, shifts, and unary plus remain separate Int-only operators.
+`Int`, `Float` and `Double`. All three instances share each operator's precedence and
+associativity. Remainder, shifts and unary plus are separate Int-only operators.
 
 #### Integer arithmetic
 
@@ -1573,37 +1585,29 @@ operands for integer division and remainder.
 | `a or b`  | `Bool -> Bool -> Bool` | 30   | left  |
 | `not a`   | `Bool -> Bool`         | 95   | right |
 
-#### Float arithmetic
+#### Float and Double operators
 
-Float and Int use the same operator spellings, supplied by their `Num` instances.
-The argument types select the instance. Operands must have the same type; use
-`int_to_float` explicitly when mixing integer and floating values.
+Both operands must have the same type. For example, `2.0 + 3.0` produces a `Float`
+and `2.0D + 3.0D` produces a `Double`. MML rejects `2.0 + 3.0D`. To combine values
+of different types, [convert explicitly](#type-conversion), as in
+`(float_to_double 2.0) + 3.0D`.
 
-For example, `2 + 3` has type `Int`, and `2.0 + 3.0` has type `Float`.
-An operator value needs enough type information: `let add: Float -> Float -> Float = (+);`.
-The dotted spellings are not built in; programs may declare their own operators with those names.
+In the table, `'T` stands for either `Float` or `Double` throughout one operation.
 
-| Operator | Type                      | Prec | Assoc |
-| -------- | ------------------------- | ---- | ----- |
-| `a + b` | `Float -> Float -> Float` | 60   | left  |
-| `a - b` | `Float -> Float -> Float` | 60   | left  |
-| `a * b` | `Float -> Float -> Float` | 80   | left  |
-| `a / b` | `Float -> Float -> Float` | 80   | left  |
-| `-a`    | `Float -> Float`          | 95   | right |
+| Operator | Type | Prec | Assoc |
+| -------- | ---- | ---- | ----- |
+| `a + b`, `a - b` | `'T -> 'T -> 'T` | 60 | left |
+| `a * b`, `a / b` | `'T -> 'T -> 'T` | 80 | left |
+| `-a` | `'T -> 'T` | 95 | right |
+| `a < b`, `a > b`, `a <= b`, `a >= b`, `a == b`, `a != b` | `'T -> 'T -> Bool` | 50 | left |
 
-#### Float comparison
+When either operand is NaN, `!=` is true and all other comparisons are false.
+Unary negation subtracts the operand from positive zero, so negating either
+signed zero produces positive zero.
 
-| Operator  | Type                     | Prec | Assoc |
-| --------- | ------------------------ | ---- | ----- |
-| `a < b`  | `Float -> Float -> Bool` | 50   | left  |
-| `a > b`  | `Float -> Float -> Bool` | 50   | left  |
-| `a <= b` | `Float -> Float -> Bool` | 50   | left  |
-| `a >= b` | `Float -> Float -> Bool` | 50   | left  |
-| `a == b` | `Float -> Float -> Bool` | 50   | left  |
-| `a != b` | `Float -> Float -> Bool` | 50   | left  |
-
-Float `!=` is true when either operand is NaN; the other comparisons are false for NaN.
-Unary Float negation computes `0.0 - value`, including its signed-zero behavior.
+An operator used as a value needs enough type information to select the instance,
+as in `let add: Double -> Double -> Double = (+);`. Programs may define their own
+dotted operators such as `+.`.
 
 #### String
 
@@ -1640,8 +1644,8 @@ owned `String`. Aliases use the underlying type's instance: `Int` and `Int32` sh
 | ----- | ---- |
 | `Int8`, `Int16`, `Int32` / `Int`, `Int64` | Signed decimal |
 | `SizeT` | Unsigned decimal |
-| `Float` | Existing native `%g` formatting |
-| `Double` | 17 significant digits (`%.17g`) |
+| `Float` | Up to 6 significant digits (`%g`) |
+| `Double` | Up to 17 significant digits (`%.17g`) |
 | `Bool` | `true` or `false` |
 | `Char` | One raw byte, including a zero byte |
 | `Unit` | `()` |
@@ -1649,9 +1653,38 @@ owned `String`. Aliases use the underlying type's instance: `Int` and `Int32` sh
 | `CString` | Owned copy up to its terminating zero byte; null input panics |
 
 For example, `to_str 42`, `to_str true`, and `to_str (int_to_int64 42)` select their respective
-instances. The three named numeric conversion functions remain available as explicit operations.
+instances. The functions `int_to_str`, `float_to_str` and `int64_to_str` are also available.
 There is no implicit conversion when calling `print` or `println`; pass `to_str value` explicitly.
 Arrays, raw pointers, and opaque `Buffer` / `Rng` handles have no `ToString` instance.
+
+#### Fixed-precision output
+
+Use `to_str_fixed` to choose the number of digits after the decimal point.
+The `ToFixedString` protocol has instances for `Float` and `Double`.
+
+```mml
+protocol ToFixedString 'T =
+  fn to_str_fixed(value: 'T, digits: Int): String;
+;
+```
+
+The result is an owned `String`. For finite values, formatting rounds the stored
+value to the requested number of decimal places and keeps trailing zeros. A
+precision of zero omits the decimal point. A negative digit count or a count
+above `2147483335` causes a runtime panic. The upper bound reserves space for
+the sign, integer part and decimal point within the String length limit.
+
+```mml
+pub fn main(): Unit =
+  println (to_str_fixed 1.5 3);                     // 1.500
+  println (to_str_fixed 2.75D 0);                   // 3
+  println (to_str_fixed (-0.16907516382852447D) 9); // -0.169075164
+;
+```
+
+To write to a [buffer](#buffered-io), pass the result to `buffer_write` or
+`buffer_writeln`. If you switch from `println` to your own buffer on stdout,
+call `mml_sys_flush ()` first. The two buffers flush independently.
 
 #### String operations
 
@@ -1677,19 +1710,47 @@ to C's `free`. Explicit early release is possible, but ordinary code needs no ma
 
 #### Type conversion
 
-| Function          | Type              | Description                    |
-| ----------------- | ----------------- | ------------------------------ |
-| `int_to_int64(n)` | `Int -> Int64`    | Sign-extend a 32-bit integer   |
+| Function | Type | Description |
+| -------- | ---- | ----------- |
+| `int_to_int64(n)` | `Int -> Int64` | Sign-extend a 32-bit integer |
 | `int64_to_str(n)` | `Int64 -> String` | Format a signed 64-bit integer |
-| `int_to_float(n)` | `Int -> Float`    | Convert integer to float       |
-| `float_to_int(f)` | `Float -> Int`    | Truncate float to integer      |
+| `int_to_float(n)` | `Int -> Float` | Round to 32-bit floating point |
+| `int_to_double(n)` | `Int -> Double` | Represent any Int exactly |
+| `float_to_double(f)` | `Float -> Double` | Widen the stored Float value |
+| `double_to_float(d)` | `Double -> Float` | Round to 32-bit floating point |
+| `float_to_int(f)` | `Float -> Int` | Truncate toward zero |
+| `double_to_int(d)` | `Double -> Int` | Truncate toward zero |
 
-#### Float math
+For example, `float_to_double 0.1` widens the rounded Float. Its `to_str` result is
+`"0.10000000149011612"`. Use `0.1D` to round the decimal directly to Double precision.
+Converting to Float can lose precision. For example, `int_to_float 16777217`
+rounds to `16777216.0`.
 
-| Function  | Type             | Description                     |
-| --------- | ---------------- | ------------------------------- |
-| `sqrt(x)` | `Float -> Float` | Square root (LLVM intrinsic)    |
-| `fabs(x)` | `Float -> Float` | Absolute value (LLVM intrinsic) |
+`double_to_int (-2.9D)` gives `-2`. Both conversions to `Int` use LLVM's
+[`fptosi`](https://llvm.org/docs/LangRef.html#fptosi-to-instruction). For NaN,
+infinity or a truncated value outside the signed 32-bit range, the result is
+[poison](#basic-types). Branching on a comparison of that result has undefined
+behavior. Check the input before converting it.
+
+#### Float and Double math
+
+The `FloatingPointMath` protocol provides square root (`sqrt`) and absolute
+value (`fabs`). Both functions accept a `Float` or a `Double` and return the
+same type. Each instance uses the corresponding LLVM intrinsic.
+
+```mml
+protocol FloatingPointMath 'T =
+  fn sqrt(x: 'T): 'T;
+  fn fabs(x: 'T): 'T;
+;
+```
+
+`sqrt 4.0` returns `2.0` and `fabs (-1.5D)` returns `1.5D`. For an integer
+argument, convert it first, as in `sqrt (int_to_double 4)`.
+
+At module scope, a bare `let root = sqrt;` leaves the instance ambiguous.
+Give the function a type, as in `let root: Double -> Double = sqrt;`.
+A local binding can also infer the instance from a later call in the same body.
 
 #### Random number generation
 
@@ -1733,7 +1794,7 @@ without flushing; any pending output is discarded.
 
 #### Array operations
 
-The array types (`IntArray`, `StringArray`, `FloatArray`) provide creation, element
+The array types (`IntArray`, `StringArray`, `FloatArray`, `DoubleArray`) provide creation, element
 access, and length operations. The table below uses `IntArray` / `Int` as the example;
 family-specific operations and ownership rules follow it.
 
@@ -1750,9 +1811,31 @@ family-specific operations and ownership rules follow it.
 integer array with the given value. It borrows the array, allocates no storage,
 and accepts empty arrays. This operation is specific to `IntArray`.
 
-The `StringArray` family uses `ar_str_*` and the `FloatArray` family uses
-`ar_float_*`. The `StringArray` family does not have `unsafe_ar_str_set` or
-`unsafe_ar_str_get` variants.
+The `StringArray` family uses `ar_str_*`, the `FloatArray` family uses `ar_float_*`, and
+the `DoubleArray` family uses `ar_double_*`. The `StringArray` family does not have
+`unsafe_ar_str_set` or `unsafe_ar_str_get` variants.
+
+Checked access requires storage and `0 <= i < length`. The `unsafe_` variants
+skip these checks.
+
+`ar_double_new n` allocates space for `n` uninitialized 64-bit values.
+Nonpositive sizes produce an empty array. Write each slot before reading it.
+`ar_double_len` returns the number of elements. Use `^values` for an independent
+copy. The compiler releases each owned array when its lifetime ends.
+
+```mml
+pub fn main(): Unit =
+  let values = ar_double_new 1;
+  ar_double_set values 0 .5D;
+  let copy = ^values;
+  ar_double_set values 0 1.0D;
+  println (to_str (ar_double_get copy 0)); // 0.5
+;
+```
+
+Avoid constructing arrays from raw fields. Bounds checks trust `length`, even if it
+exceeds capacity. A non-null `data` pointer expires with its array, and sharing it
+between arrays can free the same allocation twice.
 
 `ar_str_new(size)` initializes every slot to an empty String. An unfilled or partially
 filled array can be read, cloned, and destroyed. Nonpositive sizes produce an empty array.
@@ -1767,7 +1850,7 @@ the array owns that value.
 
 **Generic data types**: Generic functions are supported. User-defined generic data types,
 higher-kinded variables, and polymorphic callable values are not. Arrays retain the concrete
-`IntArray`, `StringArray`, and `FloatArray` families.
+`IntArray`, `StringArray`, `FloatArray`, and `DoubleArray` families.
 
 **Overloading**: Operators can be overloaded by arity — a unary and a binary
 operator can share a name — but two binary operators with the same name are

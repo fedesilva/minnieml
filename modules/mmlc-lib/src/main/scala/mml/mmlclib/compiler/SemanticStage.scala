@@ -2,6 +2,11 @@ package mml.mmlclib.compiler
 
 import mml.mmlclib.ast.queries.DeclarationQueries
 import mml.mmlclib.semantic.*
+import mml.mmlclib.semantic.stdlib.{
+  injectBasicTypes,
+  injectCommonFunctions,
+  injectStandardOperators
+}
 import mml.mmlclib.util.pipe.*
 
 object SemanticStage:

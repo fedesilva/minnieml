@@ -69,7 +69,7 @@ Deliver the protocol system through `Num`, then local binding inference and fina
   [Explicit Clone and global ownership transfers](explicit-clone.md).
 
 The operator inventory above follows `injectStandardOperators` in
-[StandardOperators.scala](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/StandardOperators.scala),
+[Operators.scala](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Operators.scala),
 which supplies the compiler's built-in operators. `prelude.mml` is an unused placeholder,
 not the source of those declarations. Integer remainder and shifts have no Float counterparts;
 the plan keeps them as free operators.

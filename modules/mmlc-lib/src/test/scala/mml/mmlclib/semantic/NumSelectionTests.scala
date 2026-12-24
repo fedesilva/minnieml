@@ -1,7 +1,9 @@
 package mml.mmlclib.semantic
 
+import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.compiler.CompilerState
+import mml.mmlclib.semantic.stdlib.standardIntNegationId
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.{
   callRootReference,
@@ -13,81 +15,48 @@ import mml.mmlclib.test.ast.{
 
 class NumSelectionTests extends BaseEffFunSuite:
 
-  test("all eleven Int operations select the registered Num Int members"):
-    val source = """
-      let sum = 8 + 2;
-      let difference = 8 - 2;
-      let product = 8 * 2;
-      let quotient = 8 / 2;
-      let equal = 8 == 2;
-      let unequal = 8 != 2;
-      let less = 8 < 2;
-      let greater = 8 > 2;
-      let at_most = 8 <= 2;
-      let at_least = 8 >= 2;
-      let negative = -8;
-    """
-    parseNotFailed(source).map { parsed =>
-      val initial = prepareForTypeChecking(source, parsed)
+  for (typeName, eight, two) <- List(
+      ("Int", "8", "2"),
+      ("Float", "8.0", "2.0"),
+      ("Double", "8.0D", "2.0D")
+    )
+  do
+    test(s"all eleven $typeName operations select the registered Num $typeName members"):
+      val source = s"""
+        let sum = $eight + $two;
+        let difference = $eight - $two;
+        let product = $eight * $two;
+        let quotient = $eight / $two;
+        let equal = $eight == $two;
+        let unequal = $eight != $two;
+        let less = $eight < $two;
+        let greater = $eight > $two;
+        let at_most = $eight <= $two;
+        let at_least = $eight >= $two;
+        let negative = -$eight;
+      """
+      parseNotFailed(source).map { parsed =>
+        val initial = prepareForTypeChecking(source, parsed)
+        def memberId(name: String, arity: CallableArity = CallableArity.Binary) =
+          numericMember(initial, typeName, name, arity).id
 
-      val result = TypeChecker.rewriteModule(initial)
+        val result = TypeChecker.rewriteModule(initial)
 
-      assertEquals(result.errors, Vector.empty)
-      assertEquals(selectedId(result, "sum"), numericMember(initial, "Int", "+").id)
-      assertEquals(selectedId(result, "difference"), numericMember(initial, "Int", "-").id)
-      assertEquals(selectedId(result, "product"), numericMember(initial, "Int", "*").id)
-      assertEquals(selectedId(result, "quotient"), numericMember(initial, "Int", "/").id)
-      assertEquals(selectedId(result, "equal"), numericMember(initial, "Int", "==").id)
-      assertEquals(selectedId(result, "unequal"), numericMember(initial, "Int", "!=").id)
-      assertEquals(selectedId(result, "less"), numericMember(initial, "Int", "<").id)
-      assertEquals(selectedId(result, "greater"), numericMember(initial, "Int", ">").id)
-      assertEquals(selectedId(result, "at_most"), numericMember(initial, "Int", "<=").id)
-      assertEquals(selectedId(result, "at_least"), numericMember(initial, "Int", ">=").id)
-      assertEquals(
-        selectedId(result, "negative"),
-        numericMember(initial, "Int", "-", CallableArity.Unary).id
-      )
-      assertEquals(computedType(binding(result, "sum"), result), namedType("Int", result))
-      assertEquals(computedType(binding(result, "equal"), result), namedType("Bool", result))
-    }
-
-  test("all eleven Float operations select the registered Num Float members"):
-    val source = """
-      let sum = 8.0 + 2.0;
-      let difference = 8.0 - 2.0;
-      let product = 8.0 * 2.0;
-      let quotient = 8.0 / 2.0;
-      let equal = 8.0 == 2.0;
-      let unequal = 8.0 != 2.0;
-      let less = 8.0 < 2.0;
-      let greater = 8.0 > 2.0;
-      let at_most = 8.0 <= 2.0;
-      let at_least = 8.0 >= 2.0;
-      let negative = -8.0;
-    """
-    parseNotFailed(source).map { parsed =>
-      val initial = prepareForTypeChecking(source, parsed)
-
-      val result = TypeChecker.rewriteModule(initial)
-
-      assertEquals(result.errors, Vector.empty)
-      assertEquals(selectedId(result, "sum"), numericMember(initial, "Float", "+").id)
-      assertEquals(selectedId(result, "difference"), numericMember(initial, "Float", "-").id)
-      assertEquals(selectedId(result, "product"), numericMember(initial, "Float", "*").id)
-      assertEquals(selectedId(result, "quotient"), numericMember(initial, "Float", "/").id)
-      assertEquals(selectedId(result, "equal"), numericMember(initial, "Float", "==").id)
-      assertEquals(selectedId(result, "unequal"), numericMember(initial, "Float", "!=").id)
-      assertEquals(selectedId(result, "less"), numericMember(initial, "Float", "<").id)
-      assertEquals(selectedId(result, "greater"), numericMember(initial, "Float", ">").id)
-      assertEquals(selectedId(result, "at_most"), numericMember(initial, "Float", "<=").id)
-      assertEquals(selectedId(result, "at_least"), numericMember(initial, "Float", ">=").id)
-      assertEquals(
-        selectedId(result, "negative"),
-        numericMember(initial, "Float", "-", CallableArity.Unary).id
-      )
-      assertEquals(computedType(binding(result, "sum"), result), namedType("Float", result))
-      assertEquals(computedType(binding(result, "equal"), result), namedType("Bool", result))
-    }
+        assertEquals(result.errors, Vector.empty)
+        assertEquals(selectedId(result, "sum"), memberId("+"))
+        assertEquals(selectedId(result, "difference"), memberId("-"))
+        assertEquals(selectedId(result, "product"), memberId("*"))
+        assertEquals(selectedId(result, "quotient"), memberId("/"))
+        assertEquals(selectedId(result, "equal"), memberId("=="))
+        assertEquals(selectedId(result, "unequal"), memberId("!="))
+        assertEquals(selectedId(result, "less"), memberId("<"))
+        assertEquals(selectedId(result, "greater"), memberId(">"))
+        assertEquals(selectedId(result, "at_most"), memberId("<="))
+        assertEquals(selectedId(result, "at_least"), memberId(">="))
+        assertEquals(selectedId(result, "negative"), memberId("-", CallableArity.Unary))
+        assertEquals(computedType(binding(result, "sum"), result), namedType(typeName, result))
+        assertEquals(computedType(binding(result, "equal"), result), namedType("Bool", result))
+      }
 
   test("Num Int inherits multiplicative precedence and left-associative division"):
     val source = "let mixed = 1 + 2 * 3; let divided = 8 / 4 / 2;"
@@ -425,55 +394,32 @@ class NumSelectionTests extends BaseEffFunSuite:
         case other => fail(s"Expected ambiguity between source and injected operators, got $other")
     }
 
-  test("Int plus Float is rejected without implicit numeric conversion"):
-    val source = "let result = 1 + 2.0;"
-    parseNotFailed(source).map { parsed =>
-      val initial  = prepareForTypeChecking(source, parsed)
-      val original = rootReference(binding(initial, "result").value)
+  for (label, source) <- List(
+      "Int plus Float" -> "let result = 1 + 2.0;",
+      "Float plus Int" -> "let result = 1.0 + 2;",
+      "Float plus Double" -> "let result = 1.0 + 2.0D;",
+      "Double plus Float" -> "let result = 1.0D + 2.0;",
+      "Int plus Double" -> "let result = 1 + 2.0D;",
+      "Double plus Int" -> "let result = 1.0D + 2;",
+      "Int less than Float with an expected Bool" -> "let result: Bool = 1 < 2.0;",
+      "Double less than Float with an expected Bool" -> "let result: Bool = 1.0D < 2.0;"
+    )
+  do
+    test(s"$label is rejected without implicit numeric conversion"):
+      parseNotFailed(source).map { parsed =>
+        val initial  = prepareForTypeChecking(source, parsed)
+        val original = rootReference(binding(initial, "result").value)
 
-      val result = TypeChecker.rewriteModule(initial)
+        val result = TypeChecker.rewriteModule(initial)
 
-      result.visibleErrors match
-        case Vector(
-              SemanticError.ProtocolErrorFound(ProtocolError.IncompatibleArguments(ref), _)
-            ) =>
-          assertEquals(ref.source, original.source)
-          assertEquals(ref.resolvedId, None)
-        case other => fail(s"Expected incompatible numeric arguments, got $other")
-    }
-
-  test("Float plus Int is rejected without implicit numeric conversion"):
-    val source = "let result = 1.0 + 2;"
-    parseNotFailed(source).map { parsed =>
-      val initial  = prepareForTypeChecking(source, parsed)
-      val original = rootReference(binding(initial, "result").value)
-
-      val result = TypeChecker.rewriteModule(initial)
-
-      result.visibleErrors match
-        case Vector(
-              SemanticError.ProtocolErrorFound(ProtocolError.IncompatibleArguments(ref), _)
-            ) =>
-          assertEquals(ref.source, original.source)
-          assertEquals(ref.resolvedId, None)
-        case other => fail(s"Expected incompatible numeric arguments, got $other")
-    }
-
-  test("mixed numeric comparison operands remain incompatible despite an expected Bool"):
-    val source = "let result: Bool = 1 < 2.0;"
-    parseNotFailed(source).map { parsed =>
-      val initial  = prepareForTypeChecking(source, parsed)
-      val original = rootReference(binding(initial, "result").value)
-
-      val result = TypeChecker.rewriteModule(initial)
-
-      result.visibleErrors match
-        case Vector(
-              SemanticError.ProtocolErrorFound(ProtocolError.IncompatibleArguments(ref), _)
-            ) =>
-          assertEquals(ref.source, original.source)
-        case other => fail(s"Expected incompatible comparison arguments, got $other")
-    }
+        result.visibleErrors match
+          case Vector(
+                SemanticError.ProtocolErrorFound(ProtocolError.IncompatibleArguments(ref), _)
+              ) =>
+            assertEquals(ref.source, original.source)
+            assertEquals(ref.resolvedId, none)
+          case other => fail(s"Expected incompatible numeric arguments, got $other")
+      }
 
   test("a concrete nonnumeric operand type reports its missing Num instance"):
     val source = "let result = true + false;"

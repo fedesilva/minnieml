@@ -9,7 +9,7 @@ Ticket: `#202` (`https://github.com/fedesilva/minnieml/issues/202`)
 
 Give MML a single array type that works for any element type.
 
-Today the language has three separate array types, one per element type, each with
+Today the language has four separate array types, one per element type, each with
 its own set of functions. This design replaces them with one `Array` type and one set
 of operations.
 
@@ -59,19 +59,20 @@ Not in scope:
 
 ## What this replaces
 
-The standard library currently provides three array types — `IntArray`,
-`StringArray`, `FloatArray` — each a heap struct of a length and a data pointer. It
+The standard library provides `IntArray`, `StringArray`, `FloatArray`, and `DoubleArray`.
+Each holds a length and a pointer to heap storage. The standard library
 also provides a separate construction, element access, length, free, and clone
 function for each, and the unchecked accessors exist only for some element types.
 
-The compiler injects these declarations through `injectBasicTypes` and
-`injectCommonFunctions` in
-[`semantic/package.scala`](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/package.scala).
+The compiler injects the array types through `injectBasicTypes` in
+[`Types.scala`](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/Types.scala)
+and the accessors through `injectCommonFunctions` in
+[`CommonFunctions.scala`](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/CommonFunctions.scala).
 `prelude.mml` is a reference listing; the compiler does not load it.
 
 This design replaces:
 
-- The three injected types with intrinsic `Array`.
+- The four injected types with intrinsic `Array`.
 - Their injected functions and matching `mml_runtime.c` implementations with
   compiler-generated operations.
 
@@ -388,10 +389,11 @@ Freeing it without a borrow rule would expose a use-after-free.
 
 1. Add `Array` and the array literal; keep the existing array types in place.
 2. Move the sample programs and tests over to `Array`.
-3. Remove `IntArray`, `StringArray`, `FloatArray` and their functions from
-   `injectBasicTypes` and `injectCommonFunctions` in `semantic/package.scala`.
-4. Remove the matching code from `mml_runtime.c`.
-5. Update the reference listing in `prelude.mml`.
+3. Remove `IntArray`, `StringArray`, `FloatArray`, `DoubleArray` and their functions from
+   `injectBasicTypes` and `injectCommonFunctions` in `semantic.stdlib`.
+4. Remove the corresponding registrations in `stdlib/Clones.scala` and `StorageOnlyDestruction`.
+5. Remove the matching code from `mml_runtime.c`.
+6. Update the reference listing in `prelude.mml`.
 
 Intermediate breakage between these steps is fine.
 

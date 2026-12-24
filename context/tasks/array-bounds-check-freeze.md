@@ -13,8 +13,8 @@
 ## Execution Checklist
 
 1. [ ] **planned** — Reproduce the surviving checks on the Author's toolchain and record the LLVM version.
-2. [ ] **planned** — Confirm that no path creates an array with `NULL` data and a positive length.
-3. [ ] **planned** — Remove the `!arr.data` test from the six checked array accessors.
+2. [ ] **planned** — Check all construction paths after the native field constructor issue is resolved.
+3. [ ] **planned** — Remove the null test in `check_array_index` once proven redundant.
 4. [ ] **planned** — Verify the optimized IR, the safe benchmarks, and the bounds-failure behavior.
 
 ## Tags
@@ -25,13 +25,13 @@
 
 ## Problem
 
-The checked array accessors in
-[mml_runtime.c](../../modules/mmlc-lib/src/main/resources/mml_runtime.c) test
-`!arr.data || idx < 0 || idx >= arr.length`. The accessors are `ar_int_set`, `ar_int_get`,
-`ar_str_set`, `ar_str_get`, `ar_float_set`, and `ar_float_get`.
+The checked getters and setters for `IntArray`, `StringArray`, `FloatArray` and `DoubleArray`
+call `check_array_index` in
+[mml_runtime.c](../../modules/mmlc-lib/src/main/resources/mml_runtime.c). It tests
+`!data || idx < 0 || idx >= length`.
 
-The `!arr.data` test prevents LLVM from removing bounds checks that a known array length
-already proves. In optimized `main` for
+The LLVM 18 experiment below found that checking the data pointer prevented LLVM from
+removing bounds checks that a known array length already proves. In optimized `main` for
 [mat-mul-safe.mml](../../benchmark/mat-mul-safe.mml), the length of every array is the constant
 250000. Instead of folding, the length reaches the loops through a frozen aggregate:
 
@@ -58,25 +58,28 @@ loop shape.
 
 `matmul-safe.c` avoids the problem because its `main` checks `!A.data` right after
 `malloc` and returns early, which makes `!arr.data` known false inside the loops.
-`ar_int_new` calls `mml_sys_oom_abort` on allocation failure, so MML array data also cannot
-be `NULL` with a positive length. The optimizer does not learn that fact: the pointer
-field appears as `ptr poison` in the frozen aggregate.
+`ar_int_new` calls `mml_sys_oom_abort` on allocation failure. The optimizer does not learn
+that a successful positive-size allocation returns non-null storage. The pointer field
+appears as `ptr poison` in the frozen aggregate.
 
-The test is redundant. `ar_int_new`, `ar_str_new`, and `ar_float_new` produce `NULL` data
-only together with length 0, and `idx >= arr.length` already rejects every index of an
-empty array.
+The four runtime allocation functions produce `NULL` data only with length 0. The index
+comparisons reject every index of an empty array. However, the `IntArray` field constructor
+accepts `IntArray 1 empty.data` when `empty` comes from `ar_int_new 0`.
+[ArrayBoundsExecutionTests](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/codegen/ArrayBoundsExecutionTests.scala)
+confirms that the null check rejects index zero in this case. Keep the guard until all
+supported construction paths guarantee storage for positive lengths.
 
 The index arithmetic already carries `nsw`, so missing no-wrap flags are not the cause.
 
 ## Outcome
 
-The checked accessors test only `idx < 0 || idx >= arr.length`. When array lengths are
+The checked accessors test only `idx < 0 || idx >= length`. When array lengths are
 compile-time constants, LLVM removes the checks, and optimized `mat-mul-safe.mml` has the
 same loop structure as [mat-mul-nested.mml](../../benchmark/mat-mul-nested.mml).
 
 ## Scope
 
-- In scope: the six checked accessors listed above; evidence that the change is safe;
+- In scope: the shared check used by the eight checked accessors, evidence that the change is safe,
   IR and benchmark verification.
 - Out of scope: general bounds-check elimination for arrays whose lengths are not
   constants; changes to the mmlc optimization pipeline; the `[2 x i64]` ABI conversion that
@@ -88,8 +91,8 @@ same loop structure as [mat-mul-nested.mml](../../benchmark/mat-mul-nested.mml).
   `exit` paths left in optimized `main` for `mat-mul-safe.mml`.
 - [ ] Audit array construction for any path that yields `NULL` data with a positive length,
   including FFI-declared constructors and generated struct constructors.
-- [ ] Remove `!arr.data ||` from the six accessors. Leave the free and clone helpers' tests
-  unchanged; they guard zero-length arrays, not indexing.
+- [ ] Once that audit rules out missing storage, remove `!data ||` from `check_array_index`.
+  Keep the guards for zero-length arrays in the free and clone helpers.
 - [ ] Re-run the IR inspection and the matmul and quicksort benchmarks; run the full test
   suite and the sanitizer tests; confirm that out-of-bounds access on an empty array still
   reports the error and exits.
@@ -98,8 +101,8 @@ Approval: pending
 
 ## Implementation Checklist
 
-- [ ] Edit `ar_int_set`, `ar_int_get`, `ar_str_set`, `ar_str_get`, `ar_float_set`, and
-  `ar_float_get` in `mml_runtime.c`.
+- [ ] Edit `check_array_index` in `mml_runtime.c` and verify all four families with
+  [ArrayBoundsExecutionTests](../../modules/mmlc-lib/src/test/scala/mml/mmlclib/codegen/ArrayBoundsExecutionTests.scala).
 
 ## Verification
 
@@ -135,6 +138,7 @@ Pending: reproduction and timing on the Author's toolchain.
 
 ## Task Working Memory
 
-The problem and the fix are identified from LLVM 18 evidence; nothing in the runtime has
-changed. Next action: on the Author's toolchain, build `mat-mul-safe.mml` and count `exit`
-paths in optimized `main`, then compare with the same build after removing `!arr.data ||`.
+The shared check retains the null test. Reproduce the LLVM 18 result with the current
+runtime and toolchain. Build `mat-mul-safe.mml` and count `exit` paths in optimized `main`
+before considering a change. The `IntArray` field constructor still prevents removing the
+null check.

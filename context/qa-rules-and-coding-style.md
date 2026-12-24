@@ -97,6 +97,10 @@ Before considering a change ready, verify:
 Comments describe the current code, in the present tense, grounded in what the reader
 sees on the page.
 
+Describe the function or type itself. Leave out how other code uses it or its result.
+For a specialized helper, include only the caller context essential to understanding
+the helper's behavior.
+
 - Do not reference prior state of the code: no "no longer", "was", "used to",
   "previously", "this used to do X". The reader has the file, not the diff or the
   git history. Temporal hedging rots fast and reads as noise to anyone who did not
@@ -124,8 +128,8 @@ A nontrivial declaration's documentation must establish what it represents or ac
 before discussing an invariant, exception, lifecycle detail, or implementation constraint.
 Apply three checks:
 
-- **Purpose:** Read the comment beside the declaration without reading its body or callers.
-  Can the reader identify the declaration's role? If understanding the comment requires
+- **Purpose:** Read the implementation first, then the comment. Can a reader identify
+  the declaration's role from the declaration and comment alone? If understanding it requires
   reconstructing that role from the implementation, the explanation is incomplete, even when
   every sentence is technically true.
 - **Clarity:** Name the objects and actions behind abstract wording. Statements such as
@@ -143,7 +147,7 @@ additional comment. A replacement comment must pass the same checks as the origi
 
 Apply this to private types and helpers too. For a type, explain what its fields represent
 together and how it differs from similar types. For a transformation, identify the input,
-the result, what it preserves, and any failure or recovery behavior callers rely on.
+the result, what it preserves, and its failure or recovery behavior.
 Explain ordering constraints where the decision is made. Use concrete nouns and direct verbs.
 Remove filler, inflated claims, and conversational asides. Preserve the conditions and
 uncertainty that affect the contract.
@@ -164,8 +168,7 @@ identifying the operation or its relevance. Making that sentence smoother would 
 problems intact. A sufficient explanation is:
 
 ```scala
-/** Immutable state shared by compiler passes to allocate distinct binding IDs and lexical scopes.
-  */
+/** Immutable state for allocating distinct binding IDs and lexical scopes. */
 ```
 
 ### Negative example: assuming the reader came from a caller
@@ -194,9 +197,8 @@ A direct comment would be:
 ```
 
 The reasons for excluding those bindings belong at the respective callers. A method's comment
-should explain its own contract without assuming a particular caller, an implementation plan,
-or knowledge of the change history. Avoid comments that merely restate an obvious name or body;
-when documentation is needed, make it useful at the declaration where the reader finds it.
+should explain its own contract without requiring the reader to inspect a caller or know
+the implementation plan or change history. Avoid restating an obvious name or body.
 
 ### Positive example: explaining a helper type
 

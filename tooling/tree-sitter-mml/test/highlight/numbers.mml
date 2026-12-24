@@ -1,0 +1,8 @@
+let step = 0.01D;
+//         ^^^^^ number
+let half = .5D;
+//         ^^^ number
+let ratio = 1.5;
+//          ^^^ number
+let count = 5;
+//          ^ number

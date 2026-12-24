@@ -188,9 +188,10 @@ for the native log-viewer and restart commands.
 ## Grammar scope
 
 The reusable grammar lives in `../tree-sitter-mml`. Its generated C parser and
-headers are included as the parser's generated sources. `src/scanner.c` is
-handwritten and handles nested documentation comments. Regenerate the other
-`src/` files with `tree-sitter generate` from the grammar directory.
+headers are included as the parser's generated sources. The handwritten scanner
+in `src/scanner.c` recognizes Float and Double literals and nested documentation
+comments. Run `tree-sitter generate` from the grammar directory to regenerate
+the other `src/` files.
 
 Expressions retain a flat sequence of terms, matching the compiler's parsing
 strategy. The editor grammar does not assign precedence to user-defined operators

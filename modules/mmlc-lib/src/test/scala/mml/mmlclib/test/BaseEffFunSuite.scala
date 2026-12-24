@@ -3,6 +3,7 @@ package mml.mmlclib.test
 import cats.effect.IO
 import cats.syntax.all.*
 import mml.mmlclib.api.{CompilerApi, FrontEndApi, ParserApi}
+import mml.mmlclib.ast.queries.TypeQueries
 import mml.mmlclib.ast.{
   BindOwnership,
   Bnd,
@@ -13,15 +14,22 @@ import mml.mmlclib.ast.{
   Module,
   Protocol,
   ProtocolSignature,
+  Ref,
   ResolvablesIndex,
   SourceOrigin,
   TermTraversal,
+  TypeFn,
   TypeRef
 }
 import mml.mmlclib.codegen.{CompilationMode, LlvmToolchain}
 import mml.mmlclib.compiler.{CodegenStage, CompilerConfig, CompilerState}
 import mml.mmlclib.parser.SourceInfo
 import mml.mmlclib.semantic.*
+import mml.mmlclib.semantic.stdlib.{
+  injectBasicTypes,
+  injectCommonFunctions,
+  injectStandardOperators
+}
 import mml.mmlclib.test.llvm.LlvmAssertions
 import mml.mmlclib.util.error.print.diagnosticMessage
 import mml.mmlclib.util.prettyprint.ast.prettyPrintAst
@@ -111,16 +119,26 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
       CaptureAnalyzer.rewriteModule
     )
 
+  /** Adds the standard library to a parsed test module. Disabling standard operators omits Num and
+    * the free integer and Boolean operators. String and buffer wrappers are always included.
+    */
+  protected def injectStandardLibrary(
+    parsed:                Module,
+    withStandardOperators: Boolean = true
+  ): Module =
+    val withTypes = injectBasicTypes(parsed)
+    val withOperators =
+      if withStandardOperators then injectStandardOperators(withTypes) else withTypes
+
+    injectCommonFunctions(withOperators)
+
   /** Prepare source fixtures at the type-checker boundary while retaining unresolved candidates. */
   protected def prepareForTypeChecking(
     source:                String,
     parsed:                Module,
     withStandardOperators: Boolean = true
   ): CompilerState =
-    val withTypes = injectBasicTypes(parsed)
-    val withOperators =
-      if withStandardOperators then injectStandardOperators(withTypes) else withTypes
-    val module  = injectCommonFunctions(withOperators)
+    val module  = injectStandardLibrary(parsed, withStandardOperators)
     val initial = CompilerState.empty(module, SourceInfo(source), CompilerConfig.default)
     val checked = DuplicateNameChecker.rewriteModule(initial)
     phasesBeforeTypeChecking.foldLeft(checked) { (state, phase) =>
@@ -166,6 +184,48 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
       .memberBinding(instance, signature.id.get, index)
       .fold(error => fail(s"Expected registered fixture member: $error"), identity)
 
+  /** Checks that `source` type-checks, that its `result` binding holds exactly one `memberName`
+    * reference, that this reference resolves to the instance member of `protocolName` for
+    * `typeName` with that member as its only candidate, and that the member's concrete signature
+    * takes `paramTypes` and returns `returnType`. Returns that instance member.
+    */
+  protected def assertProtocolSelection(
+    source:       String,
+    protocolName: String,
+    typeName:     String,
+    memberName:   String,
+    paramTypes:   List[String],
+    returnType:   String
+  ): IO[Bnd] =
+    parseNotFailed(source).map { parsed =>
+      val initial = prepareForTypeChecking(source, parsed)
+      assertEquals(initial.errors, Vector.empty)
+      val checked = TypeChecker.rewriteModule(initial)
+      assertEquals(checked.errors, Vector.empty)
+
+      val implementation = protocolImplementation(checked, protocolName, typeName, memberName)
+      val result = checked.module.members
+        .collectFirst { case binding: Bnd if binding.name == "result" => binding }
+        .getOrElse(fail("Expected result binding"))
+      val references = TermTraversal.collect(result.value) {
+        case reference: Ref if reference.name == memberName => reference
+      }
+      assertEquals(references.map(_.resolvedId), List(implementation.id))
+      assertEquals(references.map(_.candidateIds), List(implementation.id.toList))
+
+      val index = checked.module.resolvables
+      val function = implementation.typeSpec
+        .flatMap(TypeQueries.canonical(_, index))
+        .collect { case function: TypeFn => function }
+        .getOrElse(fail("Expected a concrete callable type"))
+      assertEquals(function.paramTypes.size, paramTypes.size)
+      function.paramTypes.toList.zip(paramTypes).foreach { (actual, expected) =>
+        assert(TypeCompatibility.same(actual, typeReference(expected, index), index))
+      }
+      assert(TypeCompatibility.same(function.returnType, typeReference(returnType, index), index))
+      implementation
+    }
+
   /** Select a uniquely named fixture declaration and preserve its resolved identity. */
   protected def typeReference(name: String, index: ResolvablesIndex): TypeRef =
     val declarations = index.resolvableTypes.values.filter(_.name == name).toList
@@ -196,6 +256,48 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
         }
       }
 
+  /** Compile a native fixture and return its state, target triple and optimized IR path. Fail the
+    * test on compilation errors or a missing target.
+    */
+  protected def compileWithOptimizedIr(
+    path:   Path,
+    config: CompilerConfig
+  ): IO[(CompilerState, String, Path)] =
+    for
+      compiled <- CompilerApi.compileNativeQuiet(path, config.copy(emitOptIr = true))
+      state = compiled.fold(error => fail(error), identity)
+      _     = assertEquals(state.errors, Vector.empty)
+
+      triple = state.resolvedTriple.getOrElse(fail("Missing native target triple"))
+      optimizedIr = config.outputDir
+        .resolve("out")
+        .resolve(triple)
+        .resolve(s"${state.module.name}_opt.ll")
+    yield (state, triple, optimizedIr)
+
+  /** Compiles a temporary executable and passes its path and working directory to `run`. The
+    * fixture stays available until the program checks finish.
+    */
+  private def withCompiledProgram(
+    source:    String,
+    name:      String,
+    configure: CompilerConfig => CompilerConfig
+  )(run: (Path, Path) => IO[Unit]): IO[Unit] =
+    withSourceFixture(source, s"$name.mml") { (path, initialConfig) =>
+      val directory = path.getParent
+      val binary    = directory.resolve("program")
+      val config = configure(initialConfig).copy(
+        mode       = CompilationMode.Exe,
+        outputName = binary.toString.some
+      )
+
+      for
+        compiled <- CompilerApi.compileNativeQuiet(path, config)
+        _ = compiled.fold(error => fail(error), state => assertEquals(state.errors, Vector.empty))
+        _ <- run(binary, directory)
+      yield ()
+    }
+
   /** Compile a fixture with ASan and assert a successful leak-checked run with exact stdout. */
   protected def runSanitizedProgram(
     source:         String,
@@ -203,27 +305,30 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
     optLevel:       Int,
     expectedOutput: List[String]
   ): IO[Unit] =
-
-    withSourceFixture(source, s"$name.mml") { (path, initialConfig) =>
-      val directory = path.getParent
-      val binary    = directory.resolve("program")
-      val config = initialConfig.copy(
-        mode       = CompilationMode.Exe,
-        outputName = binary.toString.some,
-        optLevel   = optLevel,
-        asan       = true
-      )
-
-      for
-        compiled <- CompilerApi.compileNativeQuiet(path, config)
-        _ = compiled.fold(error => fail(error), state => assertEquals(state.errors, Vector.empty))
-        _ <- programExits(
+    withCompiledProgram(source, name, _.copy(optLevel = optLevel, asan = true)) {
+      (binary, directory) =>
+        programExits(
           List("env", "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1", binary.toString),
           directory,
           expectedCode   = 0,
           expectedOutput = expectedOutput.some
         )
-      yield ()
+    }
+
+  /** Compile a fixture without sanitizers and assert its exit code and a message on stderr. */
+  protected def runFailingProgram(
+    source:        String,
+    name:          String,
+    expectedCode:  Int,
+    expectedError: String
+  ): IO[Unit] =
+    withCompiledProgram(source, name, _.copy(asan = false)) { (binary, directory) =>
+      programExits(
+        List(binary.toString),
+        directory,
+        expectedCode  = expectedCode,
+        expectedError = expectedError.some
+      )
     }
 
   /** Assert success through the compiler's shared toolchain command execution. */

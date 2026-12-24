@@ -50,7 +50,7 @@ see [Clone operations](#clone-operations).
 A type is a **heap type** if values of that type require destruction.
 
 - **Native types** that allocate memory (e.g. `String`, `Buffer`, `IntArray`,
-  `StringArray`, `FloatArray`).
+  `StringArray`, `FloatArray`, `DoubleArray`).
 - **User-defined structs** that contain a heap-typed or function-typed field (transitively).
 
 Primitive types (`Int`, `Float`, `Bool`, `Unit`) and structs with only primitive fields
@@ -705,9 +705,10 @@ Use-after-move rejection and keeping borrows within their owners' lifetimes rema
 
 `^value` selects the declared Clone instance, borrows its input, and produces an independent
 owned copy. Native instances forward to `clone_String`, `clone_Buffer`, `clone_Rng`,
-`clone_IntArray`, `clone_StringArray`, and `clone_FloatArray`; each helper explicitly names
-its `__clone_*` C symbol. Generated struct instances and internal duplication use the same
-protocol member lookup. Ownership-tracked instances cannot simply return their borrowed input.
+`clone_IntArray`, `clone_StringArray`, `clone_FloatArray`, and `clone_DoubleArray`; each helper
+explicitly names its `__clone_*` C symbol. Generated struct instances and internal duplication
+use the same protocol member lookup. Ownership-tracked instances cannot simply return their
+borrowed input.
 
 The compiler still inserts implicit clones at these boundaries:
 

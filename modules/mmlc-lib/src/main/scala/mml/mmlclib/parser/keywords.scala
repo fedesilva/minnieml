@@ -3,9 +3,6 @@ package mml.mmlclib.parser
 import fastparse.*
 import fastparse.NoWhitespace.*
 
-/** Matches the end of a keyword so identifiers like `letter` do not consume `let`. */
-private def wordBoundary[$: P]: P[Unit] = P(!CharIn("a-zA-Z0-9_"))
-
 /** Parses the `let` keyword used by both top-level and local bindings.
   *
   * Example:

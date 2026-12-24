@@ -81,6 +81,43 @@ def compileHole(hole: Hole, state: CodeGenState): Either[CodeGenError, CompileRe
           )
 
 // ============================================================================
+// Literal Types and Constants
+// ============================================================================
+
+/** Returns a literal's computed type. A literal without one is a codegen error that points at the
+  * literal.
+  */
+private def literalType(lit: LiteralValue): Either[CodeGenError, Type] =
+  lit.typeSpec.toRight(CodeGenError(CodeGenReason.MissingLiteralType, lit.some))
+
+/** Returns the nominal name of a literal's type, such as `Int` or `Double`. A missing type, or one
+  * without a nominal name, is a codegen error that points at the literal.
+  */
+private def literalTypeName(lit: LiteralValue): Either[CodeGenError, String] =
+  literalType(lit).flatMap(tpe => getNominalTypeName(tpe).leftMap(_.copy(node = lit.some)))
+
+/** Compiles a numeric literal to a constant operand of the literal's type; `constant` is its LLVM
+  * constant text. A missing type, or one without a nominal name, is a codegen error that points at
+  * the literal.
+  */
+def compileNumericLiteral(
+  lit:      LiteralInt | LiteralFloat | LiteralDouble,
+  state:    CodeGenState,
+  constant: String
+): Either[CodeGenError, CompileResult] =
+  literalTypeName(lit).map { typeName =>
+    CompileResult(0, state, true, typeName, literalValue = constant.some)
+  }
+
+/** Formats a floating-point constant in LLVM's 64-bit hexadecimal form, which states the constant's
+  * exact bits instead of a decimal that LLVM must round. Some LLVM versions reject a decimal
+  * `float` constant that is not exact in `float`; a hex `float` constant is accepted when its value
+  * is exact in `float`, which holds for every Float widened to Double.
+  */
+def floatingPointHex(value: Double): String =
+  f"0x${java.lang.Double.doubleToRawLongBits(value)}%016X"
+
+// ============================================================================
 // String Literal Compilation
 // ============================================================================
 
@@ -95,7 +132,7 @@ def compileLiteralString(
   lit:   LiteralString,
   state: CodeGenState
 ): Either[CodeGenError, CompileResult] =
-  lit.typeSpec.toRight(CodeGenError(CodeGenReason.MissingStringLiteralType, lit.some)).map { _ =>
+  literalType(lit).map { _ =>
     val (withConstant, constant) = state.addStringConstant(lit.value)
     val strLen                   = constant.byteLength
     val ptrReg                   = withConstant.nextRegister

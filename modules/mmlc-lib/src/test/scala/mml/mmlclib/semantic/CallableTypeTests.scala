@@ -287,6 +287,7 @@ class CallableTypeTests extends BaseEffFunSuite:
   for (literal, alias, expectedId) <- List(
       ("1", "Int", "stdlib::typedef::Int32"),
       ("1.0", "Float", "stdlib::typedef::Float"),
+      ("1.0D", "Double", "stdlib::typedef::Double"),
       ("true", "Bool", "stdlib::typedef::Bool"),
       ("()", "Unit", "stdlib::typedef::Unit"),
       ("\"text\"", "String", "stdlib::typedef::String")

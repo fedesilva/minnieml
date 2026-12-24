@@ -47,9 +47,17 @@ object BindingIds:
   def declaration(moduleName: String, name: String, kind: String = "bnd"): String =
     s"$moduleName::$kind::$name"
 
-  /** Source and injected signatures use the same identity within their protocol. */
+  /** Returns the binding ID `<protocolId>::signature::<mangledName>` of a protocol signature;
+    * source and injected signatures both take this form.
+    */
   def protocolSignature(protocolId: String, mangledName: String): String =
     s"$protocolId::signature::$mangledName"
+
+  /** Returns the binding ID `<instanceId>::<mangledName>` of an instance member; source and
+    * injected members both take this form.
+    */
+  def instanceMember(instanceId: String, mangledName: String): String =
+    s"$instanceId::$mangledName"
 
   /** Retain new declaration and field identities at construction, alongside allocated locals. */
   def reserveDeclaration(declaration: Decl): Allocation[Unit] =

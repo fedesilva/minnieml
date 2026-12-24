@@ -64,6 +64,23 @@ class DataConstructorTests extends BaseEffFunSuite:
     }
   }
 
+  for (array, pointer) <- List(
+      "IntArray" -> "Int32Ptr",
+      "StringArray" -> "StringPtr",
+      "FloatArray" -> "FloatPtr",
+      "DoubleArray" -> "DoublePtr"
+    )
+  do
+    test(s"$array has a field constructor and exposes both fields through a type alias"):
+      semNotFailed(s"""
+        type Values = $array;
+        fn make(n: Int32, storage: $pointer): Values = $array n storage;;
+        fn size(values: Values): Int32 =
+          let storage: $pointer = values.data;
+          values.length;
+        ;
+      """).void
+
   private def typeSpecToName(typeSpec: Type): String =
     typeSpec match
       case TypeRef(_, name, _, _) => name

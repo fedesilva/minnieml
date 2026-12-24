@@ -1418,6 +1418,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "double"
+        },
+        {
+          "type": "SYMBOL",
           "name": "string"
         },
         {
@@ -1791,10 +1795,6 @@
       "type": "PATTERN",
       "value": "[0-9]+"
     },
-    "float": {
-      "type": "PATTERN",
-      "value": "([0-9]+)?\\.[0-9]+"
-    },
     "string": {
       "type": "SEQ",
       "members": [
@@ -1898,6 +1898,14 @@
     {
       "type": "SYMBOL",
       "name": "doc_comment"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "float"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "double"
     }
   ],
   "inline": [],

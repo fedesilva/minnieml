@@ -66,91 +66,63 @@ class NumExecutionTests extends BaseEffFunSuite:
       )
     )
 
-  test("all eleven Num Float operations execute with unified spellings at O0"):
-    runSanitizedProgram(
-      floatOperations,
-      "NumFloatO0",
-      optLevel = 0,
-      expectedOutput = List(
-        "10",
-        "6",
-        "16",
-        "4.5",
-        "false",
-        "true",
-        "false",
-        "true",
-        "false",
-        "true",
-        "true",
-        "false",
-        "true",
-        "true",
-        "-8"
-      )
+  // `oneThird` and `tenth` are the printed values of `1.0 / 3.0` and `0.1`: `to_str` formats Float
+  // with `%g` and Double with `%.17g`. A Double `0.1` rounded through Float would print
+  // `0.10000000149011612`.
+  for
+    (typeName, suffix, oneThird, tenth) <- List(
+      ("Float", "", "0.333333", "0.1"),
+      ("Double", "D", "0.33333333333333331", "0.10000000000000001")
     )
+    optLevel <- List(0, 3)
+  do
+    test(s"all eleven Num $typeName operations execute with unified spellings at O$optLevel"):
+      runSanitizedProgram(
+        floatingPointOperations(suffix),
+        s"Num${typeName}O$optLevel",
+        optLevel = optLevel,
+        expectedOutput = List(
+          "10",
+          "6",
+          "16",
+          "4.5",
+          oneThird,
+          tenth,
+          "false",
+          "true",
+          "false",
+          "true",
+          "false",
+          "true",
+          "true",
+          "false",
+          "true",
+          "true",
+          "-8"
+        )
+      )
 
-  test("all eleven Num Float operations execute with unified spellings at O3"):
-    runSanitizedProgram(
-      floatOperations,
-      "NumFloatO3",
-      optLevel = 3,
-      expectedOutput = List(
-        "10",
-        "6",
-        "16",
-        "4.5",
-        "false",
-        "true",
-        "false",
-        "true",
-        "false",
-        "true",
-        "true",
-        "false",
-        "true",
-        "true",
-        "-8"
+    test(
+      s"$typeName NaN predicates and subtraction-from-zero negation preserve edge behavior " +
+        s"at O$optLevel"
+    ):
+      runSanitizedProgram(
+        floatingPointEdges(suffix),
+        s"Num${typeName}EdgesO$optLevel",
+        optLevel = optLevel,
+        expectedOutput = List(
+          "false",
+          "true",
+          "false",
+          "false",
+          "false",
+          "false",
+          "true",
+          "true",
+          "true",
+          "true"
+        )
       )
-    )
-
-  test("Float NaN predicates and subtraction-from-zero negation preserve edge behavior at O0"):
-    runSanitizedProgram(
-      floatEdges,
-      "NumFloatEdgesO0",
-      optLevel = 0,
-      expectedOutput = List(
-        "false",
-        "true",
-        "false",
-        "false",
-        "false",
-        "false",
-        "true",
-        "true",
-        "true",
-        "true"
-      )
-    )
-
-  test("Float NaN predicates and subtraction-from-zero negation preserve edge behavior at O3"):
-    runSanitizedProgram(
-      floatEdges,
-      "NumFloatEdgesO3",
-      optLevel = 3,
-      expectedOutput = List(
-        "false",
-        "true",
-        "false",
-        "false",
-        "false",
-        "false",
-        "true",
-        "true",
-        "true",
-        "true"
-      )
-    )
 
   test("numeric callable values and partials evaluate operands once in source order at O0"):
     runSanitizedProgram(
@@ -263,52 +235,60 @@ class NumExecutionTests extends BaseEffFunSuite:
     ;
   """
 
-  private val floatOperations = """
+  /** A program that prints the eleven Num operations and the literal `0.1` on one floating-point
+    * type. The literal suffix selects the type: empty for Float, `D` for Double.
+    */
+  private def floatingPointOperations(suffix: String): String = s"""
     fn report(value: Bool): Unit =
       if value then println "true";
       else println "false";
       ;
     ;
     pub fn main(): Int =
-      println (float_to_str (8.0 + 2.0));
-      println (float_to_str (8.0 - 2.0));
-      println (float_to_str (8.0 * 2.0));
-      println (float_to_str (9.0 / 2.0));
-      report (8.0 == 2.0);
-      report (8.0 != 2.0);
-      report (8.0 < 2.0);
-      report (8.0 > 2.0);
-      report (8.0 <= 2.0);
-      report (8.0 >= 2.0);
-      report (8.0 == 8.0);
-      report (8.0 != 8.0);
-      report (8.0 <= 8.0);
-      report (8.0 >= 8.0);
-      println (float_to_str (-8.0));
+      println (to_str (8.0$suffix + 2.0$suffix));
+      println (to_str (8.0$suffix - 2.0$suffix));
+      println (to_str (8.0$suffix * 2.0$suffix));
+      println (to_str (9.0$suffix / 2.0$suffix));
+      println (to_str (1.0$suffix / 3.0$suffix));
+      println (to_str 0.1$suffix);
+      report (8.0$suffix == 2.0$suffix);
+      report (8.0$suffix != 2.0$suffix);
+      report (8.0$suffix < 2.0$suffix);
+      report (8.0$suffix > 2.0$suffix);
+      report (8.0$suffix <= 2.0$suffix);
+      report (8.0$suffix >= 2.0$suffix);
+      report (8.0$suffix == 8.0$suffix);
+      report (8.0$suffix != 8.0$suffix);
+      report (8.0$suffix <= 8.0$suffix);
+      report (8.0$suffix >= 8.0$suffix);
+      println (to_str (-8.0$suffix));
       0;
     ;
   """
 
-  private val floatEdges = """
+  /** A program that reports NaN comparisons and signed-zero negation for one floating-point type.
+    * The literal suffix selects the type: empty for Float, `D` for Double.
+    */
+  private def floatingPointEdges(suffix: String): String = s"""
     fn report(value: Bool): Unit =
       if value then println "true";
       else println "false";
       ;
     ;
     pub fn main(): Int =
-      let nan = 0.0 / 0.0;
+      let nan = 0.0$suffix / 0.0$suffix;
       report (nan == nan);
       report (nan != nan);
-      report (nan < 1.0);
-      report (nan > 1.0);
-      report (nan <= 1.0);
-      report (nan >= 1.0);
-      let positive_zero = 0.0;
-      let negative_zero = 0.0 / (0.0 - 1.0);
-      report ((1.0 / positive_zero) > 0.0);
-      report ((1.0 / negative_zero) < 0.0);
-      report ((1.0 / (-positive_zero)) > 0.0);
-      report ((1.0 / (-negative_zero)) > 0.0);
+      report (nan < 1.0$suffix);
+      report (nan > 1.0$suffix);
+      report (nan <= 1.0$suffix);
+      report (nan >= 1.0$suffix);
+      let positive_zero = 0.0$suffix;
+      let negative_zero = 0.0$suffix / (0.0$suffix - 1.0$suffix);
+      report ((1.0$suffix / positive_zero) > 0.0$suffix);
+      report ((1.0$suffix / negative_zero) < 0.0$suffix);
+      report ((1.0$suffix / (-positive_zero)) > 0.0$suffix);
+      report ((1.0$suffix / (-negative_zero)) > 0.0$suffix);
       0;
     ;
   """
