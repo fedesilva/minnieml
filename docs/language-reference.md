@@ -709,13 +709,17 @@ fn process(name: String): Unit =
 - **Float** literals have a decimal point and at least one digit after it.
   Examples include `3.14`, `.5` and `0.001`.
 - **Double** literals add an uppercase `D` immediately after the fractional digits,
-  as in `3.14D` or `.5D`. The next character cannot be an ASCII letter, digit or
-  underscore. In `1.5Dx` the parser reads `1.5` and the name `Dx` separately.
+  as in `3.14D` or `.5D`.
 - **Strings**: `"[^"]*"` — raw content, no escape processing during parsing. Multiline.
   Code generation encodes the content as UTF-8 and uses LLVM hex escapes for its bytes.
   A string's `length` counts bytes: `"é"` has length 2 and `"😀"` has length 4.
 - **Booleans**: `true`, `false`
 - **Unit**: `()`, the only value of type `Unit`
+
+Whitespace, symbolic operators, delimiters and the end of input can end a numeric
+literal. For example, `1.5D+2.0D` adds two Doubles and `1.5 Dx` is a Float followed
+by the name `Dx`. Attached ASCII letters, digits and underscores belong to the same
+token. The compiler reports `1coco`, `1.5x` and `1.5Dx` as invalid numeric literals.
 
 Write `3.0D` for a whole number of type `Double`. Neither `3D` nor `3.0 D` is a
 Double literal. Exponent notation is unsupported. The compiler rounds the decimal

@@ -6,6 +6,8 @@ enum SyntaxError derives CanEqual:
   case InvalidParameterList
   case ExpectedExpression
   case InvalidExpressionSyntax
+  case InvalidNumericLiteral
+  case IntegerMagnitudeTooLarge
   case ExpectedType
   case InvalidTypeSyntax
   case EmptyStruct

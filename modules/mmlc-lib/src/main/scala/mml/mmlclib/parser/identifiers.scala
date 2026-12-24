@@ -2,15 +2,16 @@ package mml.mmlclib.parser
 
 import fastparse.*
 
-/** Succeeds where the next character cannot continue a word, so a keyword or literal suffix does
-  * not match the start of a longer word: `let` does not match in `letter`.
-  */
+/** Checks the end of a word so that `let` cannot match the start of `letter`. */
 private[parser] def wordBoundary[$: P]: P[Unit] = P(!CharIn("a-zA-Z0-9_"))
+
+/** Consumes any ASCII letters, digits and underscores up to the next word boundary. */
+private[parser] def wordTailP[$: P]: P[Unit] = P(CharsWhileIn("a-zA-Z0-9_", 0))
 
 /** Parses a lowercase binding identifier such as `value`, `map2`, or `acc_1`. */
 private[parser] def bindingIdP[$: P]: P[String] =
   import fastparse.NoWhitespace.*
-  P(!keywords ~ CharIn("a-z") ~ CharsWhileIn("a-zA-Z0-9_", 0)).!
+  P(!keywords ~ CharIn("a-z") ~ wordTailP).!
 
 /** Parses an operator identifier.
   *

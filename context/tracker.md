@@ -16,13 +16,6 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 ## Active Tasks
 
-### Numeric literal boundaries
-
-- **Tracker:** [Parse each numeric literal as one token](tasks/numeric-literal-boundaries.md)
-- **Status:** planned
-- **Current focus:** Cover malformed suffixes and adjacent operators. Scan the full token
-  before classifying it as Int, Float or Double.
-
 ### Float and Double conversions to Int
 
 - **Tracker:** [Panic on invalid Float and Double conversions to Int](tasks/float-to-int-range.md)
