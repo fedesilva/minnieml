@@ -185,9 +185,14 @@ unstated knowledge, or introduces references that it does not explain within the
 - Use Git Town for the branch lifecycle: `git town hack <name>` creates a feature branch
   and `git town sync` syncs/publishes. Do not use raw branch-creation or merge commands
   instead. Verify the intended parent before changing branch configuration.
+- **Ship means ship the entire current branch.** Include all commits regardless of who
+  wrote them or which task they belong to. If there is a genuine concern about scope,
+  ask the Author and wait for an explicit answer before proceeding. Silence is never
+  approval. Do not select a subset of commits or create a separate delivery branch
+  unless the Author explicitly requests it.
 - Default to squash merges for authorized branch delivery, including stacked feature branches
   and branches developed in worktrees. Keep the receiving branch's history linear, with one
-  commit per delivered workstream.
+  squash commit per shipped branch.
 - Sync feature branches by rebasing with Git Town's `rebase` feature sync strategy.
   Do not merge parent branches into feature branches.
 - Use `git town ship --strategy squash-merge` for authorized delivery; add `--to-parent`
