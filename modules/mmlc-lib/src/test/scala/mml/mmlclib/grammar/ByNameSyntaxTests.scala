@@ -23,7 +23,7 @@ class ByNameSyntaxTests extends BaseEffFunSuite:
       assertEquals(prettyPrintParams(params, 0), "flag, => ~text")
       assert(prettyPrintAst(module.members.head).contains("=> ~text"))
 
-  test("an operator can defer only its right operand"):
+  test("an operator can have an eager left operand and a by-name right operand"):
     parseNotFailed("op both(x: Bool, => y: Bool): Bool 40 left = y;;").map: module =>
       assertEquals(parameters(module).map(_.evaluation), List(Evaluation.Eager, Evaluation.ByName))
 
