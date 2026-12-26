@@ -208,6 +208,39 @@ captures, and call-once closures retain their ordinary rules.
 
 See [the generic-functions sample](../mml/samples/generic-functions.mml).
 
+### By-name parameters
+
+An eager parameter receives a value computed before the call. Write `=>` before a
+parameter name to evaluate the argument each time the function reads that parameter.
+An unused argument has no effects. There is no caching.
+
+```mml
+fn twice(=> x: Int) = x + x;;
+fn read() = println "reading"; 21;;
+
+let result = twice (read ());
+```
+
+This prints `reading` twice and binds `result` to `42`. To read once, bind the result
+of `read ()` first and pass the binding to `twice`. Passing `x` directly to another
+by-name parameter forwards the same deferred computation. Passing `x + 1` defers
+the whole addition. A partial call also defers the expression until a read.
+
+The argument must have the declared value type. For `=> x: Int`, pass `read ()`.
+For `=> f: Unit -> Int`, pass `read` and call `f ()` in the body. If the caller
+supplies a factory expression that produces a function, each read of `f` runs the
+factory again. In `f (mark 1)`, the eager operand runs first, followed by the
+factory and the function body.
+
+Functions, operators and lambdas accept the marker. A consuming by-name input
+uses `=> ~text: String`. Each consumed result must supply ownership independently.
+See [by-name ownership](memory-model.md#by-name-arguments) and the
+[sensor example](../mml/samples/by-name.mml).
+
+Native declarations require eager parameters. A native library export cannot expose
+a by-name input, including through a callback, return type or struct field. A public
+function with an eager interface may use by-name helpers internally.
+
 ### Lambda expressions
 
 Lambda expressions create anonymous function values. The basic form is
@@ -1049,6 +1082,11 @@ fn doc_print(s: String): Unit = @metal:ffi;;
 
 Functions are curried — each arrow represents a function taking one argument.
 
+The marker in `Int -> => Bool -> Bool` belongs to the second input. A function
+expecting `=> Bool -> Bool` cannot accept `Bool -> Bool`, or vice versa. Write a
+lambda to adapt the call explicitly, such as `{ => x -> eager x; }`. Protocol
+implementations must repeat the signature's markers even when they omit types.
+
 Lambda expressions produce values with function types. A lambda can be used
 anywhere a function type is expected:
 
@@ -1335,11 +1373,11 @@ fn take_ownership(~s: String): Unit = ();;
 - `~` appears only in the declaration, not at call sites
 - A consuming parameter transfers ownership from caller to callee
 - The caller must not use the value after passing it to a consuming parameter
-- Partial application preserves consuming parameters: supplied consuming arguments move into the PAP;
+- Partial application preserves consuming parameters: supplied eager consuming arguments move into the PAP;
   remaining consuming arguments move when supplied in a later application
 - A PAP can receive fresh consuming arguments repeatedly while retaining its stored captures.
   If a call transfers a stored payload, that PAP can be called only once
-- Consuming PAP calls can be nested inside argument expressions. Arguments run once in source
+- Consuming PAP calls can be nested inside argument expressions. Eager arguments run once in source
   order, and ownership moves remain visible to later arguments and statements
 - A conditional argument to a consuming parameter transfers ownership on either branch.
   Borrowed and global-backed branches are rejected; global-backed values require explicit `^`
@@ -1583,11 +1621,17 @@ operands for integer division and remainder.
 
 #### Logical
 
-| Operator  | Type                   | Prec | Assoc |
-| --------- | ---------------------- | ---- | ----- |
-| `a and b` | `Bool -> Bool -> Bool` | 40   | left  |
-| `a or b`  | `Bool -> Bool -> Bool` | 30   | left  |
-| `not a`   | `Bool -> Bool`         | 95   | right |
+| Operator  | Type                      | Prec | Assoc |
+| --------- | ------------------------- | ---- | ----- |
+| `a and b` | `Bool -> => Bool -> Bool` | 40   | left  |
+| `a or b`  | `Bool -> => Bool -> Bool` | 30   | left  |
+| `not a`   | `Bool -> Bool`            | 95   | right |
+
+Both binary operators evaluate `a` once. A false left operand decides `and`, and
+a true left operand decides `or`. In those cases the right operand never runs.
+Otherwise it runs once and supplies the result. The
+[short-circuit example](../mml/samples/short-circuit.mml) marks each right-hand
+evaluation with `[checked]`.
 
 #### Float and Double operators
 

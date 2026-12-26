@@ -1,0 +1,26 @@
+// Run with mmlc run mml/samples/short-circuit.mml
+// The right operand prints [checked] each time it runs.
+// Expected output
+// false and check = false
+// true and check = [checked] true
+// true or check = true
+// false or check = [checked] true
+
+fn check() =
+  print "[checked] ";
+  true;
+;
+
+pub fn main() =
+  print "false and check = ";
+  println (to_str (false and (check ())));
+
+  print "true and check = ";
+  println (to_str (true and (check ())));
+
+  print "true or check = ";
+  println (to_str (true or (check ())));
+
+  print "false or check = ";
+  println (to_str (false or (check ())));
+;

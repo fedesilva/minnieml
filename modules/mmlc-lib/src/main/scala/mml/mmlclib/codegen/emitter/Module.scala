@@ -2,7 +2,7 @@ package mml.mmlclib.codegen.emitter
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.NativeTypeQueries
+import mml.mmlclib.ast.queries.{ApplicationQueries, NativeTypeQueries}
 import mml.mmlclib.codegen.emitter.abis.NativeAbiPlan
 import mml.mmlclib.codegen.emitter.alias.AliasScopeEmitter
 import mml.mmlclib.codegen.emitter.tbaa.TbaaEmitter
@@ -32,6 +32,10 @@ def emitModule(
   if targetAbi == TargetAbi.Default && targetTriple.nonEmpty then
     return CodeGenError(CodeGenReason.UnsupportedTargetAbi(targetTriple)).asLeft
 
+  unloweredByName(module) match
+    case Some(node) => return CodeGenError(CodeGenReason.UnloweredByName, node.some).asLeft
+    case None => ()
+
   val targets = CallableTargetAnalysis.analyze(module)
   val locals  = LocalCallableAnalysis.analyze(module, targets)
   ClosureEnvironmentLayout.analyze(module, targets).flatMap { environments =>
@@ -49,6 +53,30 @@ def emitModule(
     )
   }
 }
+
+/** Finds the first executable parameter or call that still requires deferred evaluation. Emitting
+  * such a call as an ordinary application would run its argument unconditionally. Each App supplies
+  * one argument to the first remaining input of its callee.
+  */
+private def unloweredByName(module: Module): Option[AstNode] =
+
+  def visit(term: Term): Option[AstNode] =
+    val pending = term match
+      case lambda:  Lambda => lambda.params.find(_.evaluation == Evaluation.ByName)
+      case binding: BindOwnership =>
+        // Mixed ownership can replace an immediate lambda application with BindOwnership.
+        // The value parameter retains the argument's mode. The witness tracks ownership.
+        Option.when(binding.valueParam.evaluation == Evaluation.ByName)(binding.valueParam)
+      case app: App =>
+        ApplicationQueries
+          .signature(app.fn, module.resolvables)
+          .collect:
+            case fn if fn.parameters.head.evaluation == Evaluation.ByName => app
+      case _ => none
+
+    pending.orElse(TermTraversal.children(term).iterator.flatMap(visit).nextOption())
+
+  module.members.iterator.collect { case bnd: Bnd => bnd.value }.flatMap(visit).nextOption()
 
 private def emitPlannedModule(
   module:           Module,
@@ -330,7 +358,7 @@ private def emitBndLambda(
 
 /** Emit a module value with the binding's visibility. Int, Bool and String literals have static
   * initializers. Other stored values, including floating-point literals, are written by module
-  * initializer functions.
+  * initializer functions. Unit initializers run for their effects and require no storage.
   */
 private def emitValueBinding(bnd: Bnd, state: CodeGenState): Either[CodeGenError, CodeGenState] =
   val name = state.mangleName(bnd.name)
@@ -368,17 +396,22 @@ private def emitValueBinding(bnd: Bnd, state: CodeGenState): Either[CodeGenError
         spec <- bnd.typeSpec.toRight(CodeGenError(CodeGenReason.MissingBindingType(bnd), bnd.some))
         typ <- getLlvmType(spec, state)
 
-        entry = state
-          .emit(emitGlobalVariable(name, typ, bnd.visibility, None))
+        declared =
+          if typ == "void" then state
+          else state.emit(emitGlobalVariable(name, typ, bnd.visibility, None))
+        entry = declared
           .emit(s"define internal void @$initFnName() #0 {")
           .emit("entry:")
         result <- compileExpr(bnd.value, entry.withRegister(0))
       yield
-        val (current, alias, noalias) = AliasScopeEmitter.getAliasScopeTags(spec, result.state)
-        val store =
-          emitStore(result.operandStr, typ, s"@$name", aliasScope = alias, noalias = noalias)
-        current
-          .emit(store)
+        val initialized =
+          if typ == "void" then result.state
+          else
+            val (current, alias, noalias) = AliasScopeEmitter.getAliasScopeTags(spec, result.state)
+            current.emit(
+              emitStore(result.operandStr, typ, s"@$name", aliasScope = alias, noalias = noalias)
+            )
+        initialized
           .emit("  ret void")
           .emit("}")
           .emit("")

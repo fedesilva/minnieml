@@ -1,6 +1,5 @@
 package mml.mmlclib.semantic
 
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 
@@ -35,7 +34,7 @@ object LocalBindings:
     val signature = for
       input <- param.typeSpec.orElse(param.typeAsc)
       output <- body.typeSpec
-    yield TypeFn(source, NonEmptyList.one(input), output)
+    yield TypeFn.unary(source, param, input, output)
 
     val scope = Lambda(source, List(param), body, Nil, typeSpec = signature)
     App(source, scope, value, typeSpec = body.typeSpec)
@@ -56,20 +55,22 @@ object LocalBindings:
 
   /** Create a synthetic parameter with a fresh identity. */
   def param(
-    owner:     BindingOwner,
-    name:      String,
-    typeSpec:  Option[Type] = None,
-    typeAsc:   Option[Type] = None,
-    consuming: Boolean      = false,
-    purpose:   String       = "local"
+    owner:      BindingOwner,
+    name:       String,
+    typeSpec:   Option[Type] = None,
+    typeAsc:    Option[Type] = None,
+    consuming:  Boolean      = false,
+    purpose:    String       = "local",
+    evaluation: Evaluation   = Evaluation.Eager
   ): Allocation[FnParam] =
     BindingIds.fresh(
       FnParam(
         SourceOrigin.Synth,
         Name.synth(name),
-        typeSpec  = typeSpec,
-        typeAsc   = typeAsc,
-        consuming = consuming
+        typeSpec   = typeSpec,
+        typeAsc    = typeAsc,
+        consuming  = consuming,
+        evaluation = evaluation
       ),
       owner,
       purpose
@@ -102,22 +103,27 @@ object LocalBindings:
   def fresh(template: FnParam, owner: BindingOwner, purpose: String): Allocation[Local] =
     BindingIds.fresh(template, owner, purpose).map(new Local(_, SourceOrigin.Synth))
 
+  /** Creates a fresh synthetic parameter with the given ownership and evaluation mode. `Local.ref`
+    * and `Local.expression` derive their source origins from `source`.
+    */
   def local(
-    owner:     BindingOwner,
-    name:      String,
-    typeSpec:  Option[Type] = None,
-    typeAsc:   Option[Type] = None,
-    consuming: Boolean      = false,
-    purpose:   String       = "local",
-    source:    SourceOrigin = SourceOrigin.Synth
+    owner:      BindingOwner,
+    name:       String,
+    typeSpec:   Option[Type] = None,
+    typeAsc:    Option[Type] = None,
+    consuming:  Boolean      = false,
+    purpose:    String       = "local",
+    source:     SourceOrigin = SourceOrigin.Synth,
+    evaluation: Evaluation   = Evaluation.Eager
   ): Allocation[Local] =
     LocalBindings
       .param(
         owner,
         name,
-        typeSpec  = typeSpec,
-        typeAsc   = typeAsc,
-        consuming = consuming,
-        purpose   = purpose
+        typeSpec   = typeSpec,
+        typeAsc    = typeAsc,
+        consuming  = consuming,
+        purpose    = purpose,
+        evaluation = evaluation
       )
       .map(new Local(_, source))

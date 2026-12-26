@@ -27,8 +27,12 @@ case class CompilerState(
   clangTarget:    Option[ClangTarget] = None,
   bindingIds:     BindingIdSupply     = BindingIdSupply(),
   linkEntries:    List[LinkEntry]     = Nil,
-  protocols:      ProtocolRegistry    = ProtocolRegistry.empty
+  protocols:      ProtocolRegistry    = ProtocolRegistry.empty,
+  checkedModule:  Option[Module]      = None
 ):
+  /** Checked source and specialized signatures before executable lowering. */
+  def sourceModule: Module = checkedModule.getOrElse(module)
+
   def errors: Vector[CompilationError] = diagnostics.errors
 
   def visibleErrors: Vector[CompilationError] = diagnostics.visibleErrors

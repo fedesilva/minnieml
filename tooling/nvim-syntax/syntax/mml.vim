@@ -124,7 +124,7 @@ hi def link mmlWhere Keyword
 " Function definitions - highlight function names specially
 " fn name(...) = ...
 syn match mmlFunction "\<fn\s\+\zs[a-z][a-zA-Z0-9_]*\>" contained
-syn region mmlFunctionDef matchgroup=mmlKeyword start="\<fn\>" matchgroup=mmlOperator end="[=;]" contains=mmlKeyword,mmlWhere,mmlFunction,mmlType,mmlOperator,mmlIdentifier,mmlComment,mmlDocComment transparent
+syn region mmlFunctionDef matchgroup=mmlKeyword start="\<fn\>" matchgroup=mmlOperator end=";\|=>\@!" contains=mmlKeyword,mmlWhere,mmlFunction,mmlType,mmlOperator,mmlIdentifier,mmlComment,mmlDocComment transparent
 
 " Protocol headers share constraint highlighting with function headers.
 syn region mmlProtocolDef matchgroup=mmlKeyword start="\<protocol\>" matchgroup=mmlOperator end="[=;]" contains=mmlKeyword,mmlWhere,mmlType,mmlOperator,mmlIdentifier,mmlComment,mmlDocComment transparent

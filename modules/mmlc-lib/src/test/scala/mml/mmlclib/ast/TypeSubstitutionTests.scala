@@ -20,7 +20,11 @@ class TypeSubstitutionTests extends BaseEffFunSuite:
     )
 
   test("nested schemes protect their binders while substituting free enclosing variables"):
-    val body   = TypeFn(source, NonEmptyList.of(inner, outer), outer)
+    val body = TypeFn(
+      source,
+      NonEmptyList.of(ParameterType(inner), ParameterType(outer, Evaluation.ByName)),
+      outer
+    )
     val scheme = TypeScheme(source, List(inner), body)
     val result = TypeSubstitution(
       scheme,
@@ -33,7 +37,8 @@ class TypeSubstitutionTests extends BaseEffFunSuite:
       result,
       scheme.copy(bodyType =
         body.copy(
-          paramTypes = NonEmptyList.of(inner, concrete),
+          parameters =
+            NonEmptyList.of(ParameterType(inner), ParameterType(concrete, Evaluation.ByName)),
           returnType = concrete
         )
       )

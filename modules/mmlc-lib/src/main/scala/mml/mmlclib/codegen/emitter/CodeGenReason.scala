@@ -72,6 +72,7 @@ enum CodeGenReason derives CanEqual:
   case MissingOwnershipResultType
   case ParameterRegisterCount
   case MissingParameterType(param: FnParam)
+  case UnloweredByName
   case ParameterTypeCount
   case RecursiveLayout(typ: String)
   case MissingLayout(td: TypeDef)

@@ -33,37 +33,37 @@ instance Describe Int =
 ;
 
 // Render supplies Describe, Display, and ToString to generic bodies.
-fn render_value(value: 'T): String
+fn render_value(value: 'T)
   where 'T: Render =
     render "generic: " value;
 ;
 
-fn describe_value(value: 'T): String
+fn describe_value(value: 'T)
   where 'T: Render =
     let as_text: 'T -> String = to_str;
     (describe value) ++ " " ++ (display value) ++ " (" ++ (as_text value) ++ ")";
 ;
 
-fn decorate(label: String, value: 'T): String
+fn decorate(label: String, value: 'T)
   where 'T: ToString =
     label ++ (to_str value);
 ;
 
 // Forward to a weaker constraint, retaining the partially applied function.
-fn forward(value: 'T): String
+fn forward(value: 'T)
   where 'T: Render =
     let formatted: 'T -> String = decorate "forwarded: ";
     formatted value;
 ;
 
 // Local functions share evidence for the enclosing type variable.
-fn nested(value: 'T): String
+fn nested(value: 'T)
   where 'T: Render =
-    fn local(other: 'T): String = to_str other;;
+    fn local(other: 'T)= to_str other;;
     local value;
 ;
 
-pub fn main(): Unit =
+pub fn main() =
   println (render "direct: " 42);
 
   let render_int = render;

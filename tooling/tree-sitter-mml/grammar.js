@@ -39,7 +39,7 @@ module.exports = grammar({
     ),
     associativity: _ => choice('left', 'right'),
     parameters: $ => seq('(', optional(commaSep1($.parameter)), ')'),
-    parameter: $ => seq(optional('~'), field('name', $.identifier), optional($.type_ascription)),
+    parameter: $ => seq(optional('=>'), optional('~'), field('name', $.identifier), optional($.type_ascription)),
 
     protocol_declaration: $ => seq(
       optional($.visibility), 'protocol', field('name', $.type_identifier),
@@ -75,9 +75,9 @@ module.exports = grammar({
     type_ascription: $ => seq(':', $._type),
     _type: $ => choice($.type_identifier, $.type_variable, $.grouped_type, $.function_type),
     grouped_type: $ => seq('(', $._type, ')'),
-    function_type: $ => prec.right(seq(
-      choice($.type_identifier, $.type_variable, $.grouped_type), '->', $._type,
-    )),
+    function_type: $ => prec.dynamic(1, prec.right(seq(
+      optional('=>'), choice($.type_identifier, $.type_variable, $.grouped_type), '->', $._type,
+    ))),
 
     link_directive: $ => seq('@link', '[', commaSep1($.string), ']', ';'),
     native_type: $ => seq('@metal:repr', choice(
@@ -103,7 +103,10 @@ module.exports = grammar({
     expression: $ => repeat1($._term),
     _term: $ => seq($._atom, optional($.type_ascription)),
     _atom: $ => choice(
-      $.identifier, $.type_identifier, $.operator, $.integer, $.float, $.double, $.string,
+      $.identifier, $.type_identifier, $.operator, alias('=>', $.operator),
+      // Preserve longer operators even where a by-name marker can begin a lambda.
+      alias(token(/=>[=!#$%^&*+<>?\/\\|.\-]+/), $.operator),
+      $.integer, $.float, $.double, $.string,
       $.boolean, $.unit, $.hole, $.placeholder, $.group, $.tuple,
       $.lambda, $.conditional, $.selection, $.native_expression,
     ),

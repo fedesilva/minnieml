@@ -90,13 +90,12 @@ private[parser] def typeAscP(info: SourceInfo, context: TypeContext = TypeContex
 ): P[Option[Type]] =
   P(NoCut(":" ~/ typeSpecP(info, context))).?
 
-/** Parses a full type expression.
-  *
-  * Function arrows are right-associated by construction, so:
-  * {{{
-  * Int -> String -> Boolean
-  * }}}
-  * reads as a callable taking `Int` and `String` and returning `Boolean`.
+/** An unmarked parameter is eager in both declarations and function types. */
+private[parser] def evaluationP(using P[Any]): P[Evaluation] =
+  P("=>".!.?).map(marker => if marker.isDefined then Evaluation.ByName else Evaluation.Eager)
+
+/** Parses a type or a chain of inputs followed by a result. In `Int -> => Bool -> Bool` only the
+  * second input is by-name. A marked result produces one ParseTypeError spanning the whole type.
   */
 private[parser] def typeSpecP(info: SourceInfo, context: TypeContext)(using P[Any]): P[Type] =
 
@@ -112,33 +111,44 @@ private[parser] def typeSpecP(info: SourceInfo, context: TypeContext)(using P[An
         else TypeApplication(span(start, sourceEnd(args.last, start)), base, args.toList)
       }
 
-  def nextTypeP: P[Type] =
+  def componentP: P[ParameterType] =
+    P(evaluationP ~ appliedTypeP).map { case (mode, tpe) => ParameterType(tpe, mode) }
+
+  def nextTypeP: P[ParameterType] =
     context match
       case TypeContext.LambdaParameter =>
-        P(arrowKw ~ &(validTypeAtomP) ~ typeAtomP(info, context))
-      case _ => P(arrowKw ~ appliedTypeP)
+        P(arrowKw ~ &(validTypeAtomP) ~ componentP)
+      case _ => P(arrowKw ~ componentP)
 
-  P(pointP(info) ~ appliedTypeP ~ nextTypeP.rep ~ pointP(info))
-    .map { case (start, head, tail, _) =>
-      val types = head :: tail.toList
-      if types.size == 1 then head
+  P(pointP(info) ~ componentP ~ nextTypeP.rep).map:
+    case (start, head, tail) =>
+      val types  = head :: tail.toList
+      val result = types.last
+      val end    = sourceEnd(result.tpe, start)
+
+      if result.evaluation == Evaluation.ByName then typeError(info, start, end)
       else
-        types.init match
-          case paramHead :: paramTail =>
-            val result = types.last
-            val end    = sourceEnd(result, start)
-            TypeFn(span(start, end), NonEmptyList(paramHead, paramTail), result)
-          case Nil =>
-            head
-    }
+        NonEmptyList.fromList(types.init) match
+          case Some(inputs) => TypeFn(span(start, end), inputs, result.tpe)
+          case None => result.tpe
 
-/** Recognizes a complete type atom when distinguishing a lambda separator from a type arrow. */
+/** Consumes one candidate type component. A following arrow distinguishes a marked input from a
+  * prefix operator applied to a constructor. The enclosing chain consumes the arrow.
+  */
+private[parser] def typeComponentSyntaxP(atoms: => P[Unit])(using P[Any]): P[Unit] =
+  P(("=>" ~ atoms ~ &(arrowKw)) | atoms)
+
+/** Consumes a potential lambda parameter type component, including groups of arrow types.
+  */
 private def validTypeAtomP(using P[Any]): P[Unit] =
-  P(
-    ("(" ~ validTypeAtomP ~ (arrowKw ~ validTypeAtomP).rep ~ ")") | typeIdP.map(_ =>
-      ()
-    ) | ("'" ~~ typeIdP).map(_ => ())
-  )
+
+  def atomP: P[Unit] =
+    P(
+      ("(" ~ validTypeAtomP ~ (arrowKw ~ validTypeAtomP).rep ~ ")") |
+        typeIdP.map(_ => ()) | ("'" ~~ typeIdP).map(_ => ())
+    )
+
+  typeComponentSyntaxP(atomP)
 
 private def typeAtomStartP(using P[Any]): P[Unit] = P("(" | "'" | typeIdP.map(_ => ()))
 

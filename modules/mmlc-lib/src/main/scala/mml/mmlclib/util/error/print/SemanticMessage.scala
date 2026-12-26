@@ -7,7 +7,8 @@ private[print] def showType(t: Type): String = t match
   case TypeRef(_, name, _, _) => name
   case ts: TypeStruct => ts.name
   case TypeFn(_, params, ret) =>
-    s"(${params.toList.map(showType).mkString(", ")}) -> ${showType(ret)}"
+    val inputs = params.toList.map(p => p.evaluation.prefix + showType(p.tpe))
+    s"(${inputs.mkString(", ")}) -> ${showType(ret)}"
   case TypeUnit(_) => "Unit"
   case TypeGroup(_, types) => s"(${types.map(showType).mkString(", ")})"
   case TypeTuple(_, elems) => s"(${elems.map(showType).mkString(", ")})"
@@ -26,6 +27,12 @@ def typeErrorMessage(error: TypeError): String =
       s"Missing return type for '${decl.name}'"
     case RecursiveFunctionMissingReturnType(decl, _) =>
       s"Recursive function '${decl.name}' requires explicit return type"
+    case ByNameExport(binding, position, input, _) =>
+      val name = mml.mmlclib.ast.queries.DeclarationQueries.sourceName(binding)
+      s"Native library export '$name' exposes a function with by-name input $position " +
+        s"(=> ${showType(input)}). Use an eager interface."
+    case ByNameNativeParameter(param, _) =>
+      s"Native parameter '${param.name}' must be eager. Remove the `=>` marker."
     case MissingOperatorParameterType(param, _, _) =>
       s"Missing type annotation for operator parameter '${param.name}'"
     case MissingOperatorReturnType(decl, _) =>

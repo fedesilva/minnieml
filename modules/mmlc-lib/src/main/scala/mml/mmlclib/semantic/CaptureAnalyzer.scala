@@ -1,6 +1,7 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ApplicationQueries
 import mml.mmlclib.compiler.CompilerState
 
 /** Populates `Lambda.captures` for value-position lambdas that reference bindings from enclosing
@@ -17,6 +18,8 @@ import mml.mmlclib.compiler.CompilerState
   */
 object CaptureAnalyzer:
 
+  /** Recomputes captures for value-position lambdas in each initializer, starting with no locals.
+    */
   def rewriteModule(state: CompilerState): CompilerState =
     val moduleIds      = collectModuleIds(state.module)
     val updatedMembers = state.module.members.map(rewriteMember(_, moduleIds))
@@ -28,15 +31,9 @@ object CaptureAnalyzer:
   private def rewriteMember(member: Member, moduleIds: Set[String]): Member =
     member match
       case bnd: Bnd =>
-        bnd.value.terms match
-          case (lambda: Lambda) :: rest =>
-            val ownParamIds = lambda.params.flatMap(_.id).toSet
-            val newBody     = analyzeExpr(lambda.body, ownParamIds, moduleIds)
-            if newBody ne lambda.body then
-              val updated = lambda.copy(body = newBody)
-              bnd.copy(value = bnd.value.copy(terms = updated :: rest))
-            else bnd
-          case _ => bnd
+        val value = analyzeExpr(bnd.value, Set.empty, moduleIds)
+        if value ne bnd.value then bnd.copy(value = value) else bnd
+
       case other => other
 
   private def analyzeExpr(
@@ -62,8 +59,16 @@ object CaptureAnalyzer:
         app.fn match
           // Let-desugaring: fn is a Lambda that extends scope
           case fnLambda: Lambda =>
-            val newArg      = analyzeExpr(app.arg, localIds, moduleIds)
-            val extendedIds = localIds ++ fnLambda.params.flatMap(_.id)
+            val bindingIds = fnLambda.params.flatMap(_.id)
+            val newArg = ApplicationQueries.lambdaInitializer(app.arg) match
+
+              case Some(value) =>
+                val updated = analyzeLambda(value, localIds, moduleIds, selfIds = bindingIds.toSet)
+                if updated ne value then app.arg.copy(terms = List(updated)) else app.arg
+
+              case None => analyzeExpr(app.arg, localIds, moduleIds)
+
+            val extendedIds = localIds ++ bindingIds
             val newBody     = analyzeExpr(fnLambda.body, extendedIds, moduleIds)
             val newFn =
               if newBody ne fnLambda.body then fnLambda.copy(body = newBody)
@@ -120,29 +125,30 @@ object CaptureAnalyzer:
         else ref
       case None => ref
 
-  /** Analyze a value-position lambda scope. Collects captures and processes nested lambdas.
+  /** Rebuilds a lambda's captures from its body and nested closures. A local function's own binding
+    * is available inside its body. Nested closures can capture it, but the function itself gets its
+    * recursive value from the current entry and environment.
     */
   private def analyzeLambda(
     lambda:    Lambda,
     localIds:  Set[String],
-    moduleIds: Set[String]
+    moduleIds: Set[String],
+    selfIds:   Set[String] = Set.empty
   ): Lambda =
     val ownParamIds   = lambda.params.flatMap(_.id).toSet
-    val innerLocalIds = localIds ++ ownParamIds
+    val innerLocalIds = localIds ++ ownParamIds ++ selfIds
     val newBody       = analyzeExpr(lambda.body, innerLocalIds, moduleIds)
 
-    // Direct captures: refs in body pointing to localIds, not own params
-    val directCaptures =
-      collectCaptureRefs(newBody, localIds, ownParamIds, moduleIds)
+    // A lambda without enclosing locals can still introduce parameters for nested closures.
+    val captures =
+      if localIds.isEmpty then Nil
+      else
+        val direct = collectCaptureRefs(newBody, localIds, ownParamIds, moduleIds)
+        val nested = collectNestedCaptures(newBody, localIds, ownParamIds)
+        deduplicateRefs(direct ++ nested).map(Capture.CapturedRef(_))
 
-    // Propagated: nested lambdas may capture from our enclosing scope
-    val nestedCaptures =
-      collectNestedCaptures(newBody, localIds, ownParamIds)
-
-    val allCaptures = deduplicateRefs(directCaptures ++ nestedCaptures)
-
-    if allCaptures.nonEmpty || (newBody ne lambda.body) then
-      lambda.copy(body = newBody, captures = allCaptures.map(Capture.CapturedRef(_)))
+    if captures.nonEmpty || lambda.captures.nonEmpty || (newBody ne lambda.body) then
+      lambda.copy(body = newBody, captures = captures)
     else lambda
 
   private def collectCaptureRefs(

@@ -22,6 +22,7 @@ enum ProtocolError:
   case DuplicateMember(binding: Bnd, first: Bnd)
   case MemberShapeMismatch(binding: Bnd, signature: ProtocolSignature)
   case SignatureTypeMismatch(node: FromSource, expected: Type, actual: Type)
+  case EvaluationMismatch(param: FnParam, expected: Evaluation)
   case OwnershipMismatch(param: FnParam, expectedConsuming: Boolean)
   case PrecedenceMismatch(binding: Bnd, expected: Int, actual: Int)
   case AssociativityMismatch(binding: Bnd, expected: Associativity, actual: Associativity)
@@ -62,6 +63,7 @@ enum ProtocolError:
     case DuplicateMember(binding, _) => binding.source
     case MemberShapeMismatch(binding, _) => binding.source
     case SignatureTypeMismatch(node, _, _) => node.source
+    case EvaluationMismatch(param, _) => param.source
     case OwnershipMismatch(param, _) => param.source
     case PrecedenceMismatch(binding, _, _) => binding.source
     case AssociativityMismatch(binding, _, _) => binding.source

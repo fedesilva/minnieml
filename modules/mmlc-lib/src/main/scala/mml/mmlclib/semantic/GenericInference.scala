@@ -426,8 +426,7 @@ object GenericInference:
             if variable.resolvedId.exists(variables.contains) =>
           bind(variable, other, known)
 
-        case (Some(left: TypeFn), Some(right: TypeFn))
-            if left.paramTypes.size == right.paramTypes.size =>
+        case (Some(left: TypeFn), Some(right: TypeFn)) if left.sameInputModes(right) =>
           matchChildren(left, right, known)
 
         case (Some(left: TypeTuple), Some(right: TypeTuple))

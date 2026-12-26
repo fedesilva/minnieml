@@ -5,11 +5,14 @@ import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DeclarationQueries, SourceQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
 
-/** Result of looking up a position in the AST. */
+/** Source type and location at an editor position. A parameter and its resolved uses share the
+  * declaration's evaluation mode independently of the value type.
+  */
 case class LookupResult(
-  typeSpec: Option[Type],
-  name:     Option[String],
-  span:     Option[SrcSpan]
+  typeSpec:   Option[Type],
+  name:       Option[String],
+  span:       Option[SrcSpan],
+  evaluation: Evaluation = Evaluation.Eager
 )
 
 object AstLookup:
@@ -19,14 +22,22 @@ object AstLookup:
     */
   def findAt(module: Module, line: Int, col: Int): Option[LookupResult] =
     findInMembers(SourceDeclarations.members(module), line, col).map { result =>
-      val sourceName = findInnermostRefAt(module, line, col)
+      val reference = findInnermostRefAt(module, line, col)
         .filter(_.spanOpt.zip(result.span).exists { (reference, found) =>
           reference.start.index == found.start.index && reference.end.index == found.end.index
         })
+      val sourceName = reference
         .flatMap(_.sourceId)
         .flatMap(module.resolvables.lookup)
         .map(DeclarationQueries.sourceName)
-      result.copy(name = sourceName.orElse(result.name))
+      val mode = reference
+        .flatMap(_.resolvedId)
+        .flatMap(module.resolvables.lookup)
+        .collect { case p: FnParam => p.evaluation }
+      result.copy(
+        name       = sourceName.orElse(result.name),
+        evaluation = mode.getOrElse(result.evaluation)
+      )
     }
 
   /** Find a written definition. Selected protocol calls lead to their required signature. */
@@ -528,7 +539,7 @@ object AstLookup:
       .flatMap { param =>
         param.typeAsc.flatMap(findInType(_, line, col)).orElse {
           Option.when(param.source.isFromSource && containsPosition(param, line, col))(
-            LookupResult(param.typeSpec, Some(param.name), param.spanOpt)
+            LookupResult(param.typeSpec, Some(param.name), param.spanOpt, param.evaluation)
           )
         }
       }
@@ -826,13 +837,13 @@ object AstLookup:
         case tr:       TypeRef =>
           definitionForTypeRef(tr, module).toList
 
-        case TypeFn(_, params, ret) =>
-          params
+        case fn: TypeFn =>
+          fn.paramTypes
             .collectFirst {
               case t if containsPosition(t, line, col) =>
                 findDefinitionInType(t, line, col, module)
             }
-            .getOrElse(findDefinitionInType(ret, line, col, module))
+            .getOrElse(findDefinitionInType(fn.returnType, line, col, module))
 
         case TypeTuple(_, elements) =>
           elements
@@ -1227,14 +1238,14 @@ object AstLookup:
         case tr:       TypeRef =>
           typeTargetFromRef(tr, module)
 
-        case TypeFn(_, params, ret) =>
-          params
+        case fn: TypeFn =>
+          fn.paramTypes
             .collectFirst {
               case t if containsPosition(t, line, col) =>
                 findReferenceTargetInType(t, line, col, module)
             }
             .flatten
-            .orElse(findReferenceTargetInType(ret, line, col, module))
+            .orElse(findReferenceTargetInType(fn.returnType, line, col, module))
 
         case TypeTuple(_, elements) =>
           elements.collectFirst {
@@ -1536,9 +1547,9 @@ object AstLookup:
       case tr: TypeRef =>
         if matchesTypeTarget(tr, target, module) then tr.spanOpt.toList else Nil
 
-      case TypeFn(_, params, ret) =>
-        params.toList.flatMap(collectReferencesInType(_, target, module)) ++
-          collectReferencesInType(ret, target, module)
+      case fn: TypeFn =>
+        fn.paramTypes.toList.flatMap(collectReferencesInType(_, target, module)) ++
+          collectReferencesInType(fn.returnType, target, module)
 
       case TypeTuple(_, elements) =>
         elements.flatMap(collectReferencesInType(_, target, module))
@@ -1697,9 +1708,12 @@ object AstLookup:
       case TypeRef(_, name, _, _) => name
 
       case TypeFn(_, params, ret) =>
-        val paramStr = params.toList.map(formatTypeInner).mkString(" -> ")
-        val retStr   = formatTypeInner(ret)
-        s"$paramStr -> $retStr"
+        def component(tpe: Type): String = tpe match
+          case _: TypeFn => s"(${formatTypeInner(tpe)})"
+          case _ => formatTypeInner(tpe)
+
+        val inputs = params.toList.map(p => p.evaluation.prefix + component(p.tpe))
+        (inputs :+ component(ret)).mkString(" -> ")
 
       case TypeTuple(_, elements) =>
         elements.map(formatTypeInner).mkString("(", ", ", ")")

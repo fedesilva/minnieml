@@ -1,0 +1,37 @@
+// Each consuming use demands an independent owned string.
+let greeting = "hello";
+
+fn take(~text: String) = println text;;
+
+fn twice(=> ~text: String) =
+  take text;
+  take text;
+;
+
+fn skip(=> ~text: String) = ();;
+
+// Each indirect call must agree on result ownership. Keep static and owned cases separate.
+fn inspect(=> text: String) = println text;;
+
+fn inspect_static(=> text: String) = println text;;
+
+fn fresh() =
+  println "allocating";
+  to_str 42;
+;
+
+pub fn main() =
+  inspect_static "hi";
+  inspect_static greeting;
+  inspect (^greeting);
+  inspect (to_str 42);
+  skip (^greeting);
+  twice (^greeting);
+  twice (^"hi");
+  twice (to_str 789);
+  let delayed = { => ~text: String, n: Int -> take text; println (to_str n); } (fresh ());
+  println "ready";
+  delayed 1;
+  delayed 2;
+  println greeting;
+;

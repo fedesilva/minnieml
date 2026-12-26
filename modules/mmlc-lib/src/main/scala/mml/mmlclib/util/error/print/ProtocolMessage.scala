@@ -72,6 +72,10 @@ def protocolMessage(error: ProtocolError): String =
     case SignatureTypeMismatch(_, expected, actual) =>
       s"Protocol signature type mismatch: expected ${showType(expected)}, got ${showType(actual)}"
 
+    case EvaluationMismatch(param, expected) =>
+      val mode = if expected == Evaluation.ByName then "by-name (=>)" else "eager"
+      s"Parameter '${param.name}' must be $mode to match its protocol signature"
+
     case OwnershipMismatch(param, expectedConsuming) =>
       val ownership = if expectedConsuming then "consuming (~)" else "non-consuming"
       s"Parameter '${param.name}' must be $ownership to match its protocol signature"

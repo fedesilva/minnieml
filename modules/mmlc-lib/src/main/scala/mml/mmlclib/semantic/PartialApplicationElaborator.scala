@@ -1,6 +1,6 @@
 package mml.mmlclib.semantic
 
-import cats.data.{NonEmptyList, State}
+import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{
@@ -344,9 +344,7 @@ object PartialApplicationElaborator:
     }
 
   private def appliedType(signature: TypeFn, count: Int): Type =
-    NonEmptyList
-      .fromList(signature.paramTypes.toList.drop(count))
-      .fold(signature.returnType)(remaining => signature.copy(paramTypes = remaining))
+    signature.residual(count).getOrElse(signature.returnType)
 
   private def rebuild(app: App, callee: Ref | Lambda, args: List[Expr]): App =
     val originals = ApplicationQueries.applicationNodes(app)._2
@@ -357,21 +355,24 @@ object PartialApplicationElaborator:
       case _ => app
 
   private def fresh(
-    owner:     BindingOwner,
-    tpe:       Type,
-    consuming: Boolean      = false,
-    source:    SourceOrigin = SourceOrigin.Synth
+    owner:      BindingOwner,
+    tpe:        Type,
+    consuming:  Boolean      = false,
+    source:     SourceOrigin = SourceOrigin.Synth,
+    evaluation: Evaluation   = Evaluation.Eager
   ): Allocation[LocalBindings.Local] =
-    State.get[BindingIdSupply].flatMap { supply =>
-      LocalBindings.local(
-        owner,
-        s"$$pap_${supply.next}",
-        typeSpec  = tpe.some,
-        consuming = consuming,
-        purpose   = "pap",
-        source    = source
-      )
-    }
+    State
+      .get[BindingIdSupply]
+      .flatMap: supply =>
+        LocalBindings.local(
+          owner,
+          s"$$pap_${supply.next}",
+          typeSpec   = tpe.some,
+          consuming  = consuming,
+          purpose    = "pap",
+          source     = source,
+          evaluation = evaluation
+        )
 
   private def prepareArgument(
     arg:          PreparedValue[Term],
@@ -395,6 +396,11 @@ object PartialApplicationElaborator:
           PreparedValue(value, arg.bindings :+ PayloadBinding(local, arg.expression))
         }
 
+  /** Builds a forwarding lambda for a partial application and records the IDs of borrowed and
+    * transferred captures. Each remaining parameter gets its type and evaluation mode from the
+    * signature. Only a known callee parameter can specify consumption. Otherwise the new parameter
+    * borrows.
+    */
   private def elaborate(
     term:      Term,
     callee:    Ref | Lambda,
@@ -406,9 +412,15 @@ object PartialApplicationElaborator:
   ): Allocation[PreparedValue[Term]] =
     val params = values.parameters(callee)
     val remaining =
-      signature.paramTypes.toList.zipWithIndex.drop(args.size).traverse { (tpe, position) =>
-        fresh(owner, tpe, consuming = params.lift(position).exists(_.consuming))
-      }
+      signature.parameters.toList.zipWithIndex
+        .drop(args.size)
+        .traverse: (input, position) =>
+          fresh(
+            owner,
+            input.tpe,
+            consuming  = params.lift(position).exists(_.consuming),
+            evaluation = input.evaluation
+          )
     val supplied =
       args.zip(signature.paramTypes.toList).zipWithIndex.traverse { case ((arg, tpe), position) =>
         val consumes =

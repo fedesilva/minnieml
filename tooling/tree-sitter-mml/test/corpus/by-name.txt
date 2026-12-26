@@ -1,0 +1,93 @@
+==================
+By-name inputs and prefix operators
+==================
+fn skip(=> ~text: String, test: => Bool -> Bool) = true;;
+type Pick = Int -> => (Unit -> Bool) -> Bool;
+let choose = { => x -> x; };
+let prefix = { => Box; };
+let longer = =>= 42;
+let callback = { pred: Int -> => (Unit -> Bool) -> Bool -> true };
+let typed_prefix = { x: Int -> => Box };
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_ascription
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (type_ascription
+          (function_type
+            (type_identifier)
+            (type_identifier)))))
+    (body
+      (expression_statement
+        (expression
+          (boolean)))))
+  (type_declaration
+    (type_identifier)
+    (function_type
+      (type_identifier)
+      (function_type
+        (grouped_type
+          (function_type
+            (type_identifier)
+            (type_identifier)))
+        (type_identifier))))
+  (let_declaration
+    (identifier)
+    (expression
+      (lambda
+        (parameter
+          (identifier))
+        (body
+          (expression_statement
+            (expression
+              (identifier)))))))
+  (let_declaration
+    (identifier)
+    (expression
+      (lambda
+        (body
+          (expression_statement
+            (expression
+              (operator)
+              (type_identifier)))))))
+  (let_declaration
+    (identifier)
+    (expression
+      (operator)
+      (integer)))
+  (let_declaration
+    (identifier)
+    (expression
+      (lambda
+        (parameter
+          (identifier)
+          (type_ascription
+            (function_type
+              (type_identifier)
+              (function_type
+                (grouped_type
+                  (function_type
+                    (type_identifier)
+                    (type_identifier)))
+                (type_identifier)))))
+        (expression
+          (boolean)))))
+  (let_declaration
+    (identifier)
+    (expression
+      (lambda
+        (parameter
+          (identifier)
+          (type_ascription
+            (type_identifier)))
+        (expression
+          (operator)
+          (type_identifier))))))

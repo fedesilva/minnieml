@@ -7,7 +7,8 @@ import mml.mmlclib.ast.queries.TypeQueries
 object TypeCompatibility:
 
   /** Function and tuple components use the same identity rule. Native primitives also support
-    * programmatically constructed signatures whose leaves have no nominal declaration.
+    * programmatically constructed signatures whose leaves have no nominal declaration. Function
+    * inputs must also agree on eager or by-name evaluation at every position.
     */
   def same(left: Type, right: Type, index: ResolvablesIndex): Boolean =
     (ProtocolRegistry.typeKey(left, index), ProtocolRegistry.typeKey(right, index)) match
@@ -15,7 +16,7 @@ object TypeCompatibility:
       case _ =>
         (TypeQueries.canonical(left, index), TypeQueries.canonical(right, index)) match
           case (Some(a: NativePrimitive), Some(b: NativePrimitive)) => a.llvmType == b.llvmType
-          case (Some(a: TypeFn), Some(b: TypeFn)) if a.paramTypes.size == b.paramTypes.size =>
+          case (Some(a: TypeFn), Some(b: TypeFn)) if a.sameInputModes(b) =>
             sameChildren(a, b, index)
           case (Some(a: TypeTuple), Some(b: TypeTuple)) if a.elements.size == b.elements.size =>
             sameChildren(a, b, index)

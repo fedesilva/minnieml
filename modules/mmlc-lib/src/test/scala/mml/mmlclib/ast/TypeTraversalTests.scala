@@ -31,7 +31,11 @@ class TypeTraversalTests extends BaseEffFunSuite:
     type Visited[A] = State[List[Type], A]
 
     val parameter = TypeTuple(source, List(variable, boolType))
-    val function  = TypeFn(source, NonEmptyList.of(parameter, boolType), variable)
+    val function = TypeFn(
+      source,
+      NonEmptyList.of(ParameterType(parameter, Evaluation.ByName), ParameterType(boolType)),
+      variable
+    )
     val traversal = TypeTraversal.traverseChildren[Visited](function) { child =>
       State(visited => (visited :+ child, intType))
     }
@@ -40,7 +44,11 @@ class TypeTraversalTests extends BaseEffFunSuite:
     assertEquals(visited, List(parameter, boolType, variable))
     assertEquals(
       rewritten,
-      function.copy(paramTypes = NonEmptyList.of(intType, intType), returnType = intType)
+      TypeFn(
+        source,
+        NonEmptyList.of(ParameterType(intType, Evaluation.ByName), ParameterType(intType)),
+        intType
+      )
     )
 
   test("application children put the base before arguments and rewrite nested types"):

@@ -162,7 +162,7 @@
                             "name": "keyword.other.mml"
                         }
                     },
-                    "end": "(?==|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
+                    "end": "(?==(?!>)|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
                     "patterns": [
                         {
                             "begin": "(?<=\\b(?:fn|op))\\G",
@@ -193,11 +193,11 @@
                             "name": "keyword.other.mml"
                         }
                     },
-                    "end": "(?==|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
+                    "end": "(?==(?!>)|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
                     "patterns": [
                         {
                             "begin": "(?<=\\bprotocol)\\G",
-                            "end": "\\b([A-Za-z][A-Za-z0-9_]*)\\b|(?==|;)",
+                            "end": "\\b([A-Za-z][A-Za-z0-9_]*)\\b|(?==(?!>)|;)",
                             "endCaptures": {
                                 "1": {
                                     "name": "storage.type.mml"
@@ -255,7 +255,7 @@
         },
         "headerParameters": {
             "begin": "\\(",
-            "end": "\\)|(?==|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
+            "end": "\\)|(?==(?!>)|;|\\b(?:let|fn|op|type|struct|protocol|instance|pub|prot|priv|inline)\\b)",
             "patterns": [
                 {
                     "include": "#headerParameters"

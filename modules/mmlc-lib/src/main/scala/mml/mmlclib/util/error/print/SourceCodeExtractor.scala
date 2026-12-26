@@ -1,6 +1,7 @@
 package mml.mmlclib.util.error.print
 
 import mml.mmlclib.ast.{FromSource, SrcSpan}
+import mml.mmlclib.errors.typeErrorContext
 import mml.mmlclib.parser.SourceInfo
 import mml.mmlclib.semantic.{SemanticError, TypeError}
 
@@ -210,132 +211,10 @@ object SourceCodeExtractor:
 
   /** Extract source code snippet for a type checking error */
   private def extractTypeErrorSnippet(sourceInfo: SourceInfo, error: TypeError): String =
-    error match
-      case TypeError.MissingParameterType(param, _, _) =>
-        spanOf(param)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.MissingReturnType(decl, _) =>
-        val fs = decl.asInstanceOf[FromSource]
-        spanOf(fs)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.RecursiveFunctionMissingReturnType(decl, _) =>
-        val fs = decl.asInstanceOf[FromSource]
-        spanOf(fs)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.MissingOperatorParameterType(param, _, _) =>
-        spanOf(param)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.MissingOperatorReturnType(decl, _) =>
-        val fs = decl.asInstanceOf[FromSource]
-        spanOf(fs)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.GenericInferenceFailed(ref, _, _) =>
-        spanOf(ref).flatMap(extractSnippet(sourceInfo, _)).map(s => s"\n$s").getOrElse("")
-
-      case TypeError.MissingGenericRequirement(ref, _, _, _) =>
-        spanOf(ref).flatMap(extractSnippet(sourceInfo, _)).map(s => s"\n$s").getOrElse("")
-
-      case TypeError.TypeMismatch(node, _, _, _, _) =>
-        node match
-          case fs: FromSource =>
-            spanOf(fs)
-              .flatMap(extractSnippet(sourceInfo, _))
-              .map(s => s"\n$s")
-              .getOrElse("")
-          case _ => ""
-
-      case TypeError.UndersaturatedApplication(app, _, _, _) =>
-        spanOf(app)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.OversaturatedApplication(app, _, _, _) =>
-        spanOf(app)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.InvalidApplication(app, _, _, _) =>
-        spanOf(app)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.InvalidSelection(ref, _, _) =>
-        spanOf(ref)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.UnknownField(ref, _, _) =>
-        spanOf(ref)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.ConditionalBranchTypeMismatch(cond, _, _, _) =>
-        spanOf(cond)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.ConditionalBranchTypeUnknown(cond, _) =>
-        spanOf(cond)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.UnresolvableType(node, _, _) =>
-        node match
-          case fs: FromSource =>
-            spanOf(fs)
-              .flatMap(extractSnippet(sourceInfo, _))
-              .map(s => s"\n$s")
-              .getOrElse("")
-          case _ => ""
-
-      case TypeError.IncompatibleTypes(node, _, _, _) =>
-        node match
-          case fs: FromSource =>
-            spanOf(fs)
-              .flatMap(extractSnippet(sourceInfo, _))
-              .map(s => s"\n$s")
-              .getOrElse("")
-          case _ => ""
-
-      case TypeError.ConflictingLambdaParamInference(param, _, _, _) =>
-        spanOf(param)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.UninferrableLambdaParam(param, _) =>
-        spanOf(param)
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
-
-      case TypeError.UntypedHoleInBinding(_, source, _) =>
-        source.spanOpt
-          .flatMap(extractSnippet(sourceInfo, _))
-          .map(s => s"\n$s")
-          .getOrElse("")
+    typeErrorContext(error)._1.spanOpt
+      .flatMap(extractSnippet(sourceInfo, _))
+      .map(s => s"\n$s")
+      .getOrElse("")
 
   /** Extract a source code snippet around a source span
     *

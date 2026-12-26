@@ -65,7 +65,7 @@ private[emitter] def compileLocalCallable(
         for
           lowering <- ParameterLowering.from(lambda, paramTypes)
           scope <- lowering.argumentScope
-          selfScope = Map(param.name -> ScopeEntry.Callable(id, target))
+          selfScope = Map(id -> ScopeEntry.Callable(id, target))
           bodyState = registered.copy(
             output                  = Nil,
             entryPrologueOutput     = Nil,

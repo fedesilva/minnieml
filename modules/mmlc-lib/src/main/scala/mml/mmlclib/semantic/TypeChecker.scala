@@ -15,6 +15,7 @@ object TypeChecker:
   /** Check definitions in dependency order while retaining diagnostics in emission order. */
   def rewriteModule(state: CompilerState): CompilerState =
     val checking = for
+      _ <- nativeParameterErrors(state.module).traverse_(error => report(error))
       signatures <- state.module.members.traverse(lowerSignature)
       members           = signatures.map(_._1)
       parameterFailures = signatures.flatMap(_._2).toMap
@@ -69,8 +70,8 @@ object TypeChecker:
   /** Callee failures are wrapped only where the enclosing syntax accepts an arbitrary term. */
   private case class Checked[+A](value: A, roots: Vector[DiagnosticId] = Vector.empty)
 
-  /** The lexical checking environment. `functionTemplates` stores local function definitions by
-    * binding ID, preserving their declared requirements alongside the callable types in `params`.
+  /** The lexical checking environment. Parameters and local templates use binding IDs so a
+    * shadowing declaration cannot hide the inferred type of a resolved outer reference.
     */
   private case class CheckContext(
     module:            Module,
@@ -91,9 +92,13 @@ object TypeChecker:
 
     def independent: CheckContext = copy(enclosingFailure = Vector.empty)
 
+    def parameter(ref: Ref): Option[FnParam] = ref.resolvedId.flatMap(params.get)
+
+    def withParameters(inputs: List[FnParam]): CheckContext =
+      copy(params = params ++ inputs.flatMap(p => p.id.map(_ -> p)))
+
     def withBinding(param: FnParam, value: Expr): CheckContext =
-      copy(
-        params       = params + (param.name -> param),
+      withParameters(List(param)).copy(
         causes       = causes.withBinding(param, value),
         availability = availability.withBinding(param, value)
       )
@@ -279,9 +284,8 @@ object TypeChecker:
       trackedParamId(ref, state.aliases, tracked.keySet)
         .flatMap(state.inferred.get)
         .orElse(
-          context.params
-            .get(ref.name)
-            .filter(_.id == ref.resolvedId)
+          context
+            .parameter(ref)
             .flatMap(param => param.typeSpec.orElse(param.typeAsc))
         )
         .orElse(resolveRefType(ref, module))
@@ -652,11 +656,12 @@ object TypeChecker:
     binding.value.terms match
       case (lambda: Lambda) :: rest if binding.meta.isDefined =>
         val declaredReturn = lambda.typeAsc.orElse(binding.typeAsc)
-        val parameterContext = context.copy(
-          params           = lambda.params.map(param => param.name -> param).toMap,
-          recursiveBinding = Option.when(declaredReturn.isEmpty)(binding),
-          requirements     = context.requirements ++ lambda.constraints
-        )
+        val parameterContext = context
+          .withParameters(lambda.params)
+          .copy(
+            recursiveBinding = Option.when(declaredReturn.isEmpty)(binding),
+            requirements     = context.requirements ++ lambda.constraints
+          )
         val bodyContext = lambda.params.foldLeft(parameterContext) { (current, param) =>
           param.id.flatMap(parameterFailures.get) match
             case Some(roots) => withParameterFailure(current, param, roots)
@@ -896,9 +901,8 @@ object TypeChecker:
     expectedType: Option[Type]
   ): Check[Checked[Callee]] =
     val definition = functionTemplate(ref, context)
-    val signature = context.params
-      .get(ref.name)
-      .filter(_.id == ref.resolvedId)
+    val signature = context
+      .parameter(ref)
       .flatMap(_.typeSpec)
       .orElse(resolveRefType(ref, context.module))
       .flatMap(extractTypeFn(_, context.module))
@@ -1061,9 +1065,8 @@ object TypeChecker:
       }
       .filter(functionTemplate(_, context).isDefined)
       .flatMap { argument =>
-        context.params
-          .get(argument.name)
-          .filter(_.id == argument.resolvedId)
+        context
+          .parameter(argument)
           .flatMap(_.typeSpec)
           .orElse(resolveRefType(argument, context.module))
       }
@@ -1911,9 +1914,8 @@ object TypeChecker:
       Checked(result, roots)
 
   private def checkRef(ref: Ref, context: CheckContext): Check[Checked[Ref]] =
-    val inferred = context.params
-      .get(ref.name)
-      .filter(_.id == ref.resolvedId)
+    val inferred = context
+      .parameter(ref)
       .flatMap(_.typeSpec)
       .orElse(resolveRefType(ref, context.module))
       .orElse(ref.typeSpec)
@@ -2122,17 +2124,14 @@ object TypeChecker:
             )
           )
           .map(quantify(value, _))
-        initializerContext.copy(
-          params = initializerContext.params +
-            (parameter.name -> parameter.copy(typeSpec = recursiveType)),
-          functionTemplates = initializerContext.functionTemplates ++
-            parameter.id.filter(_ => needsGenericChecking(value)).map(_ -> value)
-        )
+        initializerContext
+          .withParameters(List(parameter.copy(typeSpec = recursiveType)))
+          .copy(
+            functionTemplates = initializerContext.functionTemplates ++
+              parameter.id.filter(_ => needsGenericChecking(value)).map(_ -> value)
+          )
       case List(_: Lambda) if parameter.typeAsc.isDefined =>
-        initializerContext.copy(params =
-          initializerContext.params +
-            (parameter.name -> parameter.copy(typeSpec = parameter.typeAsc))
-        )
+        initializerContext.withParameters(List(parameter.copy(typeSpec = parameter.typeAsc)))
       case _ => initializerContext
 
     for
@@ -2173,7 +2172,7 @@ object TypeChecker:
       val lambdaType = for
         paramType <- typedParameter.typeSpec
         resultType <- body.typeSpec
-      yield TypeFn(lambda.source, NonEmptyList.one(paramType), resultType)
+      yield TypeFn.unary(lambda.source, typedParameter, paramType, resultType)
       val typedLambda = lambda.copy(
         params   = List(typedParameter),
         body     = body,
@@ -2335,17 +2334,18 @@ object TypeChecker:
         inferParamTypesFromBody(
           untyped,
           lambda.body,
-          context.copy(params = context.params ++ topDownParams.map(param => param.name -> param))
+          context.withParameters(topDownParams)
         )
     val parameters = topDownParams.map { parameter =>
       parameter.copy(typeSpec =
         parameter.typeSpec.orElse(parameter.id.flatMap(inferred.inferred.get))
       )
     }
-    val parameterContext = context.independent.copy(
-      params       = context.params ++ parameters.map(parameter => parameter.name -> parameter),
-      requirements = context.requirements ++ lambda.constraints
-    )
+    val parameterContext = context.independent
+      .withParameters(parameters)
+      .copy(
+        requirements = context.requirements ++ lambda.constraints
+      )
 
     for
       failures <- inferred.errors.toList.traverse { error =>
@@ -2371,9 +2371,8 @@ object TypeChecker:
         val ref = capture.ref
         val captureType = ref.typeSpec
           .orElse(
-            bodyContext.params
-              .get(ref.name)
-              .filter(_.id == ref.resolvedId)
+            bodyContext
+              .parameter(ref)
               .flatMap(p => p.typeSpec.orElse(p.typeAsc))
           )
           .orElse(resolveRefType(ref, context.module))
@@ -2512,11 +2511,9 @@ object TypeChecker:
     params:     List[FnParam],
     returnType: Type
   ): Option[Type] =
-    params
-      .traverse(_.typeSpec)
-      .map(paramTypes =>
-        TypeFn(source, canonicalCallableParamTypes(source, paramTypes), returnType)
-      )
+    TypeFn.fromParams(source, params, returnType, TypeRef(source, "Unit", stdlibTypeId("Unit")))(
+      _.typeSpec
+    )
 
   /** Validate type ascription against computed type */
   private def validateTypeAscription(node: Typeable, module: Module): List[TypeError] =
@@ -2555,18 +2552,23 @@ object TypeChecker:
       case _ => None
     }
 
-  private def canonicalCallableParamTypes(
-    source:     SourceOrigin,
-    paramTypes: List[Type]
-  ): NonEmptyList[Type] =
-    NonEmptyList
-      .fromList(paramTypes)
-      .getOrElse(NonEmptyList.one(TypeRef(source, "Unit", stdlibTypeId("Unit"), Nil)))
+  /** Rejects by-name inputs on native declarations, including nested ones. Specialization can
+    * remove unused generic functions from the bodies scanned here.
+    */
+  private def nativeParameterErrors(module: Module): List[TypeError] =
+    module.members.flatMap:
+      case binding: Bnd =>
+        TermTraversal
+          .collect(binding.value):
+            case lambda: Lambda if hasNativeImpl(lambda.body) =>
+              lambda.params.collect:
+                case param if param.evaluation == Evaluation.ByName =>
+                  TypeError.ByNameNativeParameter(param, phaseName)
+          .flatten
+      case _ => Nil
 
-  /** Validate mandatory ascriptions for functions/operators
-    *
-    * Eventually, this will not be required; we will just generate type params, for the next type
-    * checker phase.
+  /** Reports missing parameter type annotations on module callables. Native implementations also
+    * require a return type annotation.
     */
   private def validateMandatoryAscriptions(member: Member): List[TypeError] = member match
     // Handle Bnd with Lambda (functions and operators)
@@ -2576,28 +2578,19 @@ object TypeChecker:
           val returnTypeAsc = lambda.typeAsc.orElse(bnd.typeAsc)
           val isNative      = hasNativeImpl(lambda.body)
 
-          meta.origin match
-            case BindingOrigin.Function | BindingOrigin.Constructor | BindingOrigin.Destructor =>
-              val paramErrors = lambda.params.collect {
-                case param if param.typeAsc.isEmpty =>
-                  TypeError.MissingParameterType(param, bnd, phaseName)
-              }
-              val returnError =
-                if isNative && returnTypeAsc.isEmpty then
-                  List(TypeError.MissingReturnType(bnd, phaseName))
-                else Nil
-              paramErrors ++ returnError
+          val isOperator = meta.origin == BindingOrigin.Operator
+          val missingTypes = lambda.params.collect:
+            case param if param.typeAsc.isEmpty =>
+              if isOperator then TypeError.MissingOperatorParameterType(param, bnd, phaseName)
+              else TypeError.MissingParameterType(param, bnd, phaseName)
 
-            case BindingOrigin.Operator =>
-              val paramErrors = lambda.params.collect {
-                case param if param.typeAsc.isEmpty =>
-                  TypeError.MissingOperatorParameterType(param, bnd, phaseName)
-              }
-              val returnError =
-                if isNative && returnTypeAsc.isEmpty then
-                  List(TypeError.MissingOperatorReturnType(bnd, phaseName))
-                else Nil
-              paramErrors ++ returnError
+          if !isNative then missingTypes
+          else
+            val missingResult = Option.when(returnTypeAsc.isEmpty):
+              if isOperator then TypeError.MissingOperatorReturnType(bnd, phaseName)
+              else TypeError.MissingReturnType(bnd, phaseName)
+
+            missingTypes ++ missingResult
         case _ => Nil
 
     case _ =>

@@ -98,24 +98,39 @@ private def failedBindingMember(
   * {{{
   * value: Int
   * ~buffer: RawPtr
+  * => ~text: String
   * }}}
   */
 private[parser] def fnParamP(info: SourceInfo, context: TypeContext = TypeContext.Parameter)(using
   P[Any]
 ): P[FnParam] =
+  // Report reversed markers but keep the parameter consuming and by-name.
+  // Treating it as borrowed can produce a spurious error when the body returns it.
+  def reversedP: P[Option[ParsedToken[String]]] =
+    P(tokenP(info)(P("~" ~ "=>").!).?)
+
   P(
-    pointP(info) ~ docCommentP(info) ~ "~".!.? ~ tokenP(info)(bindingIdP) ~
-      typeAscP(info, context) ~ pointP(info)
-  ).map { case (start, doc, tilde, name, t, _) =>
-    val end = t.fold(name.location.end)(sourceEnd(_, name.location.end))
-    FnParam(
-      source     = SourceOrigin.Loc(span(start, end)),
-      nameNode   = Name(name.location, name.value),
-      typeAsc    = t,
-      docComment = doc,
-      consuming  = tilde.isDefined
-    )
-  }
+    pointP(info) ~ docCommentP(info) ~ reversedP ~ evaluationP ~ "~".!.? ~
+      tokenP(info)(bindingIdP) ~ typeAscP(info, context)
+  ).map:
+    case (start, doc, reversed, evaluation, tilde, name, annotation) =>
+      val end = annotation.fold(name.location.end)(sourceEnd(_, name.location.end))
+      val error = reversed.map: token =>
+        ParseTypeError(
+          token.location,
+          SyntaxError.InvalidParameterOrder(name.value),
+          token.value.some
+        )
+
+      FnParam(
+        source      = SourceOrigin.Loc(span(start, end)),
+        nameNode    = Name(name.location, name.value),
+        typeAsc     = annotation,
+        markerError = error,
+        docComment  = doc,
+        consuming   = reversed.isDefined || tilde.isDefined,
+        evaluation  = if reversed.isDefined then Evaluation.ByName else evaluation
+      )
 
 /** Parses the comma-separated parameter list inside `(...)`. */
 private[parser] def fnParamListP(info: SourceInfo, context: TypeContext = TypeContext.Parameter)(

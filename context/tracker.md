@@ -14,6 +14,14 @@ As a general rule, we want to FIX things not PATCH bugs;
 
 Narrow fixes that do not address the underlying problem are to be shunned.
 
+### Library output
+
+Revisit removing native library output from the compiler. Supporting native libraries
+requires a way to describe export tables, including ownership contracts for callbacks.
+Keep this separate from linking native dependencies into executables. The planned MML
+library format stores a serialized typed AST and metadata. Linking merges the library
+tree into the program.
+
 ## Active Tasks
 
 ### Intrinsic arrays

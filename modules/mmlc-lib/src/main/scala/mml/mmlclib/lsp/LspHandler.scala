@@ -278,7 +278,7 @@ class LspHandler(
             case None =>
               sendResponse(id, ujson.Null)
             case Some(result) =>
-              val typeStr = AstLookup.formatType(result.typeSpec)
+              val typeStr = result.evaluation.prefix + AstLookup.formatType(result.typeSpec)
               val content = result.name match
                 case Some(n) => s"`${n}`: $typeStr"
                 case None => typeStr

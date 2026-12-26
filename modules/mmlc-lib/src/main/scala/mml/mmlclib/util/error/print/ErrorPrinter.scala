@@ -4,6 +4,7 @@ import mml.mmlclib.api.CompilerError
 import mml.mmlclib.ast.{FromSource, SourceOrigin, SrcSpan}
 import mml.mmlclib.codegen.LlvmCompilationError
 import mml.mmlclib.codegen.emitter.CodeGenError
+import mml.mmlclib.errors.typeErrorContext
 import mml.mmlclib.parser.{ParserError, SourceInfo}
 import mml.mmlclib.semantic.SemanticError
 
@@ -80,51 +81,7 @@ object ErrorPrinter:
     case SemanticError.CapturedMovedHeapBinding(ref, _, _) => startPosOf(ref)
     case SemanticError.BorrowClosureEscapeViaReturn(lambda, _) => startPosOf(lambda)
     case SemanticError.VisibilityViolation(ref, _, _) => startPosOf(ref)
-    case SemanticError.TypeCheckingError(error) =>
-      // For type errors, we need to extract the position from the nested error
-      // This is a bit hacky, but avoids code duplication
-      error match
-        case mml.mmlclib.semantic.TypeError.MissingParameterType(param, _, _) =>
-          startPosOf(param)
-        case mml.mmlclib.semantic.TypeError.MissingReturnType(decl, _) =>
-          startPosOf(decl.asInstanceOf[FromSource])
-        case mml.mmlclib.semantic.TypeError.RecursiveFunctionMissingReturnType(decl, _) =>
-          startPosOf(decl.asInstanceOf[FromSource])
-        case mml.mmlclib.semantic.TypeError.MissingOperatorParameterType(param, _, _) =>
-          startPosOf(param)
-        case mml.mmlclib.semantic.TypeError.MissingOperatorReturnType(decl, _) =>
-          startPosOf(decl.asInstanceOf[FromSource])
-        case mml.mmlclib.semantic.TypeError.GenericInferenceFailed(ref, _, _) => startPosOf(ref)
-        case mml.mmlclib.semantic.TypeError.MissingGenericRequirement(ref, _, _, _) =>
-          startPosOf(ref)
-        case mml.mmlclib.semantic.TypeError.TypeMismatch(node, _, _, _, _) =>
-          startPosOf(node.asInstanceOf[FromSource])
-        case mml.mmlclib.semantic.TypeError.UndersaturatedApplication(app, _, _, _) =>
-          startPosOf(app)
-        case mml.mmlclib.semantic.TypeError.OversaturatedApplication(app, _, _, _) =>
-          startPosOf(app)
-        case mml.mmlclib.semantic.TypeError.InvalidApplication(app, _, _, _) =>
-          startPosOf(app)
-        case mml.mmlclib.semantic.TypeError.InvalidSelection(ref, _, _) =>
-          startPosOf(ref)
-        case mml.mmlclib.semantic.TypeError.UnknownField(ref, _, _) =>
-          startPosOf(ref)
-        case mml.mmlclib.semantic.TypeError.ConditionalBranchTypeMismatch(cond, _, _, _) =>
-          startPosOf(cond)
-        case mml.mmlclib.semantic.TypeError.ConditionalBranchTypeUnknown(cond, _) =>
-          startPosOf(cond)
-        case mml.mmlclib.semantic.TypeError.UnresolvableType(node, _, _) =>
-          node match
-            case fs: FromSource => startPosOf(fs)
-            case _ => (Int.MaxValue, Int.MaxValue)
-        case mml.mmlclib.semantic.TypeError.IncompatibleTypes(node, _, _, _) =>
-          startPosOf(node.asInstanceOf[FromSource])
-        case mml.mmlclib.semantic.TypeError.ConflictingLambdaParamInference(param, _, _, _) =>
-          startPosOf(param)
-        case mml.mmlclib.semantic.TypeError.UninferrableLambdaParam(param, _) =>
-          startPosOf(param)
-        case mml.mmlclib.semantic.TypeError.UntypedHoleInBinding(_, source, _) =>
-          startPosOf(source)
+    case SemanticError.TypeCheckingError(error) => startPosOf(typeErrorContext(error)._1)
 
   /** Pretty print semantic errors */
   def prettyPrintSemanticErrors(

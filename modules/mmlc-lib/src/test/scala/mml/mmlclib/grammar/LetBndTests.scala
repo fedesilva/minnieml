@@ -247,7 +247,7 @@ class LetBndTests extends BaseEffFunSuite:
         bnd.typeAsc match
           case Some(TypeFn(_, params, returnType)) =>
             assertEquals(params.size, 1)
-            params.head match
+            params.head.tpe match
               case TypeRef(_, "String", _, _) => // pass
               case other =>
                 fail(s"Expected String param type, got ${prettyPrintAst(other)}")
@@ -274,10 +274,10 @@ class LetBndTests extends BaseEffFunSuite:
         bnd.typeAsc match
           case Some(TypeFn(_, params, returnType)) =>
             assertEquals(params.size, 1)
-            params.head match
+            params.head.tpe match
               case TypeGroup(_, List(TypeFn(_, innerParams, innerReturn))) =>
                 assertEquals(innerParams.size, 1)
-                innerParams.head match
+                innerParams.head.tpe match
                   case TypeRef(_, "String", _, _) => // pass
                   case other =>
                     fail(s"Expected String inner param, got ${prettyPrintAst(other)}")

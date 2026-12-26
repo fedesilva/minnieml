@@ -17,7 +17,9 @@ def typeSpecToSimpleName(typeSpec: Type): String =
     case NativeStruct(_, fields, _, _) => s"@metal:repr {${fields.size} fields}"
     case TypeUnit(_) => "Unit"
     case TypeFn(_, params, ret) =>
-      s"(${params.toList.map(typeSpecToSimpleName).mkString(" -> ")}) -> ${typeSpecToSimpleName(ret)}"
+      val inputs = params.toList.map(p => p.evaluation.prefix + typeSpecToSimpleName(p.tpe))
+      s"(${inputs.mkString(" -> ")}) -> ${typeSpecToSimpleName(ret)}"
+    case TypeGroup(_, types) => types.map(typeSpecToSimpleName).mkString("(", ", ", ")")
     case TypeTuple(_, elems) => s"(${elems.map(typeSpecToSimpleName).mkString(", ")})"
     case _ => typeSpec.getClass.getSimpleName
 
@@ -169,6 +171,10 @@ def prettyPrintMember(
         prettyPrintMember(inv.originalMember, indent + 2, showSourceSpans, showTypes)
   }
 
+private[ast] def formatParamName(param: FnParam): String =
+  val ownership = if param.consuming then "~" else ""
+  s"${param.evaluation.prefix}$ownership${param.name}"
+
 def prettyPrintParams(
   params:          Seq[FnParam],
   indent:          Int,
@@ -177,14 +183,12 @@ def prettyPrintParams(
 ): String =
   val indentStr = "  " * indent
   params
-    .map { case p @ FnParam(_, _, typeSpec, typeAsc, _, _, consuming) =>
+    .map: p =>
       val spanStr = if showSourceSpans then printSourceOrigin(p.source) else ""
       val typeStr =
         if showTypes then
-          s"\n${indentStr}  typeSpec: ${prettyPrintTypeSpec(typeSpec)}\n" +
-            s"${indentStr}  typeAsc: ${prettyPrintTypeSpec(typeAsc)}"
+          s"\n${indentStr}  typeSpec: ${prettyPrintTypeSpec(p.typeSpec)}\n" +
+            s"${indentStr}  typeAsc: ${prettyPrintTypeSpec(p.typeAsc)}"
         else ""
-      val consumingPrefix = if consuming then "~" else ""
-      s"$consumingPrefix${p.name}$spanStr$typeStr"
-    }
+      s"${formatParamName(p)}$spanStr$typeStr"
     .mkString(", ")

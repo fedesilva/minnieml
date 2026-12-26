@@ -114,14 +114,28 @@ trait Decl extends Member, FromSource:
   def docComment: Option[DocComment]
   def id:         Option[String]
 
+/** A parameter declares whether it expects an eager value or an expression evaluated on demand. */
+enum Evaluation derives CanEqual:
+  case Eager, ByName
+
+  /** Source marker, including the space before the name or type. */
+  def prefix: String = this match
+    case Eager => ""
+    case ByName => "=> "
+
+/** A declared input. `=>` controls evaluation and `~` transfers ownership of the input value. A
+  * misplaced marker has its own diagnostic so the written type can still be resolved.
+  */
 case class FnParam(
-  source:     SourceOrigin,
-  nameNode:   Name,
-  typeSpec:   Option[Type]       = None,
-  typeAsc:    Option[Type]       = None,
-  docComment: Option[DocComment] = None,
-  id:         Option[String]     = None,
-  consuming:  Boolean            = false // for ~param syntax: takes ownership
+  source:      SourceOrigin,
+  nameNode:    Name,
+  typeSpec:    Option[Type]           = None,
+  typeAsc:     Option[Type]           = None,
+  docComment:  Option[DocComment]     = None,
+  id:          Option[String]         = None,
+  consuming:   Boolean                = false,
+  evaluation:  Evaluation             = Evaluation.Eager,
+  markerError: Option[ParseTypeError] = None
 ) extends AstNode,
       FromSource,
       Typeable,

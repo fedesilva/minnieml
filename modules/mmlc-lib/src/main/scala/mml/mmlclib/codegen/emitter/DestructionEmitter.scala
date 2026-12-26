@@ -18,9 +18,7 @@ def compileDestruction(
       case d: DisarmClosureEnvironment =>
         operand.state.resolvables.lookup(d.targetId) match
           case Some(binding: Bnd) =>
-            val ref =
-              Ref(d.source, binding.name, resolvedId = binding.id, typeSpec = binding.typeSpec)
-            val name     = getResolvedName(ref, operand.state)
+            val name     = getResolvedName(binding, operand.state)
             val declared = operand.state.withFunctionDeclaration(name, "void", List("ptr"))
             val updated  = declared.emit(s"  store ptr @$name, ptr ${operand.operandStr}")
             CompileResult(0, updated, false, "Unit", exitBlock = operand.exitBlock).asRight

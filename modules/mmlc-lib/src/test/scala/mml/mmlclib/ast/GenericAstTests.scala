@@ -25,7 +25,9 @@ class GenericAstTests extends BaseEffFunSuite:
 
     assertEquals(
       rewritten,
-      scheme.copy(bodyType = signature.copy(paramTypes = NonEmptyList.one(TypeRef(source, "Int"))))
+      scheme.copy(bodyType =
+        signature.copy(parameters = NonEmptyList.one(ParameterType(TypeRef(source, "Int"))))
+      )
     )
     assertEquals(AstLookup.formatType(scheme.some), "∀'T. 'T -> 'T")
     assert(prettyPrintTypeSpec(scheme.some).startsWith("∀'T. "))

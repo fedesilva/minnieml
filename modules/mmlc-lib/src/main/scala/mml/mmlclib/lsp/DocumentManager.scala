@@ -54,9 +54,11 @@ class DocumentManager(
         .compileSource(content, moduleName, sourcePath, config)
         .flatMap { state =>
           val errorCount = state.errors.size
-          val docState   = DocumentState(uri, content, version, state)
+          // All editor requests share the checked source declarations and parameter identities.
+          val source   = state.withModule(state.sourceModule)
+          val docState = DocumentState(uri, content, version, source)
           logger.debug(s"Compiled $uri: $errorCount error(s)") *>
-            documentsRef.update(_.updated(uri, docState)).as(Some(state))
+            documentsRef.update(_.updated(uri, docState)).as(Some(source))
         }
         .handleErrorWith { e =>
           logger.error(e)(s"Compilation failed for $uri") *> IO.pure(None)

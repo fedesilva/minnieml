@@ -681,6 +681,14 @@ enum ScopeEntry:
 
 object ScopeEntry:
 
+  /** Extends a body scope only when the parameter has a resolved identity. */
+  def bind(
+    scope: Map[String, ScopeEntry],
+    param: FnParam,
+    entry: ScopeEntry
+  ): Map[String, ScopeEntry] =
+    scope ++ param.id.map(_ -> entry)
+
   /** Creates a runtime binding from an emitted register or literal operand. */
   def apply(
     register:     Int,
@@ -697,7 +705,7 @@ object ScopeEntry:
     * the name alone would allow a shadowed reference to select an outer callable.
     */
   def callable(ref: Ref, scope: Map[String, ScopeEntry]): Option[LocalCallableTarget] =
-    scope.get(ref.name).collect {
+    ref.resolvedId.flatMap(scope.get).collect {
       case Callable(id, target) if ref.qualifier.isEmpty && ref.resolvedId.contains(id) => target
     }
 

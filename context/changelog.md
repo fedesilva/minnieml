@@ -2,6 +2,15 @@
 
 Durable product changes belong here. Current task state belongs in task files.
 
+## 2026-12-25
+
+- Add by-name parameters with `=>`. Each read evaluates the argument again.
+  Boolean `and` and `or` skip their right operand when the left decides the result.
+- Preserve by-name parameters in function types, editor displays and syntax
+  highlighting. Show repeated evaluation and short-circuiting in runnable samples.
+- Track captured values by binding identity so shadowed names keep separate
+  ownership and cleanup. Reject borrowed closures that escape module initialization.
+
 ## 2026-12-24
 
 - Make `float_to_int` and `double_to_int` panic on NaN, either infinity, or a

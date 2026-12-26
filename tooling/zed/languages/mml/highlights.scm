@@ -27,6 +27,6 @@
 ["@metal:repr" "@metal:ffi" "@metal:tpl" "@link"] @attribute
 (where_clause "where" @keyword)
 ["&"] @operator
-["=" "->" "~"] @operator
+["=" "->" "=>" "~"] @operator
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 [":" ";" "," "."] @punctuation.delimiter

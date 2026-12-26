@@ -52,8 +52,8 @@ def injectStandardOperators(module: Module): Module =
     freeBinary("<<", 55, "shl %type %operand1, %operand2", "Int"),
     freeBinary(">>", 55, "ashr %type %operand1, %operand2", "Int"),
     freeUnary("+", "add %type 0, %operand", "Int"),
-    freeBinary("and", 40, "and %type %operand1, %operand2", "Bool"),
-    freeBinary("or", 30, "or %type %operand1, %operand2", "Bool"),
+    booleanOperator("and", 40, shortCircuitOn = false),
+    booleanOperator("or", 30, shortCircuitOn  = true),
     freeUnary("not", "xor %type 1, %operand", "Bool")
   )
 
@@ -144,6 +144,31 @@ private def numericInstance(
     )
   }
   standardInstance("Num", typeName, members)
+
+/** Ordinary conditional bodies defer the right operand through the declared parameter mode. */
+private def booleanOperator(name: String, precedence: Int, shortCircuitOn: Boolean): Bnd =
+  val source   = SourceOrigin.Synth
+  val operator = binaryOperator(name, precedence)
+  val boolean  = standardType("Bool").some
+  val left     = FnParam(source, Name.synth("a"), typeAsc = boolean)
+  val right    = FnParam(source, Name.synth("b"), typeAsc = boolean, evaluation = Evaluation.ByName)
+
+  def read(param: FnParam): Expr = Expr(source, List(Ref(source, param.name)))
+
+  val decided = Expr(source, List(LiteralBool(source, shortCircuitOn, boolean)))
+  val condition =
+    if shortCircuitOn then Cond(source, read(left), decided, read(right))
+    else Cond(source, read(left), read(right), decided)
+  val lambda =
+    Lambda(source, List(left, right), Expr(source, List(condition)), Nil, typeAsc = boolean)
+  Bnd(
+    source   = source,
+    nameNode = Name.synth(operator.metadata.mangledName),
+    value    = Expr(source, List(lambda)),
+    typeAsc  = boolean,
+    meta     = operator.metadata.some,
+    id       = standardOperatorId(name, 2).some
+  )
 
 private def freeBinary(name: String, precedence: Int, template: String, typeName: String): Bnd =
   freeOperator(binaryOperator(name, precedence), template, standardType(typeName))

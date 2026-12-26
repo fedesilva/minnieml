@@ -8,8 +8,27 @@ import mml.mmlclib.util.prettyprint.ast.prettyPrintAst
 
 class AlphaOpTests extends BaseEffFunSuite:
 
+  private def grouped(source: String): cats.effect.IO[Module] =
+    parseNotFailed(source).map: parsed =>
+      val state = prepareForTypeChecking(source, parsed)
+      assertEquals(state.errors, Vector.empty)
+      state.module
+
+  test("repeated and groups to the left"):
+    grouped("let x = true and false and true;").map: module =>
+      val result = module.members.collectFirst { case b: Bnd if b.name == "x" => b.value }
+      result.toList.flatMap(_.terms) match
+        case List(TXApp(outer, _, List(left, _))) =>
+          left.terms match
+            case List(TXApp(inner, _, List(_, _))) =>
+              val id = BindingIds.declaration("stdlib", OpMangling.mangleOp("and", 2))
+              assertEquals(inner.resolvedId, Some(id))
+              assertEquals(outer.resolvedId, Some(id))
+            case _ => fail("Expected the first and on the left")
+        case _ => fail("Expected the second and at the root")
+
   test("custom binary alphabetic operator: xor") {
-    semNotFailed(
+    grouped(
       """
        op xor (a: Bool, b: Bool): Bool 35 left = ???;;
        let a = true;
@@ -84,7 +103,7 @@ class AlphaOpTests extends BaseEffFunSuite:
   }
 
   test("custom unary alphabetic operator: negate") {
-    semNotFailed(
+    grouped(
       """
        op negate (a: Bool): Bool 96 right = ???;;
        let a = true;
@@ -143,7 +162,7 @@ class AlphaOpTests extends BaseEffFunSuite:
   }
 
   test("operator with only precedence specified") {
-    semNotFailed(
+    grouped(
       """
        op implies (a: Bool, b: Bool): Bool 45 = ???;;
        let a = true;
@@ -205,7 +224,7 @@ class AlphaOpTests extends BaseEffFunSuite:
   }
 
   test("operator with only associativity specified") {
-    semNotFailed(
+    grouped(
       """
        op unless (a: Bool, b: Bool): Bool right = ???;;
        let a = true;
@@ -267,7 +286,7 @@ class AlphaOpTests extends BaseEffFunSuite:
   }
 
   test("mixed custom and built-in alphabetic operators") {
-    semNotFailed(
+    grouped(
       """
        op xor (a: Bool, b: Bool): Bool 35 left = ???;;
        op negate (a: Bool): Bool 96 right = ???;;
@@ -342,7 +361,7 @@ class AlphaOpTests extends BaseEffFunSuite:
   }
 
   test("alpha operators precedence: not a or not b and not a or c") {
-    semNotFailed(
+    grouped(
       """
        let a = true;
        let b = false;

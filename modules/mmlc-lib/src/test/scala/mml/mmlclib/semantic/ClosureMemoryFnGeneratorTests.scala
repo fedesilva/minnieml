@@ -18,18 +18,26 @@ class ClosureMemoryFnGeneratorTests extends BaseEffFunSuite:
       case _ =>
         None
 
-  test("tags capturing lambdas nested under selection qualifiers") {
+  test("a closure under a qualifier has distinct slots for same-named captures") {
     val capturedRef = Ref(
       source     = synth,
       name       = "a",
       typeSpec   = Some(intType),
       resolvedId = Some("Test::bnd::main::a")
     )
+    val innerRef = capturedRef.copy(resolvedId = Some("Test::bnd::main::inner::a"))
+    val boolType = TypeRef(synth, "Bool", Some("stdlib::typedef::Bool"))
+    val choice = Cond(
+      synth,
+      Expr(synth, List(LiteralBool(synth, true, Some(boolType)))),
+      Expr(synth, List(capturedRef)),
+      Expr(synth, List(innerRef))
+    )
     val lambda = Lambda(
       source   = synth,
       params   = List(FnParam(synth, Name.synth("x"), typeAsc = Some(intType))),
-      body     = Expr(synth, List(capturedRef)),
-      captures = List(Capture.CapturedRef(capturedRef))
+      body     = Expr(synth, List(choice)),
+      captures = List(capturedRef, innerRef).map(Capture.CapturedRef(_))
     )
     val selectedRef = Ref(
       source    = synth,
@@ -64,11 +72,8 @@ class ClosureMemoryFnGeneratorTests extends BaseEffFunSuite:
       .flatMap(_.envLayoutId)
       .getOrElse(fail("Expected environment layout identity on qualifier lambda"))
 
-    assert(
-      rewritten.resolvables.lookupType(layoutId).exists {
-        case ts: TypeStruct => ts.id.contains(layoutId)
-        case _ => false
-      },
-      s"Expected registered environment layout '$layoutId'"
-    )
+    val layout = ClosureEnvironments
+      .layout(rewrittenLambda, rewritten.resolvables)
+      .getOrElse(fail(s"Expected registered environment layout '$layoutId'"))
+    assertEquals(layout.fields.flatMap(_.id).distinct.size, 2)
   }

@@ -179,7 +179,7 @@ s is freed after println returns
 
 An owned closure or partial application may be destroyed before a terminal call when
 the compiler proves that destruction only releases storage and the call cannot borrow
-that closure. Every argument runs first, once in source order, so an argument may borrow
+that closure. Every eager argument runs first, once in source order, so an argument may borrow
 the closure to compute a scalar result before cleanup. Transferred values keep their
 new owner; conditional cleanup keeps its ownership witness.
 
@@ -544,17 +544,39 @@ chosen for the whole closure:
 
 ---
 
+## By-name arguments
+
+For `=> text: String`, the caller supplies a function that produces a string on
+demand. The callee borrows this function. Its captures follow the ordinary closure
+rules. In particular, a deferred read of `text.length` still borrows `text` during
+the call. A later eager argument cannot move it before that read.
+
+Each read has its own result. For a consuming input `=> ~text: String`, passing
+`to_str 42` can supply two owned results for two consuming reads. Binding the string
+first and passing the local instead would require the wrapper to return a captured
+borrow, which is rejected. A consuming call through the wrapper also needs proof
+of ownership for a literal. Use `^"hi"` or `^greeting` to make a fresh copy on demand.
+
+A read used only for printing may return a literal or a global without cloning.
+An allocating result is released after use. Mixing static and allocated results
+at a single indirect call is rejected because the possible callees disagree on
+who owns the result.
+
 ## Partial applications
 
 A partial application is a function value that stores the arguments already supplied and waits
 for the remaining arguments. If a stored payload has a heap type, the PAP environment must know
 whether that payload is borrowed or owned.
 
-Supplied expressions run once, in source order, when the PAP is created. Calling the PAP
+Supplied eager expressions run once, in source order, when the PAP is created. Calling the PAP
 reuses those stored values. This includes `Unit` expressions: their effects occur at creation
 even though `Unit` occupies no payload field.
 
-In a chain that partially applies a returned callable, all supplied operands run left to right
+For a by-name input, creation stores the deferred function. Its body runs only on a
+read, including for `Unit`. An unused partial application skips those effects.
+A partial application retaining a borrowing wrapper cannot outlive its captures.
+
+In a chain that partially applies a returned callable, supplied eager operands run left to right
 before the completed callee stages. For `(make (first ())) (second ())`, creation runs `first`,
 then `second`, then `make`. The residual PAP retains the returned callee: owned storage
 transfers into the PAP, while a non-owning result retains its borrow and escape restrictions.
@@ -672,7 +694,7 @@ This transfers the stored payload once, just as binding `consuming 0` to a local
 would. The returned `Int` needs no heap ownership. The String allocated by `int_to_str`
 is borrowed by `println` and destroyed after the call.
 
-Arguments are evaluated once, in source order. A move in an argument remains visible to
+Eager arguments are evaluated once, in source order. A move in an argument remains visible to
 later arguments and statements; nesting does not permit another call to the consumed PAP.
 See [pap-nested-consuming.mml](../mml/samples/pap-nested-consuming.mml) for both forms.
 

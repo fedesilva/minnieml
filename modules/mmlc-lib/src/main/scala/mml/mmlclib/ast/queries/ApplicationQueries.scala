@@ -6,6 +6,13 @@ import mml.mmlclib.ast.*
 /** Application structure and callable signatures, without value-flow or availability analysis. */
 object ApplicationQueries:
 
+  /** Recognizes a lambda supplied directly as the entire initializer of a local binding. Groups and
+    * other expressions that can evaluate to functions are distinct syntax.
+    */
+  def lambdaInitializer(value: Expr): Option[Lambda] = value.terms match
+    case List(lambda: Lambda) => lambda.some
+    case _ => none
+
   /** Returns each outermost application chain, then chains in its callee and arguments. Inner nodes
     * of the same left-associated chain are represented by its outermost application only.
     */

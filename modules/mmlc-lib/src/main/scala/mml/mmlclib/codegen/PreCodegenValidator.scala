@@ -1,9 +1,10 @@
 package mml.mmlclib.compiler
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.{ApplicationQueries, DeclarationQueries}
 import mml.mmlclib.codegen.{CompilationMode, EntryPoint}
 import mml.mmlclib.errors.CompilerWarning
-import mml.mmlclib.semantic.{EntryPointError, SemanticError}
+import mml.mmlclib.semantic.{EntryPointError, SemanticError, TypeError}
 
 object PreCodegenValidator:
 
@@ -14,11 +15,73 @@ object PreCodegenValidator:
 
   private val checks: List[Check] = List(
     validateEntryPoint,
+    validateExports,
     warnDiscardedLinks
   )
 
   def validate(mode: CompilationMode)(state: CompilerState): CompilerState =
     checks.foldLeft(state)((currentState, check) => check(mode, currentState))
+
+  /** Public concrete definitions, including specializations, become native library exports. A
+    * foreign declaration imports its symbol and supplies no definition.
+    */
+  private def isExport(binding: Bnd): Boolean =
+    val imported = ApplicationQueries
+      .lambdaInitializer(binding.value)
+      .exists: lambda =>
+        lambda.body.terms match
+          case List(native: NativeImpl) => native.nativeTpl.isEmpty
+          case _ => false
+
+    binding.visibility == Visibility.Public && !DeclarationQueries.isGenericFunction(binding) &&
+    !imported
+
+  /** Finds a by-name input and its one-based position within its immediate function type. Visit
+    * each declaration ID before expanding it, including aliases whose bodies refer back to
+    * themselves through a callback or an aggregate.
+    */
+  private def exposedInput(tpe: Type, index: ResolvablesIndex): Option[(Int, Type)] =
+
+    def visit(current: Type, seen: Set[String]): Option[(Int, Type)] = current match
+
+      case ref: TypeRef =>
+        ref.resolvedId
+          .filterNot(seen.contains)
+          .flatMap: id =>
+            index
+              .lookupType(id)
+              .flatMap:
+                case alias:  TypeAlias => visit(alias.typeSpec.getOrElse(alias.typeRef), seen + id)
+                case struct: TypeStruct => visit(struct, seen + id)
+                case definition: TypeDef => definition.typeSpec.flatMap(visit(_, seen + id))
+
+      case other =>
+        val direct = other match
+          case fn: TypeFn =>
+            fn.parameters.toList.zipWithIndex.collectFirst:
+              case (ParameterType(input, Evaluation.ByName), i) => (i + 1, input)
+          case _ => None
+
+        direct.orElse(TypeTraversal.children(other).iterator.flatMap(visit(_, seen)).nextOption())
+
+    visit(tpe, Set.empty)
+
+  /** Check exposed signatures while they still distinguish by-name inputs from eager callbacks. */
+  private def validateExports(mode: CompilationMode, state: CompilerState): CompilerState =
+    if mode != CompilationMode.Library then state
+    else
+      val module  = state.sourceModule
+      val exports = module.members.collect { case b: Bnd if isExport(b) => b }
+
+      val errors = exports.flatMap: binding =>
+        binding.typeSpec
+          .flatMap(exposedInput(_, module.resolvables))
+          .map: (position, input) =>
+            SemanticError.TypeCheckingError(
+              TypeError.ByNameExport(binding, position, input, "pre-codegen-validation")
+            )
+
+      state.addErrors(errors)
 
   private def warnDiscardedLinks(mode: CompilationMode, state: CompilerState): CompilerState =
     if mode == CompilationMode.Library then

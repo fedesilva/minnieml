@@ -1,0 +1,25 @@
+// Run with mmlc run mml/samples/by-name.mml
+// With by-name evaluation, the first call skips the reading and the second takes two.
+// Expected output
+// 0
+// reading
+// reading
+// 42
+
+fn read_sensor() =
+  println "reading";
+  21;
+;
+
+fn total(enabled: Bool, => reading: Int) =
+  if enabled then
+    reading + reading;
+  else
+    0;
+  ;
+;
+
+pub fn main() =
+  println (to_str (total false (read_sensor ())));
+  println (to_str (total true (read_sensor ())));
+;

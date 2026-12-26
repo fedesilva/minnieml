@@ -7,6 +7,17 @@ import scala.collection.mutable.ListBuffer
 
 class SemanticTokensTests extends BaseEffFunSuite:
 
+  test("by-name parameter declaration and use expose the source type and mode"):
+    val source = "fn run(=> pred: Bool) = pred;;"
+    semStateNotFailed(source).map: state =>
+      val module = state.sourceModule
+      val tokens = decodeTokens(SemanticTokens.compute(module))
+      List(source.indexOf("pred"), source.lastIndexOf("pred")).foreach: start =>
+        val info = AstLookup.findAt(module, 1, start + 1).getOrElse(fail("Missing hover"))
+        assertEquals(info.evaluation, Evaluation.ByName)
+        assertEquals(AstLookup.formatType(info.typeSpec), "Bool")
+        assert(tokens.contains(DecodedToken(1, start + 1, 4, TokenType.Parameter)))
+
   test("protocol and function constraints retain exact tokens across specializations"):
     val source = """protocol Read 'T = fn read(value: 'T): Int;;
 protocol Render 'T where 'T: Read & ToString = fn render(value: 'T): Int;;

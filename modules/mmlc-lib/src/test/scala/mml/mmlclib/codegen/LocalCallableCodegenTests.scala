@@ -235,11 +235,10 @@ class LocalCallableCodegenTests extends BaseEffFunSuite:
     """
     compile(source).flatMap { ir =>
       val target = plainCall(ir, "test_main", "i32 20")
-      assertPlainEntry(ir, target, "i32 %\\d+")
+      noClosure(assertPlainEntry(ir, target, "i32 %\\d+"))
       val body = functionBody(ir, "test_main")
       assertEquals(s"call i32 @${Regex.quote(target)}\\(i32 20\\)".r.findAllIn(body).size, 2)
       noClosure(body)
-      assert(!ir.contains("{ ptr, ptr }"), ir)
       verify(ir, 42)
     }
   }
@@ -307,7 +306,6 @@ class LocalCallableCodegenTests extends BaseEffFunSuite:
       assert(s"call i32 @${Regex.quote(target)}\\(i32 %\\d+\\)".r.findFirstIn(body).nonEmpty, body)
       noClosure(body)
       noClosure(functionBody(ir, "test_main"))
-      assert(!ir.contains("{ ptr, ptr }"), ir)
       verify(ir, 120)
     }
   }

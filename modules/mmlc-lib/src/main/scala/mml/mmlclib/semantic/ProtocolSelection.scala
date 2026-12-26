@@ -237,12 +237,12 @@ object ProtocolSelection:
     }
 
   private def signatureType(signature: ProtocolSignature): Option[TypeFn] =
-    signature.params.traverse(_.typeAsc).map { inputs =>
-      val parameters = NonEmptyList
-        .fromList(inputs)
-        .getOrElse(NonEmptyList.one(TypeRef(signature.source, "Unit", stdlibTypeId("Unit"))))
-      TypeFn(signature.source, parameters, signature.returnType)
-    }
+    TypeFn.fromParams(
+      signature.source,
+      signature.params,
+      signature.returnType,
+      TypeRef(signature.source, "Unit", stdlibTypeId("Unit"))
+    )(_.typeAsc)
 
   private def matchProtocolParameter(
     registered:     ProtocolSignatureCandidates,
@@ -361,8 +361,7 @@ object ProtocolSelection:
 
                 case SignatureEvidence.Incompatible => evidence
 
-            case (Some(left: TypeFn), Some(right: TypeFn))
-                if left.paramTypes.size == right.paramTypes.size =>
+            case (Some(left: TypeFn), Some(right: TypeFn)) if left.sameInputModes(right) =>
               matchChildren(left, right, source, evidence)
 
             case (Some(left: TypeTuple), Some(right: TypeTuple))

@@ -86,19 +86,25 @@ private[parser] def functionTypeAppP(info: SourceInfo)(using P[Any]): P[Term] =
     P(typeIdP.map(_ => ()) | ("'" ~~ typeIdP).map(_ => ()) | groupSyntaxP)
 
   def groupSyntaxP: P[Unit] =
-    P("(" ~ atomSyntaxP.rep(min = 1) ~ (arrowKw ~ atomSyntaxP.rep).rep ~ ")")
+    // Only the first component can be a prefix operation. After a type arrow, let the
+    // type parser diagnose a misplaced result marker or a missing result.
+    def firstP: P[Unit] = typeComponentSyntaxP(atomSyntaxP.rep(min = 1))
+
+    P("(" ~ firstP ~ (arrowKw ~ "=>".? ~ atomSyntaxP.rep).rep ~ ")")
 
   def groupedP: P[Type] =
     P(
-      &(groupSyntaxP) ~ pointP(info) ~ "(" ~ &("'" | typeIdP | "(") ~
+      &(groupSyntaxP) ~ pointP(info) ~ "(" ~
         typeSpecP(info, TypeContext.Generic(TypeContext.Expression)) ~ tokenP(info)(")")
     )
       .map { case (start, tpe, close) =>
         TypeGroup(span(start, close.location.end), List(tpe))
       }
 
+  // A marked result replaces the whole arrow type with a parse error. Keep that
+  // diagnostic even when the group is the only explicit type argument.
   def certain(tpe: Type): Boolean = TypeTraversal.exists(tpe) {
-    case _: TypeVariable | _: TypeFn => true
+    case _: TypeVariable | _: TypeFn | _: ParseTypeError => true
     case _ => false
   }
 

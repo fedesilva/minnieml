@@ -18,9 +18,9 @@ instance Apply Int =
   op ==>(value, f) = f value;;
 ;
 
-fn is_even(n: Int): Bool = (n % 2) == 0;;
+fn is_even(n: Int) = (n % 2) == 0;;
 
-fn label_with(key: 'K, value: 'V): String
+fn label_with(key: 'K, value: 'V)
   where 'K: Label, 'V: ToString =
     label key value;
 ;

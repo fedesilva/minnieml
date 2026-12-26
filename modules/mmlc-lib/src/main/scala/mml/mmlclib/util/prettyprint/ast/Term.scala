@@ -180,7 +180,7 @@ def prettyPrintTerm(
         if showTypes then s" typeSpec=${prettyPrintTypeSpec(binding.typeSpec)}" else ""
       val paramsStr = List(binding.valueParam, binding.witnessParam)
         .map { param =>
-          s"${indentStr}    ${param.name}: ${prettyPrintTypeSpec(param.typeSpec)}" +
+          s"${indentStr}    ${formatParamName(param)}: ${prettyPrintTypeSpec(param.typeSpec)}" +
             s" [${param.id.getOrElse("None")}]"
         }
         .mkString("\n")
@@ -209,8 +209,7 @@ def prettyPrintTerm(
           s"${indentStr}  params:\n" +
             lambda.params
               .map { p =>
-                val consumingPrefix = if p.consuming then "~" else ""
-                s"${indentStr}    $consumingPrefix${p.name}: ${prettyPrintTypeSpec(p.typeSpec)}"
+                s"${indentStr}    ${formatParamName(p)}: ${prettyPrintTypeSpec(p.typeSpec)}"
               }
               .mkString("\n")
       val bodyStr = prettyPrintExpr(lambda.body, indent + 2, showSourceSpans, showTypes)

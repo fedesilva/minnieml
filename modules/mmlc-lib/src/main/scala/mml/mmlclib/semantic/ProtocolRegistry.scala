@@ -419,9 +419,10 @@ object ProtocolRegistry:
     * identity. Grouping such as (Int) does not change the key, and the built-in Unit declaration
     * shares its key with TypeUnit. A user-defined nominal type named Unit remains distinct.
     *
-    * Alias expansion tracks visited aliases so a cycle fails instead of looping. Instance keys
-    * require resolved concrete types. Unresolved references, type variables, quantified type
-    * schemes, and unsupported type forms return InvalidConcreteType.
+    * Function keys include the evaluation mode of each input. Alias expansion tracks visited
+    * aliases so a cycle fails instead of looping. Instance keys require resolved concrete types.
+    * Unresolved references, type variables, quantified type schemes, and unsupported type forms
+    * return InvalidConcreteType.
     */
   def typeKey(tpe: Type, index: ResolvablesIndex): Either[ProtocolLookupError, ProtocolTypeKey] =
 
@@ -459,7 +460,9 @@ object ProtocolRegistry:
         case _:        TypeUnit => ProtocolTypeKey.Unit.asRight
         case function: TypeFn =>
           for
-            params <- function.paramTypes.toList.traverse(loop(_, aliases))
+            params <- function.parameters.toList.traverse: input =>
+              loop(input.tpe, aliases).map: key =>
+                if input.evaluation == Evaluation.ByName then ProtocolTypeKey.ByName(key) else key
             result <- loop(function.returnType, aliases)
           yield ProtocolTypeKey.Function(params, result)
         case tuple: TypeTuple =>
@@ -475,13 +478,15 @@ object ProtocolRegistry:
   * if Count aliases Int, Count and Int have the same key. Separate nominal types Metres and Seconds
   * have different keys even if both have the LLVM representation i64.
   *
-  * Function and tuple keys compare their component types recursively. Thus an alias of the function
-  * type Int -> Int has the same key as that function type written directly. These keys describe
-  * identity only; they do not select a protocol or prove that an instance exists.
+  * Function keys mark by-name inputs, distinguishing them from eager inputs of the same type.
+  * Function and tuple keys compare component types recursively. An alias of the function type Int
+  * -> Int has the same key as that function type written directly. These keys describe identity
+  * only; they do not select a protocol or prove that an instance exists.
   */
 enum ProtocolTypeKey derives CanEqual:
   case Nominal(id: String)
   case Unit
+  case ByName(value: ProtocolTypeKey)
   case Function(params: List[ProtocolTypeKey], result: ProtocolTypeKey)
   case Tuple(elements: List[ProtocolTypeKey])
 

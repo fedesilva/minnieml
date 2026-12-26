@@ -57,61 +57,21 @@ def compileTerm(
     case ref: Ref if isDirectCallableRef(ref, state) =>
       compileCallableValue(ref, state)
 
-    case ref: Ref => {
-      // Check if reference exists in the function's local scope
-      ref.resolvedId.flatMap(functionScope.get).orElse(functionScope.get(ref.name)) match {
-        case Some(entry) =>
-          entry match
-            case ScopeEntry.KnownCallable(id, _, _) if !ref.resolvedId.contains(id) =>
-              CodeGenError(CodeGenReason.KnownCallableIdentityMismatch, ref.some).asLeft
-            case ScopeEntry.Callable(id, _) if !ref.resolvedId.contains(id) =>
-              CodeGenError(CodeGenReason.LocalCallableIdentityMismatch, ref.some).asLeft
-            case _ => ScopeEntry.materialize(entry, state)
-        case None if !ref.resolvedId.flatMap(state.resolvables.lookup).exists {
-              case _: Bnd => true
-              case _ => false
-            } =>
-          CodeGenError(CodeGenReason.MissingLocalBinding(ref), ref.some).asLeft
+    case ref: Ref =>
+      ref.resolvedId.flatMap(functionScope.get) match
+
+        case Some(ScopeEntry.KnownCallable(id, _, _)) if !ref.resolvedId.contains(id) =>
+          CodeGenError(CodeGenReason.KnownCallableIdentityMismatch, ref.some).asLeft
+
+        case Some(ScopeEntry.Callable(id, _)) if !ref.resolvedId.contains(id) =>
+          CodeGenError(CodeGenReason.LocalCallableIdentityMismatch, ref.some).asLeft
+
+        case Some(entry) => ScopeEntry.materialize(entry, state)
+
         case None =>
-          // Only resolved module bindings can load global storage.
-          ref.typeSpec match {
-            case Some(typeSpec) =>
-              getLlvmType(typeSpec, state) match {
-                case Right(llvmType) =>
-                  val reg                      = state.nextRegister
-                  val globalName               = getResolvedName(ref, state)
-                  val (stateWithTbaa, tbaaTag) = TbaaEmitter.getTbaaTag(typeSpec, state)
-                  val (stateWithAlias, aliasTag, noaliasTag) =
-                    AliasScopeEmitter.getAliasScopeTags(typeSpec, stateWithTbaa)
-                  val loadLine = emitLoad(
-                    reg,
-                    llvmType,
-                    s"@$globalName",
-                    tbaaTag,
-                    aliasTag,
-                    noaliasTag
-                  )
-
-                  getNominalTypeName(typeSpec) match {
-                    case Right(typeName) =>
-                      CompileResult(
-                        reg,
-                        stateWithAlias.withRegister(reg + 1).emit(loadLine),
-                        false,
-                        typeName
-                      ).asRight
-
-                    case Left(_) =>
-                      CodeGenError(CodeGenReason.MissingGlobalNominalType(ref), ref.some).asLeft
-                  }
-                case Left(err) =>
-                  err.asLeft
-              }
-            case None =>
-              CodeGenError(CodeGenReason.MissingGlobalType(ref), ref.some).asLeft
-          }
-      }
-    }
+          ref.resolvedId.flatMap(state.resolvables.lookup) match
+            case Some(binding: Bnd) => compileGlobalLoad(ref, binding, state)
+            case _ => CodeGenError(CodeGenReason.MissingLocalBinding(ref), ref.some).asLeft
 
     case TermGroup(_, expr, _) =>
       compileExpr(expr, state, functionScope)
@@ -147,6 +107,40 @@ def compileTerm(
       CodeGenError(CodeGenReason.UnsupportedTerm(other), other.some).asLeft
   }
 }
+
+/** Checks lexical availability before a call or capture optimization can omit the operand. */
+private def bindingAvailable(
+  ref:   Ref,
+  state: CodeGenState,
+  scope: Map[String, ScopeEntry]
+): Boolean =
+  ref.resolvedId.exists(id =>
+    scope.contains(id) || state.resolvables.lookup(id).exists(_.isInstanceOf[Bnd])
+  )
+
+/** Reads a resolved module binding. Unit produces a literal without loading storage. Other values
+  * load from the declaration's emitted symbol.
+  */
+private def compileGlobalLoad(
+  ref:     Ref,
+  binding: Bnd,
+  state:   CodeGenState
+): Either[CodeGenError, CompileResult] =
+  for
+    tpe <- ref.typeSpec.toRight(CodeGenError(CodeGenReason.MissingGlobalType(ref), ref.some))
+    llvmType <- getLlvmType(tpe, state)
+    name <- getNominalTypeName(tpe)
+      .leftMap(_ => CodeGenError(CodeGenReason.MissingGlobalNominalType(ref), ref.some))
+  yield
+    if llvmType == "void" then CompileResult(0, state, true, name)
+    else
+      val reg                    = state.nextRegister
+      val symbol                 = getResolvedName(binding, state)
+      val (tagged, tbaa)         = TbaaEmitter.getTbaaTag(tpe, state)
+      val (next, alias, noalias) = AliasScopeEmitter.getAliasScopeTags(tpe, tagged)
+      val load                   = emitLoad(reg, llvmType, s"@$symbol", tbaa, alias, noalias)
+
+      CompileResult(reg, next.withRegister(reg + 1).emit(load), false, name)
 
 /** Emits a lambda needed as a value and returns its closure pair, `{ entry pointer, environment }`.
   * Non-capturing lambdas use a null environment. The body is emitted separately with the closure
@@ -337,14 +331,12 @@ private def compileRegularLambdaLiteral(
 ): Either[CodeGenError, CompileResult] =
   ParameterLowering.from(lambda, paramTypes).flatMap { lowering =>
     if lambda.captures.isEmpty then
-      compileNonCapturingLambda(
-        lambda,
-        state,
-        fnName,
-        returnType,
-        lowering,
-        functionScope.filter { case (name, _) => bindingParam.exists(_.name == name) }
-      )
+      val self = for
+        id <- bindingParam.flatMap(_.id)
+        entry <- functionScope.get(id)
+      yield id -> entry
+
+      compileNonCapturingLambda(lambda, state, fnName, returnType, lowering, self.toMap)
     else
       compileCapturingLambda(
         lambda,
@@ -433,7 +425,7 @@ private[emitter] def emitRecursiveSelfClosure(
         emitInsertValue(selfFpReg, "{ ptr, ptr }", s"%$selfFnReg", "ptr", s"%$envParamIdx", 1)
       val nextState =
         state.withRegister(selfFpReg + 1).emit(insertFn).emit(insertEnv)
-      val selfScope = Map(param.name -> ScopeEntry(selfFpReg, "Function"))
+      val selfScope = param.id.map(_ -> ScopeEntry(selfFpReg, "Function")).toMap
       (nextState, selfScope)
 
 private def lambdaReferencesBinding(
@@ -507,27 +499,27 @@ private def emitCallSiteEnv(
     plan <- envStruct.id
       .flatMap(state.closureEnvironments.get)
       .toRight(CodeGenError(CodeGenReason.MissingPhysicalEnvironment, lambda.some))
-    captureTypes <- plan.runtimeCaptures.traverse { capture =>
-      capture.storage.field
-        .toRight(CodeGenError(CodeGenReason.MissingRuntimeCapture, lambda.some))
-        .flatMap(field => getLlvmType(field.typeSpec, state).map(tpe => (capture.capture, tpe)))
-    }
-    captureValues <- plan.runtimeCaptures.foldLeft(
-      (state, Map.empty[String, String]).asRight[CodeGenError]
-    ) { (result, planned) =>
-      result.flatMap { case (current, values) =>
+    // Unit and static callable captures have no operands, but still require a binding.
+    _ <- plan.captures.traverse_ : slot =>
+      val ref = slot.capture.ref
+      Either.cond(
+        bindingAvailable(ref, state, functionScope),
+        (),
+        CodeGenError(CodeGenReason.MissingLocalBinding(ref), ref.some)
+      )
+    evaluated <- plan.runtimeCaptures.foldLeftM((state, List.empty[CaptureOperand])):
+      case ((current, operands), planned) =>
         val capture = planned.capture
-        val operand = planned.storage match
-          case CaptureStorage.Environment(_, targetId) =>
-            compileKnownEnvironment(capture.ref, targetId, current, functionScope)
-          case _ =>
-            compileTerm(capture.ref, current, functionScope)
-        operand.map { value =>
-          (value.state, values.updated(capture.ref.name, value.operandStr))
-        }
-      }
-    }
-    (captureState, captureOperands) = captureValues
+        for
+          field <- planned.storage.field
+            .toRight(CodeGenError(CodeGenReason.MissingRuntimeCapture, lambda.some))
+          llvmType <- getLlvmType(field.typeSpec, current)
+          value <- planned.storage match
+            case CaptureStorage.Environment(_, targetId) =>
+              compileKnownEnvironment(capture.ref, targetId, current, functionScope)
+            case _ => compileTerm(capture.ref, current, functionScope)
+        yield (value.state, CaptureOperand(capture, llvmType, value.operandStr) :: operands)
+    (captureState, reversedOperands) = evaluated
     envLayout <- state.layout.of(s"%struct.${envStruct.name}", state)
     destructor <- Option.when(lambda.isMove)(envStruct).traverse { layout =>
       layout.id
@@ -541,28 +533,35 @@ private def emitCallSiteEnv(
       functionScope,
       envStruct,
       destructor,
-      captureTypes,
-      captureOperands,
+      reversedOperands.reverse,
       envLayout.size,
       captureState
     )
   yield result
 
+/** An evaluated capture before any clone, paired with its physical field type in layout order. */
+private case class CaptureOperand(capture: Capture, llvmType: String, operand: String)
+
+/** Carries the original or cloned operand with its emission state and optional control-flow exit.
+  * Between stores the operand is the environment pointer and the last exit stays available.
+  */
 private case class CapturedValue(
   state:     CodeGenState,
   operand:   String,
   exitBlock: Option[String] = None
 )
 
+/** Allocates a closure environment and stores its operands in physical field order. Move captures
+  * may require a clone before the store, with its own control-flow exit.
+  */
 private def emitEnvironmentStorage(
-  fnName:          String,
-  functionScope:   Map[String, ScopeEntry],
-  envStruct:       TypeStruct,
-  destructor:      Option[Bnd],
-  captureTypes:    List[(Capture, String)],
-  captureOperands: Map[String, String],
-  envSize:         Int,
-  captureState:    CodeGenState
+  fnName:        String,
+  functionScope: Map[String, ScopeEntry],
+  envStruct:     TypeStruct,
+  destructor:    Option[Bnd],
+  operands:      List[CaptureOperand],
+  envSize:       Int,
+  captureState:  CodeGenState
 ): Either[CodeGenError, EnvSetupResult] =
 
   val envTypeRef = s"%struct.${envStruct.name}"
@@ -618,13 +617,13 @@ private def emitEnvironmentStorage(
         (afterAlloca, s"%$allocaReg")
 
   val prepared = CapturedValue(siteStateAfterDtor, envPtrOp)
-  captureTypes.zipWithIndex
+  operands.zipWithIndex
     .foldLeftM(prepared):
-      case (previous, ((cap, llvmType), idx)) =>
+      case (previous, (CaptureOperand(cap, llvmType, operand), idx)) =>
         prepareCapturedValue(
           cap,
           llvmType,
-          captureOperands(cap.ref.name),
+          operand,
           previous.state,
           functionScope
         ).map: value =>
@@ -661,9 +660,12 @@ private def emitEnvironmentStorage(
       val siteState =
         captures.state.withRegister(fp1Reg + 1).emit(insertFn).emit(insertEnv)
 
+      val captureTypes = operands.map(value => value.capture -> value.llvmType)
       EnvSetupResult(siteState, fp1Reg, envStruct, captureTypes, captures.exitBlock)
 
-/** Promotion happens once at creation; deferred entries receive an already-owning payload. */
+/** Prepare the operand stored in an environment slot. Clone literal captures and the borrowed
+  * branch of a conditional capture at creation. Other operands pass through unchanged.
+  */
 private def prepareCapturedValue(
   capture:  Capture,
   llvmType: String,
@@ -678,11 +680,10 @@ private def prepareCapturedValue(
         .lookup(id)
         .collect { case value: Bnd => value }
         .toRight(CodeGenError(CodeGenReason.MissingCaptureCloneTarget, capture.ref.some))
-      // The capture is already evaluated. Clear its projection and bind both lookup keys to
-      // that operand; literal materialization reuses it when ordinary call lowering reads input.
+      // Pass the evaluated capture to the clone under its resolved binding ID.
       input     = capture.ref.copy(qualifier = None)
       value     = ScopeEntry(0, llvmType, isLiteral = true, literalValue = operand.some)
-      arguments = scope.updated(input.name, value) ++ input.resolvedId.map(_ -> value)
+      arguments = scope ++ input.resolvedId.map(_ -> value)
       call = App(
         input.source,
         Ref(input.source, binding.name, resolvedId = binding.id, typeSpec = binding.typeSpec),
@@ -769,9 +770,8 @@ private def compileCapturingLambda(
         else (bodyState, Map.empty)
       environmentScope = lambda.meta
         .flatMap(_.environmentParam)
-        .map { param =>
-          param.name -> ScopeEntry(envParamIdx, "RawPtr")
-        }
+        .flatMap(_.id)
+        .map(_ -> ScopeEntry(envParamIdx, "RawPtr"))
         .toMap
       allScope = paramScope ++ captureScope ++ selfScope ++ environmentScope
       bodyRes <- compileExpr(lambda.body, bodyStateWithSelf, allScope)
@@ -819,7 +819,10 @@ private def compileSelectionRef(
           case Some(baseType) =>
             resolveTypeStruct(baseType, state.resolvables) match
               case Some(structDef) =>
-                val fieldIndex = structDef.fields.indexWhere(_.name == ref.name)
+                val fieldIndex = ref.resolvedId match
+                  case Some(id) => structDef.fields.indexWhere(_.id.contains(id))
+                  // Native struct fields have names but no declaration IDs.
+                  case None => structDef.fields.indexWhere(f => f.id.isEmpty && f.name == ref.name)
                 if fieldIndex < 0 then
                   CodeGenError(CodeGenReason.UnknownSelectionField(ref), ref.some).asLeft
                 else
@@ -965,6 +968,10 @@ def compileApp(
     case lambda: Lambda =>
       compileLambdaApp(lambda, allArgs, state, functionScope, compileExpr)
 
+    // A known entry can bypass operand emission, so check lexical scope before dispatch.
+    case ref: Ref if ref.qualifier.isEmpty && !bindingAvailable(ref, state, functionScope) =>
+      CodeGenError(CodeGenReason.MissingLocalBinding(ref), ref.some).asLeft
+
     case ref: Ref
         if ScopeEntry
           .callable(ref, functionScope)
@@ -990,8 +997,7 @@ def compileApp(
       // Direct call only applies to refs that resolve to emitted callable symbols.
       // First-class function values, including globals stored as { fn_ptr, env_ptr }, must use
       // the shared indirect-call path.
-      val isIndirect = hasFunctionType &&
-        (functionScope.contains(ref.name) || !isDirectCallableRef(ref, state))
+      val isIndirect = hasFunctionType && !isDirectCallableRef(ref, state)
       if isIndirect then compileIndirectCall(ref, allArgs, app, state, functionScope, compileExpr)
       else
         getNativeOpTemplate(ref.resolvedId.flatMap(state.resolvables.lookup)) match

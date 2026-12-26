@@ -111,9 +111,7 @@ object LocalCallableAnalysis:
     ): LocalCallableAnalysis =
       val candidate = for
         id <- param.id
-        lambda <- value.terms match
-          case List(lambda: Lambda) if lambda.captures.isEmpty => lambda.some
-          case _ => none
+        lambda <- ApplicationQueries.lambdaInitializer(value).filter(_.captures.isEmpty)
         signature <- lambda.typeSpec.flatMap(resolveToTypeFn(_, module.resolvables))
       yield (id, LocalCallableUse(lambda, signature))
 

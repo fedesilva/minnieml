@@ -79,10 +79,8 @@ object ClosureMemoryFnGenerator:
         case (state, _) => state
       ._1
 
-  /** Synthesize a TypeStruct for a closure environment.
-    *
-    * Move lambdas: field 0 = `__dtor: RawPtr` (destructor pointer), fields 1..N = captures. Borrow
-    * lambdas: fields 0..N-1 = captures only (no destructor, env is stack-allocated).
+  /** Builds a closure layout in capture order with a leading destructor pointer for move closures.
+    * Each field ID identifies a slot independently of the captured binding's display name.
     */
   private def mkEnvStruct(
     lambda:      Lambda,
@@ -102,7 +100,7 @@ object ClosureMemoryFnGenerator:
         )
       else Vector.empty
 
-    val captureFields = lambda.captures.map { cap =>
+    val captureFields = lambda.captures.zipWithIndex.map { (cap, index) =>
       val ref = cap.ref
       val fieldType = ref.typeSpec
         .orElse(ref.typeAsc)
@@ -119,7 +117,7 @@ object ClosureMemoryFnGenerator:
         source   = syntheticSource,
         nameNode = Name.synth(ref.name),
         typeSpec = fieldType,
-        id       = Some(s"$moduleName::typedef::$envName::${ref.name}")
+        id       = Some(s"$moduleName::typedef::$envName::capture::$index")
       )
     }.toVector
 

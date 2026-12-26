@@ -13,6 +13,18 @@ class ApplicationQueriesTests extends BaseEffFunSuite:
 
   private def expression(term: Term): Expr = Expr(source, List(term), typeSpec = term.typeSpec)
 
+  test("only a sole ungrouped lambda is a direct initializer"):
+    val body     = expression(LiteralInt(source, 1, integer.some))
+    val lambda   = Lambda(source, Nil, body, Nil)
+    val direct   = expression(lambda)
+    val grouped  = expression(TermGroup(source, direct, none))
+    val multiple = direct.copy(terms = List(lambda, lambda))
+
+    assertEquals(ApplicationQueries.lambdaInitializer(direct), lambda.some)
+    assertEquals(ApplicationQueries.lambdaInitializer(grouped), none)
+    assertEquals(ApplicationQueries.lambdaInitializer(multiple), none)
+    assertEquals(ApplicationQueries.lambdaInitializer(body), none)
+
   test("a chain retains every supplied boundary and its argument order") {
     val callee        = Ref(source, "target")
     val firstArgument = expression(LiteralInt(source, 1, integer.some))

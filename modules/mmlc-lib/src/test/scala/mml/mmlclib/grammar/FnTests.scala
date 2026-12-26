@@ -130,7 +130,7 @@ class FnTests extends BaseEffFunSuite:
         typeAsc match
           case Some(TypeFn(_, params, returnType)) =>
             assertEquals(params.size, 1)
-            params.head match
+            params.head.tpe match
               case TypeRef(_, "String", _, _) => // pass
               case other =>
                 fail(s"Expected String param type, got ${prettyPrintAst(other)}")

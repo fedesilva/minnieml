@@ -3,7 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{OperatorQueries, ValueScope}
+import mml.mmlclib.ast.queries.{ApplicationQueries, OperatorQueries, ValueScope}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticId, DiagnosticStore}
 
@@ -287,8 +287,8 @@ object RefResolver:
       .map(body => lambda.copy(body = body))
 
   private def resolveApp(app: App, context: Context): Resolution[ResolvedCallee] =
-    val bindingContext = (app.fn, app.arg.terms) match
-      case (scope: Lambda, List(value: Lambda)) if scope.params.size == 1 =>
+    val bindingContext = (app.fn, ApplicationQueries.lambdaInitializer(app.arg)) match
+      case (scope: Lambda, Some(value)) if scope.params.size == 1 =>
         val generic = scope.params.head.id
           .filter(_ => value.typeParams.nonEmpty)
           .map(_ -> value.typeParams.size)

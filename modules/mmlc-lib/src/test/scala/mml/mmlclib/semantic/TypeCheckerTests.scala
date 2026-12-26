@@ -7,8 +7,13 @@ import mml.mmlclib.test.ast.*
 
 class TypeCheckerTests extends BaseEffFunSuite:
 
-  private def isUnitParamType(params: NonEmptyList[Type]): Boolean =
-    params.toList match
+  private def isIntParamType(params: NonEmptyList[ParameterType]): Boolean =
+    params.toList.map(_.tpe) match
+      case List(TypeRef(_, "Int", _, _)) => true
+      case _ => false
+
+  private def isUnitParamType(params: NonEmptyList[ParameterType]): Boolean =
+    params.toList.map(_.tpe) match
       case List(TypeRef(_, "Unit", _, _)) => true
       case List(TypeUnit(_)) => true
       case _ => false
@@ -65,7 +70,7 @@ class TypeCheckerTests extends BaseEffFunSuite:
     semNotFailed(code).map { module =>
       val bnd = module.members.collectFirst { case b: Bnd if b.name == "partial" => b }.get
       bnd.typeSpec match
-        case Some(TypeFn(_, NonEmptyList(TypeRef(_, "Int", _, _), Nil), TypeRef(_, "Int", _, _))) =>
+        case Some(TypeFn(_, params, TypeRef(_, "Int", _, _))) if isIntParamType(params) =>
         case other =>
           fail(s"Expected TypeFn(Int -> Int), got $other")
     }
@@ -439,7 +444,7 @@ class TypeCheckerTests extends BaseEffFunSuite:
     semNotFailed(code).map { module =>
       val fn = module.members.collectFirst { case b: Bnd if b.name == "foo" => b }.get
       fn.typeSpec match
-        case Some(TypeFn(_, NonEmptyList(TypeRef(_, "Int", _, _), Nil), TypeRef(_, "Int", _, _))) =>
+        case Some(TypeFn(_, params, TypeRef(_, "Int", _, _))) if isIntParamType(params) =>
         case other => fail(s"Expected Int -> Int, got $other")
     }
   }

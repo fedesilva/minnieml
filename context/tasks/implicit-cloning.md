@@ -28,6 +28,8 @@ exactly-once cleanup, with explicit cloning available through `Clone` and `^`.
 
 ## Scope
 
+- For callers that borrow a returned `String`, follow the
+  [globals proposal's borrowing requirement](global-owning-boundaries.md#requirement-for-borrowing-a-returned-string).
 - Review literal/global transfers, owning returns, aggregate fields, and closure captures.
 - Distinguish mixed-value transfers that retain ownership witnesses from boundaries that
   require unconditional ownership. Stack, heap, and static storage alone do not determine

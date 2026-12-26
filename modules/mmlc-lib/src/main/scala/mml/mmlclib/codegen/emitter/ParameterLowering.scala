@@ -42,6 +42,9 @@ private[emitter] case class ParameterLowering(parameters: List[LoweredParameter]
   def argumentScope: Either[CodeGenError, Map[String, ScopeEntry]] =
     scope((0 until runtimeCount).toList)
 
+  /** Pairs registers with runtime parameters in source order, rejecting count mismatches and
+    * missing parameter types. Unit needs no register. Parameters without IDs add no scope entry.
+    */
   def scope(registers: List[Int]): Either[CodeGenError, Map[String, ScopeEntry]] =
     if registers.size != runtimeCount then CodeGenError(CodeGenReason.ParameterRegisterCount).asLeft
     else
@@ -60,7 +63,7 @@ private[emitter] case class ParameterLowering(parameters: List[LoweredParameter]
                 getNominalTypeName(tpe).map(name => ScopeEntry(register, name))
               case None =>
                 ScopeEntry(0, "Unit", isLiteral = true, literalValue = "undef".some).asRight
-          yield (param.name :: param.id.toList).map(_ -> entry)
+          yield param.id.map(_ -> entry)
         }
         .map(_.flatten.toMap)
 

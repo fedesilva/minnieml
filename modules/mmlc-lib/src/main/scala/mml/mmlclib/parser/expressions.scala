@@ -105,20 +105,8 @@ private def mkFnBindingType(
   params:     List[FnParam],
   returnType: Option[Type]
 ): Option[Type] =
-  returnType.flatMap { retType =>
-    params
-      .traverse(_.typeAsc)
-      .map(paramTypes =>
-        TypeFn(source.derived, canonicalCallableParamTypes(source.derived, paramTypes), retType)
-      )
-  }
-
-/** Canonicalizes callable parameter lists so nullary callables still use `Unit -> R`. */
-private def canonicalCallableParamTypes(
-  source:     SourceOrigin,
-  paramTypes: List[Type]
-): NonEmptyList[Type] =
-  NonEmptyList.fromList(paramTypes).getOrElse(NonEmptyList.one(TypeRef(source, "Unit")))
+  returnType.flatMap: result =>
+    TypeFn.fromParams(source.derived, params, result, TypeRef(source.derived, "Unit"))(_.typeAsc)
 
 /** Parses a whitespace-trimmed sequence of terms into one [[Expr]] node.
   *

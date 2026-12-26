@@ -4,6 +4,7 @@ package mml.mmlclib.ast
 enum SyntaxError derives CanEqual:
   case ExpectedBindingName
   case InvalidParameterList
+  case InvalidParameterOrder(name: String)
   case ExpectedExpression
   case InvalidExpressionSyntax
   case InvalidNumericLiteral

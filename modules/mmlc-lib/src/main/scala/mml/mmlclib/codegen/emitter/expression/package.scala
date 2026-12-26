@@ -40,7 +40,7 @@ def extractFunctionTemplate(ref: Ref, resolvables: ResolvablesIndex): Option[(Bn
 // ============================================================================
 
 /** Extracts NativeImpl template from a binding's lambda body. */
-private def extractTemplate(bnd: Bnd): Option[String] =
+private[expression] def extractTemplate(bnd: Bnd): Option[String] =
   bnd.value.terms.collectFirst { case lambda: Lambda => lambda.body }.flatMap { body =>
     body.terms.collectFirst { case NativeImpl(_, _, _, Some(tpl), _, _) => tpl }
   }
@@ -58,12 +58,6 @@ def getNativeOpTemplate(resolvedAs: Option[Resolvable]): Option[String] =
         if bnd.meta
           .exists(m => m.arity == CallableArity.Binary || m.arity == CallableArity.Unary) =>
       extractTemplate(bnd)
-    case _ => None
-
-/** Gets function template from a resolved binding (for LLVM intrinsics). */
-def getFunctionTemplate(resolvedAs: Option[Resolvable]): Option[String] =
-  resolvedAs match
-    case Some(bnd: Bnd) => extractTemplate(bnd)
     case _ => None
 
 /** Substitutes template placeholders with actual values.
@@ -86,13 +80,10 @@ def substituteTemplate(tpl: String, llvmType: String, operands: List[String]): S
 // Name Resolution Helpers
 // ============================================================================
 
-/** Gets the resolved name for a Ref - mangles non-native function/value names. */
-def getResolvedName(ref: Ref, state: CodeGenState): String =
-  ref.resolvedId.flatMap(state.resolvables.lookup) match
-    case Some(bnd: Bnd) =>
-      if isNativeBinding(bnd) then getNativeSymbol(bnd).getOrElse(bnd.name)
-      else state.mangleName(bnd.name)
-    case _ => ref.name
+/** Selects the emitted symbol for a module binding, respecting native symbol overrides. */
+def getResolvedName(bnd: Bnd, state: CodeGenState): String =
+  if isNativeBinding(bnd) then getNativeSymbol(bnd).getOrElse(bnd.name)
+  else state.mangleName(bnd.name)
 
 /** True when a ref resolves to a directly emitted callable symbol rather than a fat-pointer value.
   */

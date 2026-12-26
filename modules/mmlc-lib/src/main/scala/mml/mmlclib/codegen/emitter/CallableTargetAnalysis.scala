@@ -156,11 +156,13 @@ object CallableTargetAnalysis:
             val withSource = lambda.params.headOption.flatMap(_.id).fold(analysis) { id =>
               analysis.copy(sources = analysis.sources.updated(id, app.arg))
             }
-            val withValue = app.arg.terms match
-              case List(value: Lambda) =>
+
+            val withValue = ApplicationQueries.lambdaInitializer(app.arg) match
+              case Some(value) =>
                 val param = lambda.params.headOption
                 register(value, param.fold("_anon")(_.name), param.flatMap(_.id), none, withSource)
-              case _ => visit(app.arg, withSource)
+              case None => visit(app.arg, withSource)
+
             visit(lambda.body, withValue)
           case _ => analysis
       case lambda: Lambda => register(lambda, "_anon", none, none, analysis)

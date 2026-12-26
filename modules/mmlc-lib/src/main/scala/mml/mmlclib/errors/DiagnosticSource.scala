@@ -50,6 +50,9 @@ def typeErrorContext(error: TypeError): (SourceOrigin, String) =
     case TypeError.MissingParameterType(param, _, phase) => (origin(param), phase)
     case TypeError.MissingReturnType(decl, phase) => (origin(decl), phase)
     case TypeError.RecursiveFunctionMissingReturnType(decl, phase) => (origin(decl), phase)
+    case TypeError.ByNameExport(binding, _, input, phase) =>
+      (if input.spanOpt.isDefined then input.source else binding.source, phase)
+    case TypeError.ByNameNativeParameter(param, phase) => (origin(param), phase)
     case TypeError.MissingOperatorParameterType(param, _, phase) => (origin(param), phase)
     case TypeError.MissingOperatorReturnType(decl, phase) => (origin(decl), phase)
     case TypeError.TypeMismatch(node, _, _, phase, _) => (origin(node), phase)

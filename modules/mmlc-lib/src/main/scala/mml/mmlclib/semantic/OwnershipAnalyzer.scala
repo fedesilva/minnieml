@@ -39,13 +39,13 @@ enum ReturnContract derives CanEqual:
     case Owned(tpe) => tpe.some
     case Unowned => none
 
-/** Ownership evidence retains binding identity, cleanup, and non-owning alternatives. Origins
-  * remain available when a borrowed alias has no runtime ownership witness.
+/** Records the source name, ownership state and cleanup target of one binding. Origins remain
+  * available when a borrowed alias has no runtime ownership witness.
   */
 case class BindingInfo(
   state:              OwnershipState,
-  bindingTpe:         Option[Type]         = None,
-  bindingId:          Option[String]       = None,
+  bindingTpe:         Option[Type],
+  name:               String,
   destructorTargetId: Option[String]       = None, // Resolved closure destructor target
   nonOwningOrigins:   Set[NonOwningOrigin] = Set.empty
 )
@@ -64,10 +64,9 @@ case class OwnershipPath(ownerId: String, fields: List[String]):
     ownerId == other.ownerId &&
       (fields.startsWith(other.fields) || other.fields.startsWith(fields))
 
-/** Tracks ownership for bindings within a scope */
+/** Tracks ownership by resolved binding ID. Names are retained for diagnostics and cleanup refs. */
 case class OwnershipScope(
   bindings:               Map[String, BindingInfo]              = Map.empty,
-  movedAt:                Map[String, SourceOrigin]             = Map.empty,
   bindingOwner:           BindingOwner,
   resolvables:            ResolvablesIndex,
   protocols:              ProtocolRegistry                      = ProtocolRegistry.empty,
@@ -87,70 +86,61 @@ case class OwnershipScope(
   def nextTemp: (String, OwnershipScope) =
     (s"__tmp_$tempCounter", copy(tempCounter = tempCounter + 1))
 
-  def withOwned(
-    name:               String,
-    tpe:                Option[Type],
-    id:                 Option[String] = None,
-    destructorTargetId: Option[String] = None
+  /** Adds ownership evidence for a binding when it has a resolved ID. */
+  def withBinding(id: Option[String], info: BindingInfo): OwnershipScope =
+    id.fold(this)(key => copy(bindings = bindings.updated(key, info)))
+
+  /** Registers an initializer's ownership evidence and borrow dependencies under the same ID. */
+  def withInitializer(
+    id:           Option[String],
+    info:         BindingInfo,
+    dependencies: List[Ref]
   ): OwnershipScope =
-    copy(bindings =
-      bindings + (name -> BindingInfo(
-        OwnershipState.Owned,
-        tpe,
-        id,
-        destructorTargetId = destructorTargetId
-      ))
+    withBinding(id, info).copy(
+      borrowedDependencies = borrowedDependencies ++ id.map(_ -> dependencies)
     )
 
-  def withMoved(name: String, source: SourceOrigin): OwnershipScope =
-    val existing = bindings.get(name)
-    copy(
-      bindings = bindings + (name -> existing.fold(BindingInfo(OwnershipState.Moved))(
-        _.copy(state = OwnershipState.Moved)
-      )),
-      movedAt         = movedAt + (name -> source),
-      movedBindingIds = movedBindingIds ++ existing.flatMap(_.bindingId).map(_ -> source)
-    )
+  def withOwned(name: String, tpe: Option[Type], id: Option[String]): OwnershipScope =
+    withBinding(id, BindingInfo(OwnershipState.Owned, tpe, name))
 
-  def withBorrowed(name: String): OwnershipScope =
-    copy(bindings = bindings + (name -> BindingInfo(OwnershipState.Borrowed)))
-
-  def getState(name: String): Option[OwnershipState] = bindings.get(name).map(_.state)
-
-  def getInfo(name: String): Option[BindingInfo] = bindings.get(name)
-
-  def getInfo(ref: Ref): Option[BindingInfo] =
-    ref.resolvedId
-      .flatMap(id => bindings.values.find(_.bindingId.contains(id)))
-      .orElse(
-        bindings
-          .get(ref.name)
-          .filter(info => info.bindingId.isEmpty || info.bindingId == ref.resolvedId)
+  /** Marks only the transferred binding as moved and records the source of the transfer. */
+  def withMoved(id: Option[String], source: SourceOrigin): OwnershipScope =
+    id.fold(this): key =>
+      copy(
+        bindings        = bindings.updatedWith(key)(_.map(_.copy(state = OwnershipState.Moved))),
+        movedBindingIds = movedBindingIds.updated(key, source)
       )
 
-  def getMovedAt(name: String): Option[SourceOrigin] = movedAt.get(name)
+  def withBorrowed(name: String, id: Option[String]): OwnershipScope =
+    withBinding(id, BindingInfo(OwnershipState.Borrowed, None, name))
+
+  def getState(id: Option[String]): Option[OwnershipState] = id.flatMap(bindings.get).map(_.state)
+
+  def getInfo(ref: Ref): Option[BindingInfo] = ref.resolvedId.flatMap(bindings.get)
+
+  def getMovedAt(id: Option[String]): Option[SourceOrigin] = id.flatMap(movedBindingIds.get)
 
   /** Get all owned bindings that need to be freed, with their types, IDs, and witnesses */
   def ownedBindings: List[OwnedBinding] =
     bindings
       .flatMap:
-        case (name, info) =>
+        case (id, info) =>
           info.state match
 
             case OwnershipState.Owned =>
               OwnedBinding(
-                name,
+                info.name,
                 info.bindingTpe,
-                info.bindingId,
+                id.some,
                 none,
                 info.destructorTargetId
               ).some
 
             case OwnershipState.Mixed(witness, _) =>
               OwnedBinding(
-                name,
+                info.name,
                 info.bindingTpe,
-                info.bindingId,
+                id.some,
                 witness.some,
                 info.destructorTargetId
               ).some
@@ -229,8 +219,15 @@ object OwnershipAnalyzer:
     case Argument(parameter: FnParam)
     case Return
 
+  /** Describes what the destination needs from a result. Preserve observes existing ownership.
+    * Rebind passes cleanup to a local unless borrowReference is true and the result names one of
+    * the retainedOwners. In that case the local borrows and the owner keeps cleanup. StoreGlobal
+    * retains existing ownership and accepts static values unchanged. Owned requires an independent
+    * owner at a consuming boundary and can promote a literal or reject a borrow.
+    */
   private enum ResultRequirement derives CanEqual:
     case Preserve
+    case StoreGlobal
     case Rebind(retainedOwners: Set[String], borrowReference: Boolean)
     case Owned(boundary: OwnershipBoundary, tpe: Type)
 
@@ -447,8 +444,7 @@ object OwnershipAnalyzer:
 
   private def ownedResultEnvironment(scope: OwnershipScope): Map[String, Option[Type]] =
     scope.bindings.collect {
-      case (name, info) if ownsStorage(info.state) =>
-        resultBindingKey(name, info.bindingId) -> info.bindingTpe
+      case (id, info) if ownsStorage(info.state) => id -> info.bindingTpe
     }
 
   private def mergeAllocTypes(t1: Option[Type], t2: Option[Type]): Option[Type] = (t1, t2) match
@@ -641,10 +637,9 @@ object OwnershipAnalyzer:
               locals
                 .get(id)
                 .getOrElse(
-                  scope.bindings.values
-                    .find(info =>
-                      info.bindingId.contains(id) && info.state == OwnershipState.Global
-                    )
+                  scope.bindings
+                    .get(id)
+                    .filter(_.state == OwnershipState.Global)
                     .map(_ => Set(NonOwningOrigin.Global))
                 )
             }
@@ -778,7 +773,7 @@ object OwnershipAnalyzer:
           .getInfo(ref)
           .filter(info => ownsStorage(info.state))
           .fold(scope): _ =>
-            scope.withMoved(ref.name, ref.source)
+            scope.withMoved(ref.resolvedId, ref.source)
 
       case _ => scope
 
@@ -890,7 +885,10 @@ object OwnershipAnalyzer:
         )
       )
 
-  /** Analyze a result while its lexical ownership evidence is available. */
+  /** Applies the destination's ownership requirement to available result paths before local
+    * cleanup. For an unavailable result, expression analysis still records diagnostics and scope
+    * changes without establishing ownership for the result.
+    */
   private def analyzeResult(
     value:       Expr,
     scope:       OwnershipScope,
@@ -927,6 +925,10 @@ object OwnershipAnalyzer:
           requirement match
 
             case ResultRequirement.Preserve => analyzed.copy(ownership = facts)
+
+            // A module keeps owned results for its lifetime. Static alternatives need no copy.
+            case ResultRequirement.StoreGlobal =>
+              analyzed.copy(scope = moveResult(value, analyzed.scope), ownership = facts)
 
             case ResultRequirement.Rebind(retainedOwners, borrowReference) =>
               val borrowed = singleTerm(value)
@@ -1164,7 +1166,7 @@ object OwnershipAnalyzer:
       case _ => None
 
   private def pathOwner(path: OwnershipPath, scope: OwnershipScope): Option[BindingInfo] =
-    scope.bindings.values.find(_.bindingId.contains(path.ownerId))
+    scope.bindings.get(path.ownerId)
 
   /** Qualifier expressions retain their ownership effects and diagnostic context. */
   private def analyzeQualifier(ref: Ref, scope: OwnershipScope): TermResult[Ref] =
@@ -1615,16 +1617,25 @@ object OwnershipAnalyzer:
     replace(app, arguments)._1
 
   private def sameBinding(left: OwnedBinding, right: OwnedBinding): Boolean =
-    (left.id, right.id) match
-      case (Some(leftId), Some(rightId)) => leftId == rightId
-      case _ => left.name == right.name
+    left.id.exists(right.id.contains)
 
   private def bindingMoved(binding: OwnedBinding, scope: OwnershipScope): Boolean =
-    binding.id.fold(scope.getState(binding.name).contains(OwnershipState.Moved))(
-      scope.movedBindingIds.contains
-    )
+    binding.id.exists(scope.movedBindingIds.contains)
 
-  /** Local bindings transfer their result obligation before the initializer scope is destroyed. */
+  /** Rejects results that depend on a binding whose lifetime ends on the selected path. */
+  private def escapingBorrows(
+    result:    ResultOwnership,
+    endingIds: Set[String]
+  ): List[SemanticError] =
+    result.dependencies
+      .filter(_.resolvedId.exists(endingIds.contains))
+      .map(SemanticError.BorrowEscapeViaReturn(_, PhaseName))
+
+  /** Analyzes an immediate lambda application. Local bindings use this form with the initializer as
+    * argument and the bound name as parameter. A recursive function can borrow its own environment
+    * while its initializer is checked. The body then sees the argument's ownership evidence. Owners
+    * whose lifetimes end in this scope receive cleanup after their last use.
+    */
   private def analyzeLambdaApplication(
     app:         App,
     lambda:      Lambda,
@@ -1645,7 +1656,12 @@ object OwnershipAnalyzer:
         else ResultRequirement.Preserve
       )
 
-    val argument     = analyzeResult(app.arg, scope, initializerRequirement)
+    val initializerScope = (parameter, ApplicationQueries.lambdaInitializer(app.arg)) match
+      case (Some(param), Some(value)) if value.captures.nonEmpty =>
+        scope.withBorrowed(param.name, param.id)
+      case _ => scope
+
+    val argument     = analyzeResult(app.arg, initializerScope, initializerRequirement)
     val facts        = argument.ownership
     val needsWitness = heap && facts.mixed && !parameter.exists(_.consuming)
     val (witnessIds, witness) =
@@ -1673,17 +1689,9 @@ object OwnershipAnalyzer:
     val boundOrigins =
       if lambda.borrowsArgument then facts.nonOwning + NonOwningOrigin.Borrowed
       else facts.nonOwning
-    val dependencies = facts.dependencies
     val bound = parameter.fold(argument.scope): param =>
-      argument.scope.copy(
-        bindings = argument.scope.bindings
-          .updated(
-            param.name,
-            BindingInfo(state, valueType, param.id, facts.destructorTargetId, boundOrigins)
-          ),
-        borrowedDependencies =
-          argument.scope.borrowedDependencies ++ param.id.map(_ -> dependencies)
-      )
+      val info = BindingInfo(state, valueType, param.name, facts.destructorTargetId, boundOrigins)
+      argument.scope.withInitializer(param.id, info, facts.dependencies)
 
     val fieldAlias = for
       param <- parameter
@@ -1713,9 +1721,7 @@ object OwnershipAnalyzer:
     val toFree = bodyCleanup ++ argumentCleanup
     val localIds = toFree.flatMap(_.id).toSet ++
       parameter.filter(_ => lambda.borrowsArgument && heap).flatMap(_.id)
-    val escapeErrors = body.ownership.dependencies
-      .filter(_.resolvedId.exists(localIds.contains))
-      .map(SemanticError.BorrowEscapeViaReturn(_, PhaseName))
+    val escapeErrors = escapingBorrows(body.ownership, localIds)
     val lastUseErrors = argument.scope.consumedVia.toList.flatMap:
       case (bindingId, (ref, param)) =>
         if !scope.movedBindingIds.contains(bindingId) &&
@@ -1758,15 +1764,10 @@ object OwnershipAnalyzer:
         )
 
     val inheritedScope = inherited.foldLeft(scope): (current, binding) =>
-      if bindingMoved(binding, argument.scope) || bindingMoved(binding, body.scope) then
-        current.withMoved(
-          binding.name,
-          argument.scope
-            .getMovedAt(binding.name)
-            .orElse(body.scope.getMovedAt(binding.name))
-            .getOrElse(app.source)
-        )
-      else current
+      argument.scope
+        .getMovedAt(binding.id)
+        .orElse(body.scope.getMovedAt(binding.id))
+        .fold(current)(current.withMoved(binding.id, _))
 
     TermResult(
       inheritedScope.copy(
@@ -1931,20 +1932,10 @@ object OwnershipAnalyzer:
         else if facts.nonOwning == Set(NonOwningOrigin.Global) then OwnershipState.Global
         else OwnershipState.Borrowed
       val dependencies = if owns then facts.dependencies else binding.ownership.borrows
-      current.copy(
-        bindings = current.bindings.updated(
-          binding.local.param.name,
-          BindingInfo(
-            state,
-            binding.local.param.typeSpec,
-            binding.local.param.id,
-            facts.destructorTargetId,
-            facts.nonOwning
-          )
-        ),
-        borrowedDependencies = current.borrowedDependencies ++
-          binding.local.param.id.map(_ -> dependencies)
-      )
+      val param        = binding.local.param
+      val info =
+        BindingInfo(state, param.typeSpec, param.name, facts.destructorTargetId, facts.nonOwning)
+      current.withInitializer(param.id, info, dependencies)
     }
 
     def lower(
@@ -2014,11 +2005,11 @@ object OwnershipAnalyzer:
       stagedScope.resolvables
     ).run(result.scope.bindingIds).value
     val wrapped           = bindings.foldRight(cleaned)((binding, body) => binding.wrap(body))
-    val localNames        = bindings.map(_.local.param.name).toSet
+    val localIds          = bindings.flatMap(_.local.param.id).toSet
     val preparationErrors = preparedStages.toList.flatMap(_.arguments.errors)
     TermResult(
       result.scope.copy(
-        bindings          = result.scope.bindings -- localNames,
+        bindings          = result.scope.bindings -- localIds,
         preparedArguments = scope.preparedArguments,
         bindingIds        = cleanupIds
       ),
@@ -2111,8 +2102,9 @@ object OwnershipAnalyzer:
                   scope.resolvables
                 ).run(result.scope.bindingIds).value
                 checked.copy(
-                  scope =
-                    result.scope.withMoved(ref.name, app.source).copy(bindingIds = cleanupIds),
+                  scope = result.scope
+                    .withMoved(ref.resolvedId, app.source)
+                    .copy(bindingIds = cleanupIds),
                   term = wrapped.terms.head
                 )
               case Some(info) if info.state == OwnershipState.Moved => checked
@@ -2267,7 +2259,9 @@ object OwnershipAnalyzer:
       analyzed.errors ++ fnResult.errors ++ sinkErrors ++ lifetimeErrors
     )
 
-  /** Each branch transfers or retains the original obligation before scopes are joined. */
+  /** Reconciles ownership across the two branches. Each branch checks its result against its own
+    * cleanup before the joined scope records transfers from either path.
+    */
   private def analyzeCond(
     cond:        Cond,
     scope:       OwnershipScope,
@@ -2289,16 +2283,14 @@ object OwnershipAnalyzer:
     val freeNo = obligations.filter(binding =>
       bindingMoved(binding, yes.scope) && !bindingMoved(binding, no.scope)
     )
+    val escapeErrors = escapingBorrows(yes.ownership, freeYes.flatMap(_.id).toSet) ++
+      escapingBorrows(no.ownership, freeNo.flatMap(_.id).toSet)
+
     val merged = obligations.foldLeft(predicate.scope): (current, binding) =>
-      if bindingMoved(binding, yes.scope) || bindingMoved(binding, no.scope) then
-        current.withMoved(
-          binding.name,
-          yes.scope
-            .getMovedAt(binding.name)
-            .orElse(no.scope.getMovedAt(binding.name))
-            .getOrElse(cond.source)
-        )
-      else current
+      yes.scope
+        .getMovedAt(binding.id)
+        .orElse(no.scope.getMovedAt(binding.id))
+        .fold(current)(current.withMoved(binding.id, _))
 
     val relaysOwnership = requirement.relaysOwnership
     val (yesIds, cleanedYes) = placeCleanup(
@@ -2328,11 +2320,13 @@ object OwnershipAnalyzer:
         consumedFields = yes.scope.consumedFields ++ no.scope.consumedFields
       ),
       cond.copy(cond = predicate.expr, ifTrue = cleanedYes, ifFalse = cleanedNo),
-      predicate.errors ++ yes.errors ++ no.errors,
+      predicate.errors ++ yes.errors ++ no.errors ++ escapeErrors,
       yes.ownership.merge(no.ownership)
     )
 
-  /** Analyze a standalone lambda definition */
+  /** Check a lambda body in its own parameter and capture scope. Only transfers at closure creation
+    * affect the enclosing scope. Body cleanup and returned borrows belong to invocation.
+    */
   private def analyzeLambda(
     lambda:          Lambda,
     scope:           OwnershipScope,
@@ -2349,7 +2343,7 @@ object OwnershipAnalyzer:
       if p.consuming && !scope.skipConsumingOwnership then
         s.withOwned(p.name, p.typeSpec.orElse(p.typeAsc), p.id)
       else if p.consuming then s
-      else s.withBorrowed(p.name)
+      else s.withBorrowed(p.name, p.id)
 
     val invocationCaptures = CaptureTransfers.ownedByInvocation(lambda, borrowedCaptures)
 
@@ -2357,17 +2351,16 @@ object OwnershipAnalyzer:
     val captureScope = lambda.captures.foldLeft(paramScope): (s, cap) =>
       val ref = cap.ref
       val borrowedOwner = ownershipPath(ref, s).filter(_.fields.nonEmpty).fold(s) { path =>
-        s.copy(bindings = s.bindings.map { (name, info) =>
-          val binding =
-            if info.bindingId.contains(path.ownerId) then info.copy(state = OwnershipState.Borrowed)
-            else info
-          name -> binding
-        })
+        s.copy(bindings =
+          s.bindings.updatedWith(path.ownerId)(
+            _.map(_.copy(state = OwnershipState.Borrowed))
+          )
+        )
       }
       val ownsCapture = ref.resolvedId.exists(invocationCaptures.contains)
       if ownsCapture then borrowedOwner.withOwned(ref.name, ref.typeSpec, ref.resolvedId)
       else if ref.typeSpec.exists(isOwnedType(_, s.resolvables)) then
-        borrowedOwner.withBorrowed(ref.name)
+        borrowedOwner.withBorrowed(ref.name, ref.resolvedId)
       else borrowedOwner
 
     val returnType = lambdaReturnType(lambda)
@@ -2397,7 +2390,7 @@ object OwnershipAnalyzer:
         val pType = p.typeSpec.orElse(p.typeAsc)
         if !scope.skipConsumingOwnership &&
           pType.exists(isOwnedType(_, scope.resolvables)) &&
-          !bodyResult.scope.getState(p.name).contains(OwnershipState.Moved)
+          !bodyResult.scope.getState(p.id).contains(OwnershipState.Moved)
         then OwnedBinding(p.name, pType, p.id, None, None).some
         else none
     }
@@ -2440,12 +2433,7 @@ object OwnershipAnalyzer:
             SemanticError.BorrowEscapeViaReturn(ref, PhaseName)
       else Nil
 
-    val returnedBorrows = bodyResult.ownership.dependencies.flatMap(_.resolvedId).toSet
-    val borrowClosureEscapeErrors = origins.collect:
-      case returned: Lambda
-          if returned.captures.nonEmpty && (!returned.isMove ||
-            returned.captures.exists(cap => cap.ref.resolvedId.exists(returnedBorrows.contains))) =>
-        SemanticError.BorrowClosureEscapeViaReturn(returned, PhaseName)
+    val closureErrors = borrowClosureEscapeErrors(origins, bodyResult.ownership)
 
     // Capture ownership: move lambdas move heap captures; borrow lambdas leave them in place.
     val (returnScope, captureErrors, updatedCaptures) =
@@ -2477,7 +2465,7 @@ object OwnershipAnalyzer:
             (s, errs :+ globalTransferError(payload), caps :+ cap)
           else if lambda.isMove then
             // Move lambda: transfer ownership into env
-            s.getState(ref.name) match
+            s.getState(ref.resolvedId) match
 
               case Some(OwnershipState.Mixed(witness, origins)) =>
                 val dependencies =
@@ -2494,7 +2482,7 @@ object OwnershipAnalyzer:
                   val owned = DestructionTargets
                     .named("__free_closure", s.resolvables)
                     .fold(cap)(id => Capture.OwnedClosure(ref, id))
-                  (s.withMoved(ref.name, lambda.source), errs, caps :+ owned)
+                  (s.withMoved(ref.resolvedId, lambda.source), errs, caps :+ owned)
                 else if isTransferred && lambda.meta.exists(_.isPartialApplication) then
                   (
                     s,
@@ -2525,7 +2513,7 @@ object OwnershipAnalyzer:
 
                     case Some(id) =>
                       (
-                        s.withMoved(ref.name, lambda.source),
+                        s.withMoved(ref.resolvedId, lambda.source),
                         errs,
                         caps :+ Capture.CapturedConditional(ref, witness, id)
                       )
@@ -2544,14 +2532,14 @@ object OwnershipAnalyzer:
               case Some(OwnershipState.Owned) =>
                 val ownedCap = ref.typeSpec.flatMap(TypeQueries.canonical(_, s.resolvables)) match
                   case Some(_: TypeFn) =>
-                    s.getInfo(ref.name)
+                    s.getInfo(ref)
                       .flatMap(_.destructorTargetId)
                       .orElse(DestructionTargets.named("__free_closure", s.resolvables))
                       .fold(cap)(id => Capture.OwnedClosure(ref, id))
                   case _ => cap
-                (s.withMoved(ref.name, lambda.source), errs, caps :+ ownedCap)
+                (s.withMoved(ref.resolvedId, lambda.source), errs, caps :+ ownedCap)
               case Some(OwnershipState.Moved) =>
-                val movedAt = s.getMovedAt(ref.name).getOrElse(SourceOrigin.Synth)
+                val movedAt = s.getMovedAt(ref.resolvedId).getOrElse(SourceOrigin.Synth)
                 (
                   s,
                   errs :+ SemanticError.CapturedMovedHeapBinding(ref, movedAt, PhaseName),
@@ -2590,9 +2578,9 @@ object OwnershipAnalyzer:
               case _ => (s, errs, caps :+ cap)
           else
             // Borrow lambda: outer scope keeps ownership
-            s.getState(ref.name) match
+            s.getState(ref.resolvedId) match
               case Some(OwnershipState.Moved) =>
-                val movedAt = s.getMovedAt(ref.name).getOrElse(SourceOrigin.Synth)
+                val movedAt = s.getMovedAt(ref.resolvedId).getOrElse(SourceOrigin.Synth)
                 (
                   s,
                   errs :+ SemanticError.UseAfterMove(
@@ -2621,7 +2609,7 @@ object OwnershipAnalyzer:
         )
       ),
       errors = (bodyResult.errors ++ borrowEscapeErrors ++
-        borrowClosureEscapeErrors ++ captureErrors).distinct
+        closureErrors ++ captureErrors).distinct
     )
 
   /** Analyze a tuple expression */
@@ -2751,7 +2739,22 @@ object OwnershipAnalyzer:
       errors = shapeErrors ++ errors
     )
 
-  /** Analyze a member and insert free calls */
+  /** Reports closures that retain a borrow beyond a function return or module initializer. */
+  private def borrowClosureEscapeErrors(
+    origins:   List[Ref | Lambda],
+    ownership: ResultOwnership
+  ): List[SemanticError] =
+    val returnedBorrows = ownership.dependencies.flatMap(_.resolvedId).toSet
+    origins.collect:
+      case returned: Lambda
+          if returned.captures.nonEmpty && (!returned.isMove ||
+            returned.captures.exists(cap => cap.ref.resolvedId.exists(returnedBorrows.contains))) =>
+        SemanticError.BorrowClosureEscapeViaReturn(returned, PhaseName)
+
+  /** Checks module results for escaping borrow closures and schedules cleanup of local owners.
+    * Marking an owned or mixed local result as moved excludes it from initializer cleanup. The
+    * module emitter stores that result after the initializer expression finishes.
+    */
   private def analyzeMember(
     member:         Member,
     moduleName:     String,
@@ -2781,7 +2784,10 @@ object OwnershipAnalyzer:
           skipConsumingOwnership = skipConsuming,
           callableValues         = callableValues
         )
-        val result = analyzeExpr(value, scope)
+        val result = analyzeResult(value, scope, ResultRequirement.StoreGlobal)
+        val origins =
+          returnedOrigins(value, resolvables).filter(callableValues.recovery.isAvailable)
+        val closureErrors = borrowClosureEscapeErrors(origins, result.ownership)
 
         // Final cleanup: free any owned bindings that remain in scope and do not escape.
         // This covers cases where nested CPS wrappers skipped frees for inherited bindings.
@@ -2798,7 +2804,7 @@ object OwnershipAnalyzer:
           resolvables
         ).run(result.scope.bindingIds).value
 
-        (bnd.copy(value = cleanedValue), result.errors, finalIds)
+        (bnd.copy(value = cleanedValue), result.errors ++ closureErrors, finalIds)
 
       case other =>
         (other, Nil, bindingIds)
@@ -2825,10 +2831,13 @@ object OwnershipAnalyzer:
         }
       }
 
-    val globals = module.members.collect {
-      case bnd: Bnd if bnd.typeSpec.exists(isOwnedType(_, module.resolvables)) =>
-        bnd.name -> BindingInfo(OwnershipState.Global, bnd.typeSpec, bnd.id)
-    }.toMap
+    val globals = module.members
+      .collect {
+        case bnd: Bnd if bnd.typeSpec.exists(isOwnedType(_, module.resolvables)) =>
+          bnd.id.map(_ -> BindingInfo(OwnershipState.Global, bnd.typeSpec, bnd.name))
+      }
+      .flatten
+      .toMap
 
     val (newMembersRev, allErrorsRev, finalIds) =
       module.members.foldLeft(

@@ -2,6 +2,7 @@ package mml.mmlclib.codegen.emitter.expression
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ApplicationQueries
 import mml.mmlclib.codegen.emitter.{
   CodeGenError,
   CodeGenReason,
@@ -22,12 +23,10 @@ import mml.mmlclib.codegen.emitter.{
 
 import scala.util.matching.Regex
 
-/** Compiles an immediate lambda application (from let-expression desugaring).
-  *
-  * `let x = E; body` desugars to `App(Lambda([x], body), E)`. Emitting the binding and continuation
-  * in the current LLVM function preserves lexical scope without constructing or calling a closure
-  * for this desugaring lambda. A nullary literal evaluates its Unit argument before its body
-  * without extending the scope.
+/** Emits an immediate lambda application, including a desugared let, inline. The argument uses the
+  * incoming scope and the body adds the parameter's resolved ID. A recursive function initializer
+  * also sees its own binding. A nullary literal evaluates its Unit argument before the body without
+  * extending the scope.
   */
 def compileLambdaApp(
   lambda:        Lambda,
@@ -41,7 +40,7 @@ def compileLambdaApp(
     val arg   = allArgs.head
     for
       argRes <- compileLocalBindingValue(param, arg, state, functionScope, compileExpr)
-      extendedScope = functionScope + (param.name -> argRes.entry)
+      extendedScope = ScopeEntry.bind(functionScope, param, argRes.entry)
       bodyRes <- compileExpr(lambda.body, argRes.state, extendedScope)
     // Preserve exit block from argument if body doesn't have one
     // (needed when arg contains a conditional like `let x = if cond then a else b end`)
@@ -94,8 +93,11 @@ private def compileRuntimeBinding(
   functionScope: Map[String, ScopeEntry],
   compileExpr:   ExprCompiler
 ): Either[CodeGenError, CompileResult] =
-  val (preAlloc, argScope) = arg.terms match
-    case List(lambda: Lambda) =>
+  ApplicationQueries.lambdaInitializer(arg) match
+
+    case None => compileExpr(arg, state, functionScope)
+
+    case Some(lambda) =>
       val uniqueName  = s"${param.name}_${state.nextAnonFnId}"
       val stateWithId = state.copy(nextAnonFnId = state.nextAnonFnId + 1)
       val fnName = state.callableTargetAnalysis.lambdas
@@ -111,22 +113,10 @@ private def compileRuntimeBinding(
             isLiteral    = true,
             literalValue = s"{ ptr @$fnName, ptr null }".some
           )
-          functionScope + (param.name -> entry)
-      ((stateWithId, fnName).some, recursiveScope)
-    case _ => (none, functionScope)
+          ScopeEntry.bind(functionScope, param, entry)
 
-  val compileState = preAlloc.map(_._1).getOrElse(state)
-  arg.terms match
-    case List(lambdaLit: Lambda) =>
-      compileLambdaLiteral(lambdaLit, compileState, argScope, preAlloc, param.some)
-        .map { res =>
-          // Non-capturing: value is a constant literal, safe to discard sub-output.
-          // Capturing: call-site IR (malloc/store/insertvalue) defines the fat pointer
-          // register and must be preserved.
-          if res.isLiteral then res.copy(state = res.state.copy(output = state.output))
-          else res
-        }
-    case _ => compileExpr(arg, compileState, argScope)
+      val preAllocated = (stateWithId, fnName).some
+      compileLambdaLiteral(lambda, stateWithId, recursiveScope, preAllocated, param.some)
 
 /** Compiles a native operator application using its template.
   *
@@ -278,11 +268,15 @@ private[emitter] def compileCallableCall(
       for
         llvmType <- getLlvmType(tpe, state)
         typeName <- getNominalTypeName(tpe)
-        result <- getFunctionTemplate(fnRef.resolvedId.flatMap(state.resolvables.lookup)) match
+        binding <- fnRef.resolvedId
+          .flatMap(state.resolvables.lookup)
+          .collect { case bnd: Bnd => bnd }
+          .toRight(CodeGenError(CodeGenReason.MissingCallableBinding, fnRef.some))
+        result <- extractTemplate(binding) match
           case Some(tpl) =>
             compileFunctionWithTemplate(tpl, args, llvmType, typeName, state)
           case None =>
-            compileStandardCall(fnRef, args, llvmType, typeName, state)
+            compileStandardCall(binding, args, llvmType, typeName, state)
       yield result
   }
 
@@ -354,22 +348,18 @@ private[emitter] def compileFunctionWithTemplate(
 
 /** Compiles a standard function call (non-template). */
 private def compileStandardCall(
-  fnRef:        Ref,
+  binding:      Bnd,
   compiledArgs: List[CompiledArg],
   fnReturnType: String,
   typeName:     String,
   state:        CodeGenState
 ): Either[CodeGenError, CompileResult] =
-  val isNative = fnRef.resolvedId.flatMap(state.resolvables.lookup).exists {
-    case bnd: Bnd => isNativeBinding(bnd)
-    case _ => false
-  }
+  val fnName  = getResolvedName(binding, state)
   val rawArgs = compiledArgs.map(arg => (arg.op, arg.llvmType))
   val (stateWithAlias, aliasScopeTag, noaliasTag) =
-    buildCallAliasMetadata(getResolvedName(fnRef, state), compiledArgs, state)
-  val fnName = getResolvedName(fnRef, stateWithAlias)
+    buildCallAliasMetadata(fnName, compiledArgs, state)
 
-  if isNative then
+  if isNativeBinding(binding) then
     mml.mmlclib.codegen.emitter.abis.NativeAbiPlan
       .classify(fnReturnType, rawArgs.map(_._2), stateWithAlias)
       .map { plan =>

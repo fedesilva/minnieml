@@ -35,19 +35,12 @@ class OwnershipAnalyzerTests extends BaseEffFunSuite:
     bindingName: String,
     term:        Term
   ): Boolean =
-    val bindingId = module.members
-      .collectFirst { case b: Bnd if b.name == owner => b }
-      .toList
-      .flatMap(b => TermTraversal.collect(b.value) { case l: Lambda => l.params }.flatten)
-      .find(_.name == bindingName)
-      .flatMap(_.id)
-    assert(bindingId.nonEmpty, s"Missing binding $bindingName in $owner")
-    existsTerm(term) { case d: DestroyClosure =>
-      d.operand.terms.exists {
-        case r: Ref => r.resolvedId == bindingId
-        case _ => false
-      }
-    }
+    val bindingId = resolvedBindingId(module, owner, bindingName)
+    existsTerm(term):
+      case d: DestroyClosure =>
+        d.operand.terms.exists:
+          case r: Ref => r.resolvedId.contains(bindingId)
+          case _ => false
 
   private def topLevelLambdaBody(module: Module, name: String): Expr =
     module.members.collectFirst {
@@ -1049,6 +1042,73 @@ class OwnershipAnalyzerTests extends BaseEffFunSuite:
       assert(!containsFreeString(body), "returned ownership must not be freed in the callee")
       assert(!containsCloneString(module, body), "returning the moved value must not clone it")
     }
+  }
+
+  List("step", "~step").foreach: spelling =>
+    test(s"a nested move cannot retain the environment of recursive $spelling"):
+      val code = s"""
+        fn make(base: Int): Unit -> Int =
+          fn $spelling(n: Int): Unit -> Int =
+            if n == 0 then ~{ base; };
+            else ~{ let next = step (n - 1); next (); };;;
+          step 1;
+        ;
+      """
+      semState(code).map: result =>
+        val id = resolvedBindingId(result.module, "make", "step")
+        val rejected = result.errors.collect:
+          case error: SemanticError.CapturedBorrowedHeapBinding => error.ref.resolvedId
+        assertEquals(rejected, List(Some(id)), result.errors.toString)
+
+  List(("x < 0", "owner", "alias"), ("x > 0", "alias", "owner")).foreach: (predicate, yes, no) =>
+    test(s"module storage rejects a result borrowing an owner freed on its branch ($yes, $no)"):
+      val code = s"""
+        let selected = { x: Int ->
+          let owner = int_to_str x;
+          let alias = if x > 0 then owner; else "static";;
+          if $predicate then $yes; else $no;;
+        } 42;
+      """
+      semState(code).map: result =>
+        val id = resolvedBindingId(result.module, "selected", "owner")
+        val rejected = result.errors.collect:
+          case error: SemanticError.BorrowEscapeViaReturn => error.ref.resolvedId
+        assertEquals(rejected, List(Some(id)), result.errors.toString)
+
+  test("only the static branch destroys the unselected local closure"):
+    val code = """
+      let selected = { x: Int ->
+        let f = ~{ x; };
+        if x > 0 then f; else ~{ 45; };;
+      } 0;
+    """
+    semNotFailed(code).map: module =>
+      val value = module.members.collectFirst:
+        case bnd: Bnd if bnd.name == "selected" => bnd.value
+      val branches = TermTraversal.collect(value.getOrElse(fail("Missing initializer"))):
+        case cond: Cond => cond
+      branches match
+        case List(cond) =>
+          assert(!containsClosureCleanupOf(module, "selected", "f", cond.ifTrue))
+          assert(containsClosureCleanupOf(module, "selected", "f", cond.ifFalse))
+        case _ => fail("Expected one initializer conditional")
+
+  test("a module initializer cannot store a closure borrowing a local, even through an alias"):
+    val code = """
+      let direct = { x: Int -> { x; }; } 42;
+      let aliased = { x: Int -> let f = { x; }; f; } 43;
+    """
+    semState(code).map: result =>
+      val errors = result.errors.collect { case e: SemanticError.BorrowClosureEscapeViaReturn => e }
+      assertEquals(errors.size, 2)
+
+  test("a module initializer may store a move closure or a closure reading a global") {
+    val code = """
+      let global = 42;
+      let readsGlobal = { global; };
+      let moved = { x: Int -> ~{ x; }; } 43;
+    """
+    semNotFailed(code).void
   }
 
   test("borrow-capturing lambda returned directly is rejected") {

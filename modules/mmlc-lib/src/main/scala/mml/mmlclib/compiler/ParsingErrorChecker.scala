@@ -119,10 +119,7 @@ object ParsingErrorChecker:
     case error: ParseTypeError => stampTypeError(error).widen
 
     case function: TypeFn =>
-      for
-        params <- function.paramTypes.traverse(stampType)
-        result <- stampType(function.returnType)
-      yield function.copy(paramTypes = params, returnType = result)
+      TypeTraversal.traverseFunction[Stamping](function)(stampType).widen
 
     case application: TypeApplication =>
       for
@@ -169,9 +166,10 @@ object ParsingErrorChecker:
       .map(fields => struct.copy(fields = fields))
 
   private def stampParam(param: FnParam): Stamping[FnParam] =
-    stampTypes(param).map(types =>
-      param.copy(typeAsc = types.ascription, typeSpec = types.computed)
-    )
+    for
+      marker <- param.markerError.traverse(stampTypeError)
+      types <- stampTypes(param)
+    yield param.copy(typeAsc = types.ascription, typeSpec = types.computed, markerError = marker)
 
   private def stampExpr(expr: Expr): Stamping[Expr] =
     for

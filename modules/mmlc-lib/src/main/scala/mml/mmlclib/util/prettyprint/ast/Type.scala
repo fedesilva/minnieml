@@ -179,8 +179,8 @@ private def formatTypeFnInline(
   showTypes:       Boolean
 ): String =
   val paramsStr =
-    typeFn.paramTypes
-      .map(formatArrowParamType(_, showSourceSpans, showTypes))
+    typeFn.parameters
+      .map(p => p.evaluation.prefix + formatArrowParamType(p.tpe, showSourceSpans, showTypes))
       .toList
       .mkString(" -> ")
   val returnStr = formatArrowReturnType(typeFn.returnType, showSourceSpans, showTypes)

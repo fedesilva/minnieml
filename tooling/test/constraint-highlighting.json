@@ -252,5 +252,13 @@
         false
       ]
     }
+  },
+  {
+    "text": "fn test(=> value: 'T, f: => 'T -> Bool): Bool where 'T: Read = f value;;",
+    "words": {
+      "where": [
+        true
+      ]
+    }
   }
 ]

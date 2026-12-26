@@ -61,9 +61,13 @@ final case class CallableValues private (
         val remaining = backEdges - id
         copy(unknown = unknown || (known.isEmpty && remaining.isEmpty), backEdges = remaining)
 
-    /** An unresolved alternative cannot inherit a contract from the known subset. */
+    /** Without a known target there is no inferred parameter contract to compare. Nullary targets
+      * accept only erased Unit. Otherwise the targets must be complete and agree on which
+      * parameters consume their arguments. Result ownership is checked independently.
+      */
     def hasConsistentParameterOwnership: Boolean =
-      known.isEmpty || (complete && known.map(_.parameterOwnership).distinct.size <= 1)
+      known.forall(_.lambda.params.isEmpty) ||
+        (complete && known.map(_.parameterOwnership).distinct.size <= 1)
 
   private val unknownOrigins = OriginResult(Nil, unknown = true)
 

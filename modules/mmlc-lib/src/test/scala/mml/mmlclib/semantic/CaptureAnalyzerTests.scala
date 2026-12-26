@@ -61,6 +61,40 @@ class CaptureAnalyzerTests extends BaseEffFunSuite:
       .flatten
       .getOrElse(fail(s"Expected param id for '$fnName.$paramName'"))
 
+  private def nullaryClosure(module: Module): Lambda =
+    collectUserLambdas(module).filter(_.params.isEmpty) match
+      case List(lambda) => lambda
+      case other => fail(s"Expected one nullary closure, found ${other.size}")
+
+  test("a module initializer closure captures its immediate parameter"):
+    val code = """
+      fn force(f: Unit -> Bool): Bool = f ();;
+      let result = { x: Bool -> force { x; }; } true;
+    """
+    semNotFailed(code).map: module =>
+      val lambda = nullaryClosure(module)
+      assertEquals(captureResolvedIds(lambda), Set(resolvedBindingId(module, "result", "x")))
+
+  test("a module initializer closure reads a global without capturing it"):
+    val code = """
+      fn force(f: Unit -> Bool): Bool = f ();;
+      let x = true;
+      let result = force { x; };
+    """
+    semNotFailed(code).map: module =>
+      val lambda = nullaryClosure(module)
+      assertEquals(lambda.captures, Nil)
+
+  test("a closure passed after a shadowing argument captures the caller's parameter"):
+    val code = """
+      fn run(x: Bool): Bool =
+        { x: Bool, f: (Unit -> Bool) -> f (); } true { x; };
+      ;
+    """
+    semNotFailed(code).map: module =>
+      val lambda = nullaryClosure(module)
+      assertEquals(captureResolvedIds(lambda), Set(fnParamId(module, "run", "x")))
+
   test("simple capture of a let-binding") {
     val code =
       """

@@ -52,9 +52,10 @@ object SemanticStage:
       |> instantiateAndLower
 
   private def instantiateAndLower(state: CompilerState): CompilerState =
-    val concrete = CompilerState.timePhase("semantic", "fn-monomorphizer")(
+    val specialized = CompilerState.timePhase("semantic", "fn-monomorphizer")(
       FnMonomorphizer.rewriteModule
     )(state)
+    val concrete = specialized.copy(checkedModule = Some(specialized.module))
     if concrete.hasErrors && GenericSyntax.exists(concrete.module) then
       concrete.withCanEmitCode(false)
     else lowerConcrete(concrete)
@@ -71,6 +72,7 @@ object SemanticStage:
   /** Lowers concrete callables and validates their ownership and destruction. */
   private def lowerMembers(state: CompilerState): CompilerState =
     state
+      |> CompilerState.timePhase("semantic", "by-name")(indexed(ByNameElaborator.rewriteModule))
       |> indexed(CaptureAnalyzer.rewriteModule)
       |> CompilerState.timePhase("semantic", "pap-elaborator")(
         PartialApplicationElaborator.rewriteModule

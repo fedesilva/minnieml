@@ -36,7 +36,9 @@ private def prepareOwnershipBinding(
     val extended = ownershipResultScope(binding.valueParam, binding.witnessParam, result, scope)
     OwnershipBinding(result.state, extended, result.exitBlock)
 
-/** Identity keys keep saved witnesses available when an inner binding reuses their source name. */
+/** Extends the scope with the value and its ownership witness under their respective IDs.
+  * Parameters without IDs are omitted. Shadowing preserves the saved witness.
+  */
 private[emitter] def ownershipResultScope(
   valueParam:   FnParam,
   witnessParam: FnParam,
@@ -46,9 +48,11 @@ private[emitter] def ownershipResultScope(
   List(valueParam -> result.value, witnessParam -> result.owns).foldLeft(scope):
     case (current, (param, value)) =>
       val entry = ScopeEntry.fromResult(value)
-      current.updated(param.name, entry) ++ param.id.map(_ -> entry)
+      ScopeEntry.bind(current, param, entry)
 
-/** Only ownership-result leaves may finish this mode; ordinary values cannot invent a witness. */
+/** Compile a scoped result and its cleanup witness together. Every path must end in YieldOwnership
+  * so the witness describes the value on that path.
+  */
 private[emitter] def compileOwnershipResult(
   expr:  Expr,
   state: CodeGenState,
@@ -79,7 +83,7 @@ private[emitter] def compileOwnershipResult(
             body <- compileOwnershipResult(
               lambda.body,
               argument.state,
-              scope.updated(param.name, argument.entry)
+              ScopeEntry.bind(scope, param, argument.entry)
             )
           yield body.copy(owns =
             body.owns.copy(exitBlock = body.exitBlock.orElse(argument.exitBlock))

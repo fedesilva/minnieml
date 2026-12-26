@@ -140,6 +140,8 @@ def codeGenMessage(reason: CodeGenReason): String = reason match
     "Parameter register count does not match runtime parameter count"
   case CodeGenReason.MissingParameterType(param) =>
     s"Missing type information for parameter '${param.name}'"
+  case CodeGenReason.UnloweredByName =>
+    "Cannot emit a by-name parameter before its argument has been lowered to a function"
   case CodeGenReason.ParameterTypeCount =>
     "Source parameter count does not match lowered parameter types"
   case CodeGenReason.RecursiveLayout(typ) =>

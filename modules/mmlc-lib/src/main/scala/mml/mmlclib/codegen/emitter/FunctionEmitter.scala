@@ -153,7 +153,7 @@ def emitCaptureLoads(
         case CaptureStorage.UnitValue =>
           ScopeEntry(0, "Unit", isLiteral = true, literalValue = "undef".some).some
         case _ => none
-      entry.toList.flatMap(value => (ref.name :: ref.resolvedId.toList).map(_ -> value))
+      ref.resolvedId.zip(entry)
     }
     .toMap
   captureTypes.zipWithIndex.foldLeft((bodyState, staticScope)) {
@@ -179,7 +179,7 @@ def emitCaptureLoads(
             ScopeEntry.KnownCallable(id, targetId, s"%$loadReg")
           )
         case _ => ScopeEntry(loadReg, mmlType)
-      (newState, scope ++ (ref.name :: ref.resolvedId.toList).map(_ -> entry))
+      (newState, scope ++ ref.resolvedId.map(_ -> entry))
   }
 
 /** Places hoisted allocations in the entry block before the body. In a loopified function this
@@ -312,7 +312,7 @@ private def compileStructConstructor(
             val fieldsStateE = fieldsWithParams.foldLeft(stateWithAlloc.asRight[CodeGenError]) {
               case (stateE, ((field, param), fieldIndex)) =>
                 stateE.flatMap { currentState =>
-                  functionScope.get(param.name) match
+                  param.id.flatMap(functionScope.get) match
                     case None =>
                       Left(
                         CodeGenError(CodeGenReason.MissingConstructorParameter(param), Some(param))
@@ -387,7 +387,7 @@ private[emitter] case class BoundStatement(
   witness: Option[FnParam] = None
 ):
 
-  def bindingName: Option[String] = binding.map(_.name)
+  def bindingId: Option[String] = binding.flatMap(_.id)
 
 /** Recursive tree representing the body of a tail-recursive function for loopification.
   *
@@ -423,6 +423,9 @@ private[emitter] enum TailRecEntryAbi derives CanEqual:
   case PlainDirect
   case ClosureEntry
 
+/** Checks that borrowing closures cannot outlive the loop iteration that fills their storage. Each
+  * active ID denotes a closure binding or one of its local aliases.
+  */
 private[emitter] def validateLoopifiedBorrowClosures(
   body: TailRecBody
 ): Either[CodeGenError, Unit] =
@@ -461,36 +464,44 @@ private def validateBorrowClosureStatements(
     activeE.flatMap(validateBorrowClosureStatement(stmt, _))
   }
 
+private def isActiveBorrow(ref: Ref, activeClosures: Set[String]): Boolean =
+  ref.resolvedId.exists(activeClosures.contains)
+
+/** Tracks loop-local borrow closures and aliases by ID so shadowing preserves earlier bindings.
+  * Rejects unbound closures, nested captures of active closures and uses that let them escape.
+  */
 private def validateBorrowClosureStatement(
   statement:      BoundStatement,
   activeClosures: Set[String]
 ): Either[CodeGenError, Set[String]] =
   borrowClosureBinding(statement.expr) match
+
     case Some(lambda) =>
-      statement.bindingName match
-        case Some(bindingName) =>
+      statement.bindingId match
+        case Some(id) =>
           rejectBorrowClosureCaptureOfLoopLocal(lambda, activeClosures)
-            .map(_ => activeClosures + bindingName)
+            .map(_ => activeClosures + id)
         case None =>
           CodeGenError(CodeGenReason.UnboundLoopBorrowClosure, lambda.some).asLeft
+
     case None =>
-      statement.bindingName match
-        case Some(bindingName) =>
-          aliasSource(statement.expr, activeClosures) match
-            case Some(_) => Right(activeClosures + bindingName)
-            case None =>
-              validateExprAgainstBorrowClosures(statement.expr, activeClosures)
-                .map(_ => activeClosures - bindingName)
+      val alias = statement.bindingId.filter: _ =>
+        unwrapSingleTerm(statement.expr).exists:
+          case ref: Ref => isActiveBorrow(ref, activeClosures)
+          case _ => false
+
+      alias match
+        case Some(id) => (activeClosures + id).asRight
         case None =>
-          validateExprAgainstBorrowClosures(statement.expr, activeClosures)
-            .map(_ => activeClosures)
+          validateExprAgainstBorrowClosures(statement.expr, activeClosures).as(activeClosures)
 
 private def rejectBorrowClosureCaptureOfLoopLocal(
   lambda:         Lambda,
   activeClosures: Set[String]
 ): Either[CodeGenError, Unit] =
-  activeBorrowRef(lambda.body, activeClosures, lambdaScopedNames(lambda))
-    .orElse(lambda.captures.iterator.map(_.ref).find(ref => activeClosures.contains(ref.name)))
+  val captured = lambda.captures.iterator.map(_.ref)
+  activeBorrowRef(lambda.body, activeClosures)
+    .orElse(captured.find(isActiveBorrow(_, activeClosures)))
     .map { ref =>
       CodeGenError(CodeGenReason.NestedLoopBorrowClosure, ref.some).asLeft
     }
@@ -498,129 +509,119 @@ private def rejectBorrowClosureCaptureOfLoopLocal(
 
 private def validateExprAgainstBorrowClosures(
   expr:           Expr,
-  activeClosures: Set[String],
-  shadowedNames:  Set[String] = Set.empty
+  activeClosures: Set[String]
 ): Either[CodeGenError, Unit] =
   expr.terms.foldLeft(Right(()): Either[CodeGenError, Unit]) { (acc, term) =>
-    acc.flatMap(_ => validateTermAgainstBorrowClosures(term, activeClosures, shadowedNames))
+    acc.flatMap(_ => validateTermAgainstBorrowClosures(term, activeClosures))
   }
 
 private def validateTermAgainstBorrowClosures(
   term:           Term,
-  activeClosures: Set[String],
-  shadowedNames:  Set[String]
+  activeClosures: Set[String]
 ): Either[CodeGenError, Unit] =
   term match
 
     case binding: BindOwnership =>
       for
-        _ <- validateExprAgainstBorrowClosures(binding.initializer, activeClosures, shadowedNames)
-        _ <- validateExprAgainstBorrowClosures(
-          binding.body,
-          activeClosures,
-          shadowedNames + binding.valueParam.name + binding.witnessParam.name
-        )
+        _ <- validateExprAgainstBorrowClosures(binding.initializer, activeClosures)
+        _ <- validateExprAgainstBorrowClosures(binding.body, activeClosures)
       yield ()
 
     case result: YieldOwnership =>
       for
-        _ <- validateExprAgainstBorrowClosures(result.value, activeClosures, shadowedNames)
-        _ <- validateExprAgainstBorrowClosures(result.owns, activeClosures, shadowedNames)
+        _ <- validateExprAgainstBorrowClosures(result.value, activeClosures)
+        _ <- validateExprAgainstBorrowClosures(result.owns, activeClosures)
       yield ()
 
     case app: App =>
       collectAppArgs(app) match
         case Some((ref, args)) =>
           val directBorrowCall =
-            activeClosures.contains(ref.name) && !shadowedNames.contains(ref.name)
+            isActiveBorrow(ref, activeClosures)
           for
             _ <-
               if directBorrowCall then ().asRight[CodeGenError]
-              else validateCalleeAgainstBorrowClosures(ref, activeClosures, shadowedNames)
+              else validateCalleeAgainstBorrowClosures(ref, activeClosures)
             _ <- args.traverse_ { arg =>
               // Ownership analysis prevents callee escape; the borrow ends before env reuse.
               unwrapSingleTerm(arg) match
-                case Some(value: Ref)
-                    if activeClosures.contains(value.name) &&
-                      !shadowedNames.contains(value.name) =>
+                case Some(value: Ref) if isActiveBorrow(value, activeClosures) =>
                   ().asRight
+
+                // An inline argument has the same synchronous lifetime as a named borrow.
+                // TailRecCall arguments bypass this case and still cannot retain loop storage.
+                case Some(lambda: Lambda) if isBorrowingClosure(lambda) =>
+                  validateExprAgainstBorrowClosures(lambda.body, activeClosures)
+
                 case _ =>
-                  validateExprAgainstBorrowClosures(arg, activeClosures, shadowedNames)
+                  validateExprAgainstBorrowClosures(arg, activeClosures)
             }
           yield ()
         case _ =>
           for
-            _ <- validateCalleeAgainstBorrowClosures(app.fn, activeClosures, shadowedNames)
-            _ <- validateExprAgainstBorrowClosures(app.arg, activeClosures, shadowedNames)
+            _ <- validateCalleeAgainstBorrowClosures(app.fn, activeClosures)
+            _ <- validateExprAgainstBorrowClosures(app.arg, activeClosures)
           yield ()
-    case ref: Ref if activeClosures.contains(ref.name) && !shadowedNames.contains(ref.name) =>
+
+    case ref: Ref if isActiveBorrow(ref, activeClosures) =>
       CodeGenError(CodeGenReason.EscapingLoopBorrowClosure, ref.some).asLeft
+
     case ref: Ref =>
       ref.qualifier match
         case Some(qualifier) =>
-          validateTermAgainstBorrowClosures(qualifier, activeClosures, shadowedNames)
+          validateTermAgainstBorrowClosures(qualifier, activeClosures)
         case None => Right(())
-    case lambda: Lambda if lambda.captures.nonEmpty && !lambda.isMove =>
+
+    case lambda: Lambda if isBorrowingClosure(lambda) =>
       CodeGenError(CodeGenReason.NonLocalLoopBorrowClosure, lambda.some).asLeft
+
     case lambda: Lambda =>
-      validateExprAgainstBorrowClosures(
-        lambda.body,
-        activeClosures,
-        shadowedNames ++ lambdaScopedNames(lambda)
-      )
+      validateExprAgainstBorrowClosures(lambda.body, activeClosures)
+
     case group: TermGroup =>
-      validateExprAgainstBorrowClosures(group.inner, activeClosures, shadowedNames)
+      validateExprAgainstBorrowClosures(group.inner, activeClosures)
+
     case cond: Cond =>
       for
-        _ <- validateExprAgainstBorrowClosures(cond.cond, activeClosures, shadowedNames)
-        _ <- validateExprAgainstBorrowClosures(cond.ifTrue, activeClosures, shadowedNames)
-        _ <- validateExprAgainstBorrowClosures(cond.ifFalse, activeClosures, shadowedNames)
+        _ <- validateExprAgainstBorrowClosures(cond.cond, activeClosures)
+        _ <- validateExprAgainstBorrowClosures(cond.ifTrue, activeClosures)
+        _ <- validateExprAgainstBorrowClosures(cond.ifFalse, activeClosures)
       yield ()
+
     case tuple: Tuple =>
       tuple.elements.toList.foldLeft(Right(()): Either[CodeGenError, Unit]) { (acc, elem) =>
-        acc.flatMap(_ => validateExprAgainstBorrowClosures(elem, activeClosures, shadowedNames))
+        acc.flatMap(_ => validateExprAgainstBorrowClosures(elem, activeClosures))
       }
+
     case expr: Expr =>
-      validateExprAgainstBorrowClosures(expr, activeClosures, shadowedNames)
+      validateExprAgainstBorrowClosures(expr, activeClosures)
+
     case _ =>
       Right(())
 
 private def validateCalleeAgainstBorrowClosures(
   callee:         Callee,
-  activeClosures: Set[String],
-  shadowedNames:  Set[String]
+  activeClosures: Set[String]
 ): Either[CodeGenError, Unit] =
   callee match
-    case ref: Ref if activeClosures.contains(ref.name) && !shadowedNames.contains(ref.name) =>
+    case ref: Ref if isActiveBorrow(ref, activeClosures) =>
       CodeGenError(CodeGenReason.ForwardedLoopBorrowClosure, ref.some).asLeft
     case ref: Ref =>
       ref.qualifier match
         case Some(qualifier) =>
-          validateTermAgainstBorrowClosures(qualifier, activeClosures, shadowedNames)
+          validateTermAgainstBorrowClosures(qualifier, activeClosures)
         case None => Right(())
     case app: App =>
-      validateTermAgainstBorrowClosures(app, activeClosures, shadowedNames)
+      validateTermAgainstBorrowClosures(app, activeClosures)
     case lambda: Lambda =>
-      validateExprAgainstBorrowClosures(
-        lambda.body,
-        activeClosures,
-        shadowedNames ++ lambdaScopedNames(lambda)
-      )
+      validateExprAgainstBorrowClosures(lambda.body, activeClosures)
 
-private def lambdaScopedNames(lambda: Lambda): Set[String] =
-  lambda.params.iterator.map(_.name).toSet
+private def isBorrowingClosure(lambda: Lambda): Boolean =
+  lambda.captures.nonEmpty && !lambda.isMove
 
 private def borrowClosureBinding(expr: Expr): Option[Lambda] =
   unwrapSingleTerm(expr).collect {
-    case lambda: Lambda if lambda.captures.nonEmpty && !lambda.isMove => lambda
-  }
-
-private def aliasSource(
-  expr:           Expr,
-  activeClosures: Set[String]
-): Option[String] =
-  unwrapSingleTerm(expr).collect {
-    case ref: Ref if activeClosures.contains(ref.name) => ref.name
+    case lambda: Lambda if isBorrowingClosure(lambda) => lambda
   }
 
 private def unwrapSingleTerm(expr: Expr): Option[Term] =
@@ -631,58 +632,17 @@ private def unwrapSingleTerm(expr: Expr): Option[Term] =
     case List(term) => term.some
     case _ => None
 
-private def activeBorrowRef(
-  expr:           Expr,
-  activeClosures: Set[String],
-  shadowedNames:  Set[String] = Set.empty
-): Option[Ref] =
-  expr.terms.iterator.collectFirst(
-    Function.unlift(term => activeBorrowRef(term, activeClosures, shadowedNames))
-  )
-
-private def activeBorrowRef(
-  term:           Term,
-  activeClosures: Set[String],
-  shadowedNames:  Set[String]
-): Option[Ref] =
+/** Finds the first use of a loop-local borrowing closure, including uses in nested bodies. */
+private def activeBorrowRef(term: Term, activeClosures: Set[String]): Option[Ref] =
   term match
-
-    case binding: BindOwnership =>
-      activeBorrowRef(binding.initializer, activeClosures, shadowedNames)
-        .orElse(
-          activeBorrowRef(
-            binding.body,
-            activeClosures,
-            shadowedNames + binding.valueParam.name + binding.witnessParam.name
-          )
-        )
-
-    case result: YieldOwnership =>
-      activeBorrowRef(result.value, activeClosures, shadowedNames)
-        .orElse(activeBorrowRef(result.owns, activeClosures, shadowedNames))
-
-    case ref: Ref if activeClosures.contains(ref.name) && !shadowedNames.contains(ref.name) =>
-      ref.some
-    case ref: Ref => ref.qualifier.flatMap(activeBorrowRef(_, activeClosures, shadowedNames))
-    case app: App =>
-      activeBorrowRef(app.fn, activeClosures, shadowedNames)
-        .orElse(activeBorrowRef(app.arg, activeClosures, shadowedNames))
-    case lambda: Lambda =>
-      activeBorrowRef(lambda.body, activeClosures, shadowedNames ++ lambdaScopedNames(lambda))
-    case group: TermGroup =>
-      activeBorrowRef(group.inner, activeClosures, shadowedNames)
-    case cond: Cond =>
-      activeBorrowRef(cond.cond, activeClosures, shadowedNames)
-        .orElse(activeBorrowRef(cond.ifTrue, activeClosures, shadowedNames))
-        .orElse(activeBorrowRef(cond.ifFalse, activeClosures, shadowedNames))
-    case tuple: Tuple =>
-      tuple.elements.iterator.collectFirst(
-        Function.unlift(elem => activeBorrowRef(elem, activeClosures, shadowedNames))
-      )
-    case expr: Expr =>
-      activeBorrowRef(expr, activeClosures, shadowedNames)
+    case ref: Ref if isActiveBorrow(ref, activeClosures) => ref.some
     case _ =>
-      None
+      TermTraversal
+        .children(term)
+        .iterator
+        .collectFirst(
+          Function.unlift(child => activeBorrowRef(child, activeClosures))
+        )
 
 private[emitter] def compileTailRecursiveLambda(
   lambda:       Lambda,
@@ -762,18 +722,21 @@ private[emitter] def compileTailRecursiveLambda(
         case TailRecEntryAbi.ClosureEntry =>
           emitRecursiveSelfClosure(emittedName, envParamIdx, stateAfterPhi, bindingParam)
         case TailRecEntryAbi.PlainDirect =>
-          val selfScope = bindingParam.map { param =>
-            val entry = param.id.flatMap(state.localCallableTargets.get) match
-              case Some(target) => ScopeEntry.Callable(target.bindingId, target)
-              case None =>
-                ScopeEntry(
-                  0,
-                  "Function",
-                  isLiteral    = true,
-                  literalValue = s"{ ptr @${emittedName}__closure_entry, ptr null }".some
-                )
-            param.name -> entry
-          }.toMap
+          val selfScope = bindingParam
+            .flatMap(_.id)
+            .map { id =>
+              val entry = state.localCallableTargets.get(id) match
+                case Some(target) => ScopeEntry.Callable(target.bindingId, target)
+                case None =>
+                  ScopeEntry(
+                    0,
+                    "Function",
+                    isLiteral    = true,
+                    literalValue = s"{ ptr @${emittedName}__closure_entry, ptr null }".some
+                  )
+              id -> entry
+            }
+            .toMap
           (stateAfterPhi, selfScope)
       (stateWithSelf, selfScope) = selfBinding
       bodyScope                  = paramScope ++ captureScope ++ selfScope
@@ -946,7 +909,7 @@ private def compileBoundStatements(
             res =>
               (
                 res.state,
-                currentScope + (param.name -> res.entry),
+                ScopeEntry.bind(currentScope, param, res.entry),
                 res.exitBlock.orElse(prevExitBlock)
               )
           }
@@ -1110,8 +1073,4 @@ private def isUnitExpr(expr: Expr): Boolean =
     case _ => false
 
 private def isSelfRef(ref: Ref, binding: Resolvable): Boolean =
-  if ref.qualifier.isDefined then false
-  else
-    ref.resolvedId match
-      case Some(id) => binding.id.contains(id)
-      case None => ref.name == binding.name
+  ref.qualifier.isEmpty && ref.resolvedId.exists(binding.id.contains)

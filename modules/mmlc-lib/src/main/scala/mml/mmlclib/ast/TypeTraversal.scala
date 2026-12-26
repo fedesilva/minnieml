@@ -39,9 +39,9 @@ object TypeTraversal:
     * preserving the enclosing function's source and metadata.
     */
   def traverseFunction[F[_]: Applicative](function: TypeFn)(f: Type => F[Type]): F[TypeFn] =
-    (function.paramTypes.traverse(f), f(function.returnType)).mapN { (params, result) =>
-      function.copy(paramTypes = params, returnType = result)
-    }
+    val inputs = function.parameters.traverse(p => f(p.tpe).map(tpe => p.copy(tpe = tpe)))
+    (inputs, f(function.returnType)).mapN: (params, result) =>
+      function.copy(parameters = params, returnType = result)
 
   /** Transform direct children with an effect, retaining their order and the enclosing metadata. */
   def traverseChildren[F[_]: Applicative](tpe: Type)(f: Type => F[Type]): F[Type] = tpe match

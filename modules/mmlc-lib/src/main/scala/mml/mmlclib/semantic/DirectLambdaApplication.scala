@@ -1,6 +1,5 @@
 package mml.mmlclib.semantic
 
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 
@@ -20,9 +19,7 @@ object DirectLambdaApplication:
       case Nil => lambda
       case _ if remainingParams.nonEmpty =>
         val remainingType = lambda.typeSpec.collect { case function: TypeFn =>
-          NonEmptyList
-            .fromList(function.paramTypes.toList.drop(args.length))
-            .map(params => function.copy(paramTypes = params))
+          function.residual(args.length)
         }.flatten
         val residualLambda = lambda.copy(
           params   = remainingParams,
@@ -45,7 +42,7 @@ object DirectLambdaApplication:
         val signature = for
           input <- lastParam.typeSpec.orElse(lastParam.typeAsc)
           output <- lambda.body.typeSpec
-        yield TypeFn(lambda.source, NonEmptyList.one(input), output)
+        yield TypeFn.unary(lambda.source, lastParam, input, output)
         val bodyLambda = lambda.copy(
           params   = List(lastParam),
           captures = Nil,

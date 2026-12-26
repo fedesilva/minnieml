@@ -122,8 +122,8 @@ op %(a: Int, b: Int): Int 80 left = @metal:tpl["srem %type %operand1, %operand2"
 op <<(a: Int, b: Int): Int 55 left = @metal:tpl["shl %type %operand1, %operand2"];;
 op >>(a: Int, b: Int): Int 55 left = @metal:tpl["ashr %type %operand1, %operand2"];;
 op +(a: Int): Int 95 right = @metal:tpl["add %type 0, %operand"];;
-op and(a: Bool, b: Bool): Bool 40 left = @metal:tpl["and %type %operand1, %operand2"];;
-op or(a: Bool, b: Bool): Bool 30 left = @metal:tpl["or %type %operand1, %operand2"];;
+op and(a: Bool, => b: Bool): Bool 40 left = if a then b; else false;;;
+op or(a: Bool, => b: Bool): Bool 30 left = if a then true; else b;;;
 op not(a: Bool): Bool 95 right = @metal:tpl["xor %type 1, %operand"];;
 
 // String converter protocols

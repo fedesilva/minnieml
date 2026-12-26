@@ -122,6 +122,34 @@ class GenericTypeArgumentResolutionTests extends BaseEffFunSuite:
         assertEquals(variables.map(_.resolvedId).distinct.size, 1)
       }
 
+  List("=> Bool" -> Evaluation.ByName, "Bool" -> Evaluation.Eager).foreach: (input, mode) =>
+    test(s"explicit type selection resolves the input mode of ($input -> Bool)"):
+      resolve(s"fn identity(x: 'T): 'T = x;; let result = identity ($input -> Bool);")
+        .map: state =>
+          assertEquals(state.errors, Vector.empty)
+          val uses = references(state, fixtureBindingId(state, "identity"))
+          assertEquals(uses.size, 1)
+          val arguments = uses.head.explicitTypeArgs.toList.flatten
+          val functions = arguments.flatMap(TypeTraversal.collect(_) { case fn: TypeFn => fn })
+          assertEquals(functions.map(_.parameters.toList.map(_.evaluation)), List(List(mode)))
+          val refs = arguments.flatMap(TypeTraversal.collect(_) { case ref: TypeRef => ref })
+          val bool = typeReference("Bool", state.module.resolvables).resolvedId
+          assert(bool.isDefined)
+          assertEquals(refs.map(_.resolvedId), List(bool, bool))
+
+  test("explicit type selection leaves a grouped prefix operation in value position"):
+    val code = """
+      struct Box { n: Int };
+      op => (f: Int -> Box): Int = 0;;
+      fn choose(x: Int): 'T = ???;;
+      let result = choose (Int -> Int) (=> Box);
+    """
+    resolve(code).map: state =>
+      assertEquals(state.errors, Vector.empty)
+      val uses = references(state, fixtureBindingId(state, "choose"))
+      assertEquals(uses.map(_.explicitTypeArgs.toList.flatten.size), List(1))
+      assertEquals(constructorReferences(state, "Box").size, 1)
+
   test("ordinary constructor arguments are unchanged"):
     resolve(
       "struct Person { age: Int }; fn apply(f: Int -> Person): Person = f 1;; " +

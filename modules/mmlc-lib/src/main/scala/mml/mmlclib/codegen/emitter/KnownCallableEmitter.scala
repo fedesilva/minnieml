@@ -24,7 +24,7 @@ object KnownCallableEntry:
       val symbol =
         definition.binding.fold(state.mangleName(s"${definition.name}_${definition.ordinal}")) {
           binding =>
-            getResolvedName(Ref(binding.source, binding.name, resolvedId = binding.id), state)
+            getResolvedName(binding, state)
         }
       val entry =
         if !plain && definition.lambda.captures.isEmpty && definition.lambda.meta.exists(
@@ -80,7 +80,7 @@ private[emitter] def compileKnownEnvironment(
   state:    CodeGenState,
   scope:    Map[String, ScopeEntry]
 ): Either[CodeGenError, CompileResult] =
-  scope.get(ref.name) match
+  ref.resolvedId.flatMap(scope.get) match
     case Some(ScopeEntry.KnownCallable(id, known, environment))
         if ref.qualifier.isEmpty && ref.resolvedId.contains(id) && known == targetId =>
       CompileResult(0, state, true, "RawPtr", literalValue = environment.some).asRight

@@ -51,12 +51,62 @@ case class TypeApplication(
   args:   List[Type]
 ) extends Type
 
-/** The type of a Fn `String -> Int` */
+/** A function signature input pairs its value type with its evaluation mode. */
+case class ParameterType(tpe: Type, evaluation: Evaluation = Evaluation.Eager)
+
+/** A callable signature pairs each input with its evaluation mode. Only inputs carry a mode. */
 case class TypeFn(
   source:     SourceOrigin,
-  paramTypes: NonEmptyList[Type],
+  parameters: NonEmptyList[ParameterType],
   returnType: Type
-) extends Type
+) extends Type:
+
+  /** Projects the input value types in declaration order, omitting evaluation modes. */
+  val paramTypes: NonEmptyList[Type] = parameters.map(_.tpe)
+
+  /** Equal arity and evaluation mode at each position, independent of the input types. */
+  def sameInputModes(other: TypeFn): Boolean =
+    parameters.toList.map(_.evaluation) == other.parameters.toList.map(_.evaluation)
+
+  /** The unsupplied inputs, with their original modes. Full application leaves no signature. */
+  def residual(supplied: Int): Option[TypeFn] =
+    NonEmptyList.fromList(parameters.toList.drop(supplied)).map(rest => copy(parameters = rest))
+
+object TypeFn:
+
+  /** Constructs a signature whose inputs are all eager. */
+  @scala.annotation.targetName("eager")
+  def apply(source: SourceOrigin, paramTypes: NonEmptyList[Type], returnType: Type): TypeFn =
+    TypeFn(source, paramTypes.map(ParameterType(_)), returnType)
+
+  /** A single-parameter signature preserves the declaration's mode even without an annotation. */
+  def unary(source: SourceOrigin, param: FnParam, input: Type, result: Type): TypeFn =
+    TypeFn(source, NonEmptyList.one(ParameterType(input, param.evaluation)), result)
+
+  /** Builds a signature with the supplied input modes. An empty list becomes one eager Unit. */
+  def fromInputs(
+    source: SourceOrigin,
+    inputs: List[ParameterType],
+    result: Type,
+    unit:   => Type
+  ): TypeFn =
+    val parameters = NonEmptyList.fromList(inputs).getOrElse(NonEmptyList.one(ParameterType(unit)))
+    TypeFn(source, parameters, result)
+
+  /** Builds a signature from the chosen input types, failing if any are missing. Nullary functions
+    * take one implicit eager Unit.
+    */
+  def fromParams(
+    source: SourceOrigin,
+    params: List[FnParam],
+    result: Type,
+    unit:   => Type
+  )(inputType: FnParam => Option[Type]): Option[TypeFn] =
+    import cats.syntax.all.*
+    params
+      .traverse(p => inputType(p).map(ParameterType(_, p.evaluation)))
+      .map: inputs =>
+        fromInputs(source, inputs, result, unit)
 
 /** A tuple type: `(1, "uno") : (Int, String)` */
 case class TypeTuple(

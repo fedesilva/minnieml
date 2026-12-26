@@ -1,6 +1,5 @@
 package mml.mmlclib.semantic
 
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{DeclarationQueries, TypeFailureQueries}
@@ -376,8 +375,8 @@ object ProtocolChecker:
       )
       .map(types => InstanceSignature(signature, types, instantiate(signature.returnType)))
 
-  /** Compares written types, consuming-parameter markers, and explicit operator attributes with the
-    * required signature. Omitted type annotations and operator attributes inherit its requirements.
+  /** Checks an instance member against its signature. Omitted types and operator attributes inherit
+    * the requirements. Ownership and evaluation markers must match explicitly.
     */
   private def instanceMemberErrors(
     member:   ProtocolInstanceMember,
@@ -393,9 +392,14 @@ object ProtocolChecker:
       case (actual, required) if actual.consuming != required.consuming =>
         ProtocolError.OwnershipMismatch(actual, required.consuming)
     }
+    val modeErrors = lambda.params
+      .zip(expected.signature.params)
+      .collect:
+        case (actual, required) if actual.evaluation != required.evaluation =>
+          ProtocolError.EvaluationMismatch(actual, required.evaluation)
     val returnErrors = (binding.typeAsc.toList ++ lambda.typeAsc).distinct
       .flatMap(typeErrors(binding, _, expected.returnType, index))
-    parameterErrors ++ ownershipErrors ++ returnErrors ++
+    parameterErrors ++ ownershipErrors ++ modeErrors ++ returnErrors ++
       metadataErrors(member, expected.signature.meta)
 
   /** Gives an implementation its private name and signature types while preserving binding and
@@ -408,16 +412,20 @@ object ProtocolChecker:
     expected: InstanceSignature,
     ordinal:  Int
   ): Bnd =
-    val params = lambda.params.zip(expected.paramTypes).map { (param, required) =>
-      param.copy(typeAsc = param.typeAsc.orElse(required.some), typeSpec = required.some)
-    }
-    val callableParams = NonEmptyList
-      .fromList(expected.paramTypes)
-      .getOrElse(
-        NonEmptyList.one(TypeRef(binding.source, "Unit", unitTypeId))
-      )
-    val callable = TypeFn(binding.source, callableParams, expected.returnType)
-    val name     = s"__instance_${ordinal}_${expected.signature.meta.mangledName}"
+    val (params, inputs) = lambda.params
+      .zip(expected.paramTypes)
+      .map: (param, required) =>
+        val typed =
+          param.copy(typeAsc = param.typeAsc.orElse(required.some), typeSpec = required.some)
+        typed -> ParameterType(required, typed.evaluation)
+      .unzip
+    val callable = TypeFn.fromInputs(
+      binding.source,
+      inputs,
+      expected.returnType,
+      TypeRef(binding.source, "Unit", unitTypeId)
+    )
+    val name = s"__instance_${ordinal}_${expected.signature.meta.mangledName}"
     // A bare FFI implementation names the source function, not its private implementation binding.
     val terms = lambda.body.terms.map {
       case native: NativeImpl if native.nativeTpl.isEmpty =>

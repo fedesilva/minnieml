@@ -1212,6 +1212,10 @@
     "named": false
   },
   {
+    "type": "=>",
+    "named": false
+  },
+  {
     "type": "@link",
     "named": false
   },

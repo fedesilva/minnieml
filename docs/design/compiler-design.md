@@ -280,7 +280,8 @@ NativePointer(llvmType: String)          // e.g., "*i8"
 NativeStruct(fields: Map[String, TypeSpec])
 
 // Function types
-TypeFn(paramTypes: List[TypeSpec], returnType: TypeSpec)
+ParameterType(tpe: Type, evaluation: Evaluation)
+TypeFn(parameters: NonEmptyList[ParameterType], returnType: Type)
 
 // Compound types
 TypeTuple(elements: List[TypeSpec])
@@ -294,6 +295,11 @@ TypeScheme(vars: List[TypeVariable], bodyType: TypeSpec)  // ordered quantified 
 TypeVariable(name: String, resolvedId: Option[String])   // spelling and scoped binder identity
 ```
 
+- **Function inputs** carry the evaluation mode on both `FnParam` and `ParameterType`.
+  An unmarked input is eager. The marker in `=> ~x: String` precedes the ownership
+  marker. In `Int -> => Bool -> Bool` it applies only to the second input. The result
+  has no mode. Native declarations require eager inputs. The emitter rejects executable
+  by-name parameters and calls until they are lowered to ordinary functions.
 - **Type definitions**: `TypeDef`, `TypeAlias`, and `TypeStruct` are `ResolvableType` nodes with
   stable IDs; `Field` (struct fields) is also `Resolvable` and carries an ID.
 
@@ -691,7 +697,8 @@ case class CompilerState(
   clangTarget:    Option[ClangTarget] = None,
   bindingIds:     BindingIdSupply = BindingIdSupply(),
   linkEntries:    List[LinkEntry] = Nil,
-  protocols:      ProtocolRegistry = ProtocolRegistry.empty
+  protocols:      ProtocolRegistry = ProtocolRegistry.empty,
+  checkedModule:  Option[Module] = None
 )
 ```
 
@@ -702,8 +709,8 @@ Each phase takes a `CompilerState`, returns an updated `CompilerState`, and reco
 `FnMonomorphizer` before callable and ownership lowering. Failed generic modules retain their
 checked diagnostics without sending abstract bodies into executable lowering. Specialization
 adds concrete implementations while retaining checked top-level templates in the module and
-local templates in its existing resolvables index. Editor queries use that module and index;
-there is no saved copy of the source module.
+local templates in its existing resolvables index. The immutable checked module preserves
+source signatures for editor queries and native library validation.
 
 The semantic stage injects the standard library and wires phases in this order:
 0. **Stdlib injection** adds types, operators and functions with stable IDs under `stdlib::`.
@@ -721,7 +728,7 @@ The semantic stage injects the standard library and wires phases in this order:
 9. **ExpressionRewriter**
 10. **Simplifier**
 11. **CaptureAnalyzer**
-12. **TypeChecker**, followed by **FnMonomorphizer**.
+12. **TypeChecker**, followed by **FnMonomorphizer**, **ByNameElaborator** and capture refresh.
 13. **PartialApplicationElaborator**: binds supplied expressions in source order and constructs
     a typed residual lambda with explicit borrowed and transferred capture identities. Refreshes
     captures and callable flow until ownership also agrees for chained PAPs. Remaining parameters
@@ -1165,7 +1172,8 @@ value-position lambdas whose value may need to be materialized as a closure.
 
 **Behavior**:
 - Runs after `RefResolver`, so capture discovery works from `resolvedId`s instead of raw names.
-- Tracks local scope IDs introduced by enclosing lambdas and parser-lowered scoped bindings.
+- Starts each module initializer with an empty local scope. Lambda parameters and
+  scoped bindings introduce local IDs as the traversal enters their bodies.
 - Collects:
   - **Direct captures**: refs in the lambda body that resolve to bindings from an enclosing local
     scope
@@ -1394,19 +1402,43 @@ Top-level checked templates remain module members. A local template retains its 
 ID, name, type, and checked lambda as a binding in `ResolvablesIndex`; its lexical runtime site
 contains only the concrete instances. Index refreshes retain those templates and their parameters,
 while replacing ordinary entries with the current nodes. This retains generic declarations,
-including unused bodies, without retaining an earlier copy of ordinary executable bodies.
+including unused bodies, in the executable index.
 
 `SemanticStage` partitions the member list for concrete lowering and restores the unchanged
 templates afterward. LLVM emission likewise selects executable members. Ownership return
 analysis excludes templates when scanning the index. Templates do not allocate closures or
 produce emitted functions.
 
-A rewritten `Ref` keeps its source declaration in `sourceId` while its name and `resolvedId`
-select the concrete target. Editor display names come from the indexed source declaration.
-Generated instance lambdas record their template ID. Editor queries resolve source IDs
-through the same index, inspect retained templates before overlapping executable source spans,
-and omit concrete instance bodies from semantic tokens. Hover, navigation, references, and
-symbols use this single module and index.
+A specialized `Ref` retains the written identity in `sourceId`. The compiler keeps
+the specialized module and its index in `CompilerState.checkedModule` before
+erasing evaluation modes. Editor queries use the written declarations for hover,
+navigation and semantic tokens. Native library validation checks public concrete
+definitions, including specializations, and excludes foreign imports. It follows
+aliases and aggregate fields by declaration ID to find nested by-name inputs
+without expanding recursive aliases indefinitely.
+
+### ByNameElaborator
+
+Type checking uses the value type of each input. Callable compatibility, generic
+inference, specialization keys and protocol selection also compare evaluation modes.
+An instance must match the mode of every protocol parameter.
+
+After specialization, `ByNameElaborator` rewrites concrete members against their
+original index. An input `=> x: T` becomes a borrowed `Unit -> T` parameter with the
+same ID. A value read becomes `x ()` at the original use site, including when the
+result itself is called. Each application consults the first remaining input of
+the checked callee. For a by-name input, a whole by-name reference forwards its
+function unchanged. Other expressions become the body of a nullary lambda.
+The pass lowers nested signatures as well as parameter declarations.
+
+The compiler refreshes the index and captures before partial-application elaboration.
+A direct partial application borrows the wrapper even for `=> ~x`. Ownership checks
+apply to each result. An inline borrowing argument can run synchronously inside an
+optimized loop, but a loop back edge cannot retain an iteration-local borrow.
+
+The standard `and` and `or` operators use conditional bodies with a by-name second
+input. Both use ordinary application and closure emission. The emitter rejects a
+surviving by-name declaration or argument contract.
 
 ---
 
@@ -1457,6 +1489,12 @@ Missing destruction targets accumulate compiler errors.
 ### Semantic Phase 16: OwnershipAnalyzer
 
 **Purpose**: Track ownership and insert native/struct free calls or `DestroyClosure` operations.
+
+Ownership scopes key bindings and move sites by resolved ID. Moving an owned outer value into
+a closure transfers its cleanup obligation even when an earlier parameter has the same name.
+Borrowing leaves cleanup with the owner. Function returns and module initializers both check
+whether a closure would outlive its borrowed environment. A module keeps an owned result
+alive across initializer cleanup, including when the result passes through a local binding.
 
 **Expression contract**: A normalized `Expr` contains exactly one term. Calls and operators
 form application trees; bindings and statement sequences use immediate lambda applications.
@@ -1603,10 +1641,12 @@ immediate bodies.
    Rebinding moves the complete cleanup obligation, including type, binding identity, witness,
    destructor target, and borrow dependencies. It does not clone the selected value.
 
-   Result analysis uses three requirements: `Preserve` inspects the result without taking
-   ownership, `Rebind` transfers its obligation to a local, and `Owned` establishes ownership at
-   a consuming argument or return boundary. The last requirement rejects borrowed and global-backed
-   alternatives and uses the registered clone helper for literal alternatives. Binding evidence
+   Result analysis uses four requirements. `Preserve` inspects the result without taking
+   ownership. `Rebind` transfers its obligation to a local. `StoreGlobal` retains an owned
+   result for the module and accepts static alternatives unchanged. It applies to both
+   branches of an initializer. `Owned` establishes ownership at a consuming argument or
+   return boundary. It rejects borrowed and global-backed alternatives and uses the
+   registered clone helper for literal alternatives. Binding evidence
    retains non-owning origins across aliases even when there is no ownership witness. Field
    projections retain global provenance and borrow dependencies. Static helper-result proofs
    use resolved global identities and require evidence for every possible result. Move captures
@@ -1635,7 +1675,8 @@ immediate bodies.
    original scope exit. A borrow of an owner destroyed there cannot escape with the result.
 
    When one branch transfers an existing obligation, the other branch destroys what it retains
-   before the merge. Mixed cleanup uses the original ownership witness, so a static or borrowed
+   before the merge. A result cannot borrow an owner destroyed on its branch.
+   Mixed cleanup uses the original ownership witness, so a static or borrowed
    alternative is never freed. The merged scope marks the transferred binding unavailable.
 
    **Closure cleanup.** Ownership witnesses and transfer decisions determine whether cleanup
@@ -2223,19 +2264,22 @@ and loopified bodies use this projection. Nullary callable types accept a Unit e
 without declaring a lexical parameter. Other parameter/type count mismatches are codegen errors.
 
 Body scopes retain Unit parameters as literal Unit bindings without registers or PHIs. Runtime
-parameters use the emitter's argument or PHI registers; scope entries are available by name and
-resolved parameter ID. Computed parameter types take precedence over source annotations, and
-missing types produce diagnostics. Captures, recursive self bindings, and environment parameters
-remain explicit additions made by each emitter. Forwarding adapters use only the runtime projection.
+parameters use the emitter's argument or PHI registers. Local values, callable targets and
+captures are keyed by resolved ID. Computed parameter types take precedence over source
+annotations. Missing types produce diagnostics. Each emitter adds its own captures, recursive
+self bindings and environment parameters. Forwarding adapters use only the runtime projection.
 
 A failed local lookup can load global storage only when the reference resolves to a module
-binding. Missing local bindings and unresolved references produce codegen errors. Argument
+binding. Unit globals have no storage. Their initializers run for effects and reads produce
+Unit without a load. Missing local bindings and unresolved references produce codegen errors. Argument
 evaluation remains separate from parameter projection: all argument expressions execute before
 Unit operands are omitted.
 
 Closure environment layouts likewise omit Unit fields while capture scopes retain literal Unit
-bindings by name and resolved ID. Allocation, capture access, and destruction use the same physical
-layout; Unit-only environments retain only the headers required by their ownership mode.
+bindings by resolved ID. Each evaluated operand stays paired with its capture in layout order.
+Distinct slots have distinct field IDs even when the captured names coincide. Allocation,
+capture access and destruction share the same physical layout. Unit-only environments retain
+only the headers required by their ownership mode.
 
 ### Direct local-entry optimization
 
@@ -2300,9 +2344,9 @@ are stored as pointers; flattening their fields into the enclosing environment i
 
 ### Template extraction
 
-The codegen extracts templates from the AST:
-- **Operators**: `getNativeTemplate()` checks `BindingMeta.arity` (Binary/Unary) and extracts from `NativeImpl.nativeTpl`
-- **Functions**: `getFunctionTemplate()` extracts from functions (any arity except operators)
+Code generation resolves the callee ID to a binding before extracting its native template.
+For operators, `getNativeOpTemplate` checks the binding's arity. Function calls use
+`extractTemplate(binding)` directly. Both paths read `NativeImpl.nativeTpl`.
 
 ### Template substitution
 
@@ -2397,7 +2441,8 @@ flowchart TD
     S --> CA[CaptureAnalyzer]
     CA --> TC[TypeChecker]
     TC --> FM[FnMonomorphizer]
-    FM --> CAC[Concrete capture analysis]
+    FM --> BN[ByNameElaborator]
+    BN --> CAC[Concrete capture analysis]
     CAC --> PAP[PartialApplicationElaborator]
     PAP --> CMG[ClosureMemoryFnGenerator]
     CMG --> SD[Struct Destructor Bodies]
@@ -2449,7 +2494,7 @@ flowchart TD
 The MML compiler flows through staged pipelines:
 
 1. **IngestStage**: Parse source, collect parser counters, lift parse errors.
-2. **SemanticStage**: Stdlib injection -> DuplicateNameChecker -> IdAssigner -> TypeResolver -> ConstructorGenerator -> MemoryFunctionGenerator -> Struct Clone registration -> ProtocolChecker -> RefResolver -> Struct Clone bodies -> OperatorCoherence -> ExpressionRewriter -> Simplifier -> CaptureAnalyzer -> TypeChecker -> FnMonomorphizer -> concrete CaptureAnalyzer -> PartialApplicationElaborator -> ClosureMemoryFnGenerator -> StructDestructorBodyGenerator -> OwnershipAnalyzer -> ClosureDestructorBodyGenerator -> TailRecursionDetector -> DestructionValidator.
+2. **SemanticStage**: Stdlib injection -> DuplicateNameChecker -> IdAssigner -> TypeResolver -> ConstructorGenerator -> MemoryFunctionGenerator -> Struct Clone registration -> ProtocolChecker -> RefResolver -> Struct Clone bodies -> OperatorCoherence -> ExpressionRewriter -> Simplifier -> CaptureAnalyzer -> TypeChecker -> FnMonomorphizer -> ByNameElaborator -> concrete CaptureAnalyzer -> PartialApplicationElaborator -> ClosureMemoryFnGenerator -> StructDestructorBodyGenerator -> OwnershipAnalyzer -> ClosureDestructorBodyGenerator -> TailRecursionDetector -> DestructionValidator.
 3. **CodegenStage**: Pre-codegen validation -> resolve target triple -> gather LLVM tool info -> resolve cached Clang CPU/features -> emit LLVM IR -> write IR -> native compilation.
 
 Each phase takes a `CompilerState` and returns an updated one. Timings are recorded via `CompilerState.timePhase`/`timePhaseIO`. Errors accumulate without halting compilation, so partial results remain available for the LSP.

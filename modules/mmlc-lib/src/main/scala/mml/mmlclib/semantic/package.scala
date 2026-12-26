@@ -1,6 +1,5 @@
 package mml.mmlclib.semantic
 
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.errors.CompilationError
@@ -9,9 +8,7 @@ import mml.mmlclib.errors.CompilationError
   * fully applied callable preserves its declared return type and location.
   */
 private[semantic] def remainingCallableType(function: TypeFn, source: SourceOrigin): Type =
-  NonEmptyList
-    .fromList(function.paramTypes.tail)
-    .fold(function.returnType)(params => TypeFn(source, params, function.returnType))
+  function.residual(1).fold(function.returnType)(_.copy(source = source))
 
 enum UnresolvableTypeContext derives CanEqual:
   case NamedValue(name: String)
@@ -23,6 +20,8 @@ enum TypeError extends CompilationError:
   case MissingParameterType(param: FnParam, decl: Decl & Resolvable, phase: String)
   case MissingReturnType(decl: Decl & Resolvable, phase: String)
   case RecursiveFunctionMissingReturnType(decl: Decl & Resolvable, phase: String)
+  case ByNameExport(binding: Bnd, position: Int, input: Type, phase: String)
+  case ByNameNativeParameter(param: FnParam, phase: String)
   case MissingOperatorParameterType(param: FnParam, decl: Decl & Resolvable, phase: String)
   case MissingOperatorReturnType(decl: Decl & Resolvable, phase: String)
 

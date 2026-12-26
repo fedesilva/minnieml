@@ -87,9 +87,9 @@ class MaterializationCodegenTest extends BaseEffFunSuite:
       val call = """call i32 @([^ (]+)\(i32 %\d+\)""".r
         .findFirstMatchIn(body)
         .getOrElse(fail(s"Expected a plain local call:\n$body"))
-      functionBodyMatching(ir, s"${Regex.quote(call.group(1))}\\(i32 %\\d+\\).*")
+      val callee = functionBodyMatching(ir, s"${Regex.quote(call.group(1))}\\(i32 %\\d+\\).*")
       assertNoClosureValue(body)
-      assert(!ir.contains("{ ptr, ptr }"), ir)
+      assertNoClosureValue(callee)
     }
   }
 
