@@ -652,3 +652,304 @@ must support `Array` as the type constructor in `Array Person` and the module in
 `Array.init`. Module qualification does not itself provide generic typing.
 
 Nested-module implementation remains a separate scope decision.
+
+---
+
+## Design review appendix
+
+The review checked the draft against the current compiler and
+[MML's ownership principles](../../memory-model.md#design-principles).
+The 16 topics below cover 20 findings. The examples describe proposed behavior
+and can serve as test cases during implementation.
+
+For the choices that affect how MML programs read or behave, see
+[Decisions for the Author](#decisions-for-the-author).
+
+### High priority
+
+#### 1. An unnamed argument can borrow an element
+
+Suppose `show` borrows a string and takes a second, eager `Unit` argument.
+
+```mml
+show (array_get xs 0) (array_set xs 0 replacement);
+```
+
+The first argument borrows a string. The second replaces it before `show` runs.
+Reject this call, just as if the programmer had written `let x = xs[0]` first.
+An explicit clone in the first argument makes the call safe.
+
+**No language decision is needed.** An application has no binding ID of its own,
+and `OwnershipAnalyzer.analyzeArguments` can leave it unbound. Track the borrow
+from the read through the call, separately from other reads of the same slot.
+Check for writes in later arguments and in the callee itself, even if the
+caller never uses the borrow again.
+
+One implementation gives the read a temporary binding. Another tracks the read
+directly and marks it invalid when a write occurs. A
+[backward walk](../mem/backward-liveness.md#backward-walk) could start the
+requirement at the call and discharge it at the read. Any approach must accept
+a fresh read after the write and a borrow whose last use precedes the write.
+
+#### 2. A global array can outlive its elements
+
+Consider a module-level `xs: Array String`. Both of these let a borrow escape.
+
+```mml
+let saved = xs[0];
+
+fn first(): String = xs[0];;
+```
+
+- The **module initializer** stores the string once. A write in `main` can free
+  its bytes before anyone reads `saved`. Checking each function in isolation
+  misses that dependency.
+- The [static return rule](../../memory-model.md#mixed-return-branches) permits
+  **function results** backed by globals. Once a path passes through `Element`,
+  the global root alone cannot prove the result has static lifetime.
+
+Reject both escapes, including through aliases and further field selections.
+An owned clone or an independent scalar such as the string's length may escape.
+
+#### 3. Copying a pointer can preserve a borrow
+
+```mml
+let p = xs[0].data;
+xs[0] = replacement;
+use_pointer p;
+```
+
+`String.data` is a `CharPtr` into the string's bytes. Copying the address leaves
+it pointing at the same bytes. Replacing the string can free them. The integer
+copied from `xs[0].length` remains valid.
+
+`StructCloneGenerator.scalarField` allows a non-owning native pointer to be
+copied. That test cannot establish lifetime independence. Preserve the storage
+dependency through aliases and enclosing values, or reject a use when the
+compiler cannot prove it safe. The existing
+[cleanup rules](../../memory-model.md#scope-end-cleanup) make this distinction.
+
+#### 4. A write can change which function a slot holds
+
+Two functions can have type `String -> Int` even though one borrows `s: String`
+and the other consumes `~s: String`. Suppose `fs[0]` starts with the borrowing
+function and a conditional write can replace it with the consuming one.
+
+```mml
+let f = fs[0];
+let n = f s;
+println s;
+```
+
+On one path `f` consumes `s`. Treating an unknown function as borrowing would
+allow the last line to use a moved value. `TypeFn` records evaluation modes,
+while `FnParam` carries the consuming flag. Following only the original
+initializer in `CallableValues` would miss later writes.
+
+Apply the [indirect call rules](../../memory-model.md#paps-in-struct-fields).
+All possible targets must agree on argument consumption and result ownership.
+Account for writes through aliases and helpers. Reject the call if agreement
+cannot be established. Test both conflicting targets and compatible alternatives.
+
+#### 5. A destructor can write the same slot again
+
+Suppose a slot holds A and a write replaces it with B. A's
+[custom destructor](../../language-reference.md#custom-deallocation-functions)
+can reach the array through a global and write C into the same slot. If the
+destructor runs while the slot still holds A, the inner write can destroy A twice.
+
+Two possible rules have different observable consequences.
+
+- If MML **allows the nested write**, evaluate B, take A out of the slot,
+  install B, then destroy A. The inner write replaces B with C and destroys
+  B. The outer write leaves C in place. Each write invalidates the affected
+  borrows.
+- If MML **forbids the nested write**, the compiler needs to detect overlapping
+  writes during destruction, including through calls and native destructors.
+
+Evaluating B before destroying A is necessary under either rule. It still leaves
+open what a destructor can observe and change.
+
+#### 6. String literals in owning slots
+
+The [literal examples](#literal-syntax) include `["a", "b"]`.
+`compileLiteralString` points into constant storage. The string destructor frees
+owned bytes. Storing that descriptor directly would let the array free a constant.
+The compiler currently [inserts clones](../../memory-model.md#clone-operations)
+at some ownership boundaries, which conflicts with the draft's explicit
+duplication rule.
+
+The simplest rule consistent with [memory evolution](../mem/mem-evolution.md#decisions)
+is to require `[^"a", ^"b"]`. Accepting bare literals needs a rule for producing
+fresh owned storage at the literal site and explaining the cost. Cover literals,
+aliases and conditionals that mix static and owned values in array literals,
+assignments and initializer results.
+
+#### 7. The compiler needs clone and destruction targets before code generation
+
+Consider `struct Grid { cells: Array Int };`. The compiler prepares memory
+functions and derives `Clone` for structs before it checks ordinary expressions.
+Other array types first become concrete during inference or specialization.
+A cache of LLVM helpers alone cannot serve these stages.
+
+- Deriving **`Clone`** for `Grid` needs evidence for `Array Int`. So does
+  `dup ([1])` when `dup` requires `'T: Clone`. Type checking needs the instance
+  and specialization needs the member binding. Arrays of non-cloneable elements
+  must still work without acquiring a `Clone` instance.
+- `MemoryFunctions.free` looks up a **destructor** through a nominal
+  declaration. An applied array needs a resolved target for struct cleanup and
+  for code that discards an array after generic specialization. A missing target
+  can leave the ownership analyzer with no cleanup call to insert.
+
+One approach registers the semantic bindings as each concrete array type becomes
+known. Key each array by its canonical element type, recursively for nested
+arrays, so aliases and inference lead to the same bindings. Register them in the
+[semantic pipeline](../../design/compiler-design.md#8-stages-and-semantic-pipeline)
+before each consumer needs them. General parameterized protocol instances
+remain outside this proposal.
+
+#### 8. The program entry point still depends on `StringArray`
+
+The compiler plans argument conversion and cleanup using `%struct.StringArray`
+even when the user's `main` takes no arguments. Removing the old layout can
+therefore break `main()`. The validator follows aliases, while the emitter
+checks the written type name.
+
+- Share one check for a borrowed `Array String` between `PreCodegenValidator`
+  and `emitSynthesizedMain`. Skip argument conversion and its ABI planning for
+  a nullary entry point.
+- Replace `mml_args_to_array` and the matching cleanup together. Omit `argv[0]`,
+  give the wrapper ownership of the converted strings and array, and release
+  them once after the user function returns and output is flushed.
+- Exercise no parameter, zero and multiple user arguments, and a type alias.
+  Reject a consuming parameter or the wrong element type. Check the
+  [native calling convention](../../design/compiler-design.md#native-aggregate-abi)
+  on x86-64 and AArch64.
+
+### Medium priority
+
+#### 9. Unused generic intrinsics can hide unrelated errors
+
+`GenericSyntax.exists` scans module bindings. Injecting generic array declarations
+into every module can make it return true even in a program that uses no arrays
+or generics. After a type error, `SemanticStage` can then skip ownership analysis
+and lose a separate use-after-move diagnostic.
+
+Distinguish unused injected templates from unresolved generic code that cannot
+be lowered. Keep the regression in `PartialApplicationElaboratorTests` where an
+invalid callee body reports both `TypeMismatch` and `UseAfterMove`.
+
+#### 10. Writing a child leaves the parent usable
+
+Start with `let row = rows[0]` where `rows: Array (Array Int)`. Consider each
+write separately.
+
+| Write | Can the program then read `row.length`? | Reason |
+|---|---|---|
+| `row[0] = 7` | Yes | The same row still owns its slots. |
+| `rows[0] = replacement` | No | The outer write invalidates the borrowed row. |
+
+`OwnershipPath.overlaps` checks prefixes in both directions. For a write to an
+array at path `p`, invalidate earlier borrows whose paths start with `p.Element`,
+including fields below that step. Preserve the array itself and its ancestors.
+The [index-independent rule](#mutation-effects-and-borrows) still applies.
+
+#### 11. Brackets and assignment need parsing rules
+
+- MML calls functions by juxtaposition. Should `f [x]` **pass an array literal**
+  while `f[x]` **indexes** `f`? If adjacency matters,
+  specify how comments and newlines separate the terms. Another option treats
+  both as indexing and requires `f ([x])` to pass a literal.
+- In `xs[i] = a + b; use xs;`, the **replacement expression** is
+  `a + b` and `use xs` runs afterward. Expanding to `array_set xs i a + b`
+  groups the call too early. Parsing the whole statement sequence as the
+  replacement goes too far. Recognize the exact `=` token so `xs[i] == y`
+  remains a comparison.
+
+Check the [expression rewriter](../../design/compiler-design.md#expression-parsing-strategy)
+against explicit calls with grouped arguments. Preserve source locations and
+evaluate the receiver, index and replacement once each in that order.
+
+#### 12. `Array Unit` has a length even when its elements take no space
+
+`[println "a", println "b"]` must print each line once in order and have length
+two. `TargetLayout` gives `Unit` zero bytes and the emitter uses LLVM `void`.
+The ordinary element addressing, load and store instructions cannot use `void`
+as their element type.
+
+The compiler can omit the payload or reserve dummy storage. Keep evaluation
+effects and logical bounds in either case. Reading index 1 succeeds and returns
+`()`. A checked read at index 2 fails.
+
+#### 13. Element clones can have observable effects
+
+An element's `Clone` implementation can run user code. Suppose the source holds
+A and B. While cloning A, the implementation replaces B with C through a global
+after its last read of A. If this write is allowed, copying from left to right
+yields copies of A and C. Copying from right to left yields copies of A and B.
+
+Specify traversal order and whether an element clone may write to its source
+array. Check indirect effects and the lifetime of the element being cloned.
+Even if source writes are forbidden, logging each element's name reveals the
+order.
+
+#### 14. Replacement needs a test that can run
+
+The [replacement probe](../../../mml/samples/mem/array-element-replacement.mml)
+uses an old borrow after a write. Its migrated version must fail at compile time.
+That leaves the runtime cleanup path untested. The existing
+[array memory test](../../../tests/mem/arrays-mem.mml) fills separate slots.
+
+Add a valid one-slot case using two distinguishable owned values. With a
+destructor that records each value, expect this sequence for an ordinary write.
+
+1. Evaluate the replacement once.
+2. Destroy the old value once.
+3. Read the new value through a fresh projection.
+4. Destroy the new value once when the array dies.
+
+Run checked and unchecked writes at `-O0` and `-O3` with address and leak
+sanitizers. The trace checks cleanup order, which a leak check alone cannot prove.
+
+### Low priority
+
+#### 15. Preserve in-place fill during migration
+
+[`ar_int_fill`](../../language-reference.md#array-operations) resets an existing
+array. Allocating a new one would leave aliases pointing at the old contents.
+An ordinary loop over `array_set` can preserve the behavior. Test an empty array
+and repeated resets of the same storage, as in the
+[field qualifier fixture](../../../tests/mem/field-qualifier-owners.mml).
+
+#### 16. Two examples need small corrections
+
+- Use MML's [typed hole](../../language-reference.md#typed-holes) in the
+  `row_sum` example, as in `fn row_sum(xs: Array Int): Int = ???;;`.
+  The parser can read `...` as an operator.
+- Explain the invalidated borrow in the present tense, for example
+  `// Rejected because array_set invalidates x before println.`
+
+### Decisions for the Author
+
+The design still needs a way to track borrows and writes across calls.
+[Finding 1](#1-an-unnamed-argument-can-borrow-an-element) leaves the direction
+of analysis open. No choice of algorithm is needed here.
+
+**From the review**
+
+- **A** May a [destructor](#5-a-destructor-can-write-the-same-slot-again)
+  write the same slot again? If so, should it see the new value?
+- **B** Should [string literals](#6-string-literals-in-owning-slots) require
+  `[^"a", ^"b"]`, or should `["a", "b"]` create owned strings directly?
+- **C** Should the space in [`f [x]`](#11-brackets-and-assignment-need-parsing-rules)
+  make it a call, or should passing a literal require `f ([x])`?
+- **D** Should [cloning](#13-element-clones-can-have-observable-effects) visit
+  elements from left to right? May an element clone mutate the source array?
+
+**Already open in the draft**
+
+- **E** Should [initialization](#array-initialization) visit indices in ascending
+  order and skip the callback for zero length? Should a negative length give
+  an empty array or an error? How should allocation-size overflow be reported?
+- **F** Should the first release include [scalar fill](#construction) with
+  `array_new n seed`, add a zero-filled form, or start with `array_init` alone?
