@@ -11,7 +11,7 @@
 
 ## Execution Checklist
 
-1. [ ] **design** — Specify the [initializer contract and call-effect analysis](../../docs/brainstorming/language/intrinsic-arrays.md#appendix-open-questions).
+1. [ ] **design** — Specify how the compiler [tracks borrows and writes across calls](../../docs/brainstorming/language/intrinsic-arrays.md#appendix-open-questions).
 2. [ ] **planned** — Approve a bounded implementation and migration plan.
 3. [ ] **planned** — Implement intrinsic arrays and migrate existing array uses.
 4. [ ] **planned** — Verify compiler behavior and ownership, review, and obtain signoff.
@@ -41,10 +41,23 @@ Storage placement optimization is a later subtask.
 
 Use [generic signatures](../../docs/brainstorming/language/intrinsic-arrays.md#intrinsic-signatures)
 with [compiler-provided bodies](../../docs/brainstorming/language/intrinsic-arrays.md#intrinsic-implementations).
-Indexing, indexed assignment and array length access call the same declarations as
-explicit calls. Literals use `Sequence`, with optional internal lambda lowering.
-Construction never clones elements. A reusable initializer produces one owned
-non-scalar value per slot.
+The forms `xs.[i]`, `xs.[i] = value` and `xs.length` use the same declarations as
+explicit calls. [Indexing requires the dot](../../docs/brainstorming/language/intrinsic-arrays.md#indexed-access).
+Both `f[x]` and `f [x]` pass an array literal to `f`. Literals use `Sequence`,
+with optional internal lambda lowering. [Empty literals](../../docs/brainstorming/language/intrinsic-arrays.md#empty-literal)
+call `array_empty ()` with the expected element type.
+
+String literals follow [ordinary ownership promotion](../../docs/brainstorming/language/intrinsic-arrays.md#6-string-literals-in-owning-slots)
+in array literals and calls with eager consuming parameters.
+
+[`array_init`](../../docs/brainstorming/language/intrinsic-arrays.md#array-initialization)
+is the only intrinsic for sized construction. It calls the reusable initializer
+exactly once per index in ascending order and takes ownership of each non-scalar
+result. Length zero returns an empty array without invoking the initializer.
+A negative length or allocation-size overflow triggers a panic before allocation
+or invocation.
+The optional [by-name helper](../../docs/brainstorming/language/intrinsic-arrays.md#by-name-helper)
+`array_new` delegates to `array_init` and evaluates its second argument once per slot.
 
 Treat [element reads as projections](../../docs/brainstorming/language/intrinsic-arrays.md#element-borrows-are-projections).
 Copy scalars and borrow all other elements, including scalar-only structs. Ordinary
@@ -52,8 +65,8 @@ functions cannot return a borrowed element. Checked and unchecked writes invalid
 all existing non-scalar element borrows from the affected array, regardless of index.
 Reads leave borrows valid. A fresh read after a write is valid.
 
-Settle the remaining design questions before preparing small implementation stages
-with review between stages.
+Specify how to track borrows and writes across calls before preparing small
+implementation stages with review between stages.
 
 Approval: pending for implementation.
 
@@ -121,9 +134,8 @@ Two designs address these failures.
 
 ## Task Working Memory
 
-Generic declarations, intrinsic bodies, syntax sugar and field-style element borrows
-are settled. The operation names, source annotation and Scala representation are
-provisional. Next, specify initializer index order, zero and negative lengths,
-allocation-size overflow and the scalar fill API. Then work out how to preserve
-projection sources and write effects through aliases, captures and transitive calls,
+The [language decisions](../../docs/brainstorming/language/intrinsic-arrays.md#decisions-for-the-author)
+and initializer contract are settled. The operation names, source annotation and
+Scala representation are provisional. Next, work out how to preserve projection
+sources and write effects through aliases, captures and transitive calls,
 including uses within a call and after it returns.

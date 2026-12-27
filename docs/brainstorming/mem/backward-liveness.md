@@ -61,14 +61,14 @@ available; provenance and effect precision determine which programs are accepted
 
 Any write invalidates all existing non-scalar element borrows from that array.
 In the [draft ownership path](../language/intrinsic-arrays.md#draft-ownership-path),
-`xs[i]` and `xs[j]` both project through `Element` from `xs`. A write also
+`xs.[i]` and `xs.[j]` both project through `Element` from `xs`. A write also
 invalidates borrows of fields reached through those elements. The array itself
 remains usable. Index-specific tracking can refine this later.
 
 Using the proposed syntax, with `xs: Array String` and an owned `replacement`:
 
 ```mml
-let x = xs[0];
+let x = xs.[0];
 array_set xs 0 replacement;
 println x;
 ```
@@ -79,7 +79,7 @@ dependency on `xs` conflicts with the invalidation effect. Reject the program.
 This order is allowed:
 
 ```mml
-let x = xs[0];
+let x = xs.[0];
 println x;
 array_set xs 0 replacement;
 ```
@@ -88,8 +88,8 @@ At the write, `x` has no future use. Its binding remains in scope, but the borro
 dead. A fresh read after the write is also allowed: its definition discharges that
 borrow's requirement before the backward walk reaches the write.
 
-Under this rule, writing `xs[1]` also conflicts with a live non-scalar element borrow from
-`xs[0]`. Liveness narrows the duration of the restriction without proving indices
+Under this rule, writing `xs.[1]` also conflicts with a live non-scalar element borrow from
+`xs.[0]`. Liveness narrows the duration of the restriction without proving indices
 distinct. Checked and unchecked accesses follow the same rule.
 
 ---

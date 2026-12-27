@@ -118,11 +118,15 @@ fn row_sum(xs: Array Int): Int = ... ;
 
 ### Ownership and duplication
 
-This proposal follows the [memory-evolution decisions](../mem/mem-evolution.md#decisions):
-only scalars may be implicitly duplicated. Aggregates, including scalar-only structs
-and arrays, retain ownership even when their drop operation is a no-op. Reads borrow
-non-scalar elements; duplicating them requires an explicit `Clone` operation.
-These are proposed array semantics, not a description of current compiler support.
+Following the [memory-evolution decisions](../mem/mem-evolution.md#decisions),
+reads copy scalars and borrow non-scalar elements. Aggregates, including scalar-only
+structs and arrays, retain ownership even when their drop operation is a no-op.
+Duplicating a borrowed element requires an explicit `Clone` operation.
+
+String literals follow MML's existing [ownership rules](../../memory-model.md#clone-operations).
+The compiler supplies an owned copy when a literal initializes an owning slot or
+passes to an eager consuming parameter. [Literal promotion](#6-string-literals-in-owning-slots)
+applies equally to arrays and structs.
 
 ### Mutability
 
@@ -153,33 +157,47 @@ All elements must have the same type. That type becomes the element type of the 
 
 ### Empty literal
 
-`[]` has no elements to take a type from, so its element type must come from context —
-an ascription, or the expected type at its use site:
+`[]` calls the [`array_empty` intrinsic](#intrinsic-signatures). It creates an owned
+array of fixed length zero. The three bindings below each create an empty `Array Int`.
 
 ```mml
 let xs: Array Int = [];
+let ys: Array Int = array_empty ();
+let zs = array_empty Int ();
 ```
 
-An `[]` with no such context is a compile error. MML has no `Nothing` type; there is no
-`Array Nothing` fallback.
+The literal and the call without a type argument both need an expected array type.
+Without one, the compiler cannot infer the element type and reports an error.
 
 ### Indexed access
 
 ```mml
 let xs = [1, 2];
-let z = xs[1];
+let z = xs.[1];
 ```
 
-`xs[i]` calls `array_get xs i` with bounds checking.
+`xs.[i]` calls `array_get xs i` with bounds checking. The dot introduces a
+projection, just as it does in `person.name`. Field and element projections
+can be chained, as in `grid.rows.[i].cells.[j]`.
+
+Indexing requires the dot. Both `f[x]` and `f [x]` apply `f` to the array literal
+`[x]`. The parser can distinguish indexing from application without consulting
+the receiver's type or the spacing before the brackets.
+
+| Expression | Meaning |
+|---|---|
+| `f xs.[i]` | Pass the element at index `i` to `f`. |
+| `f xs [i]` | Pass `xs` and the one-element array `[i]` to `f`. |
+| `(f xs).[i]` | Index the array returned by `f xs`. |
 
 ### Indexed mutation
 
 ```mml
 let xs = [0, 2];
-xs[0] = 1;
+xs.[0] = 1;
 ```
 
-`xs[i] = value` calls `array_set xs i value` with bounds checking. Both spellings
+`xs.[i] = value` calls `array_set xs i value` with bounds checking. Both spellings
 evaluate the array, index and replacement once each, in that order.
 
 ---
@@ -199,6 +217,7 @@ fn array_unsafe_get(xs: Array 'T, i: Int): 'T;
 fn array_unsafe_set(xs: Array 'T, i: Int, ~value: 'T): Unit;
 
 fn array_length(xs: Array 'T): Int;
+fn array_empty(): Array 'T;
 fn array_init(size: Int, init: Int -> 'T): Array 'T;
 ```
 
@@ -224,27 +243,21 @@ type alone cannot express that dependency or the effect of a write.
 
 ### Construction
 
-The proposed scalar shorthand `array_new n init` fills `n` slots with copies of
-`init`. Its declaration must restrict the seed to scalars. An unconstrained
-`'T` would also admit a single owned string as the seed for several slots.
+`array_init` is the only intrinsic for sized construction. An initializer that
+ignores the index can fill every slot with the same scalar.
 
 ```mml
-let xs = array_new 100 0;     // Array Int, 100 zeros
-let ys = array_new 100 0.0;   // Array Float
+let zeros = array_init 100 { i -> 0 };
 ```
 
-- Every slot must contain a valid initialized value.
-- Scalars can be repeated across slots.
-- Non-scalar elements require a separate owned value per slot, including scalar-only
-  aggregates.
-- Sized non-scalar construction uses [an initializer](#array-initialization) that
-  supplies an owned value for each element.
-- Construction does not clone elements or require `Clone`. Repeating one non-scalar
-  seed value is not a construction operation.
+Every slot must contain a valid initialized value. For non-scalar elements,
+including scalar-only aggregates, the initializer must supply a separate owned
+value for each slot. Construction imposes no `Clone` constraint on the element type.
 
-Array literals evaluate elements once, in source order, and transfer non-scalar elements
-into their slots. The existing ownership rules for aggregate construction apply.
-The literal is represented directly by a `Sequence` AST node. It needs no initializer lambda.
+Array literals evaluate elements once, in source order. Each slot follows the
+[ownership rules for struct fields](../../memory-model.md#struct-constructors).
+For example, `["a", "b"]` gives each slot an owned string. An already owned
+string moves into its slot. The `Sequence` AST node needs no initializer lambda.
 
 #### Array initialization
 
@@ -256,16 +269,56 @@ let people = array_init 10 make_person;
 let people_explicit = array_init Person 10 make_person;
 ```
 
-The initializer receives the index and supplies one value per slot. The array
-takes ownership of each non-scalar result. The initializer and its captures stay
-with the caller. A borrowing closure can read configuration to construct a fresh
-owned result on each invocation. A reusable move closure works too. A closure
-that transfers an owned capture on invocation is call-once and cannot satisfy
-this contract.
+For `array_init n f`, the length determines whether the initializer runs.
+
+- If `n` is negative or the allocation size overflows, panic before allocating
+  backing storage or invoking `f`.
+- If `n` is zero, return an empty array without invoking `f`.
+  This lets `array_init args.length f` produce one result per command-line argument
+  even when the program receives no arguments.
+- For a valid positive length, invoke `f` exactly once per index in ascending
+  order, from `0` through `n - 1`. If `f` prints its argument, `array_init 3 f`
+  prints `0`, then `1`, then `2`.
+
+The array takes ownership of each non-scalar result. The initializer and its
+captures stay with the caller. A borrowing closure can read configuration to
+construct a fresh owned result on each invocation. A reusable move closure
+works too. A closure that transfers an owned capture on invocation is call-once
+and cannot satisfy this contract.
 
 The callback type `Int -> 'T` alone proves neither reusability nor result ownership.
-Check both properties through generic wrappers as well as direct calls. Invocation
-order, zero and negative lengths, and allocation-size overflow remain open.
+Check both properties through generic wrappers as well as direct calls.
+
+#### By-name helper
+
+When the initializer ignores the index, an optional library function lets
+callers write `array_new 100 0` for a hundred zeros. It uses an ordinary
+[by-name parameter](../../language-reference.md#by-name-parameters).
+
+```mml
+fn array_new(size: Int, => ~value: 'T): Array 'T =
+  array_init size { i -> value };
+;
+```
+
+Suppose `fresh_person ()` creates a new `Person`. These two calls do the same work.
+
+```mml
+let team = array_new 3 (fresh_person ());
+let team_explicit = array_init 3 { i -> fresh_person () };
+```
+
+`=>` defers `fresh_person ()` until the initializer reads `value`. The initializer
+reads it once per slot, so three slots mean three calls. An empty array means
+zero calls.
+
+`~` requires [ownership of each result](../../memory-model.md#by-name-arguments).
+If `let p = fresh_person ();` runs first, `array_new 3 p` is rejected. Reading
+`p` three times still gives access to just one person. If `Person` supports
+`Clone`, `array_new 3 (^p)` explicitly makes one copy per slot.
+
+The same ownership check applies to a deferred string literal. Under the current
+by-name rules, use `array_new 3 (^"hi")` to produce an owned string on each read.
 
 #### Native array failures to avoid
 
@@ -291,9 +344,11 @@ only array construction sets it.
 - Scalar elements are copied; non-scalar elements are borrowed, including scalar-only
   aggregates.
 - Reading does not clone a non-scalar element or move it out of its slot.
-- `array_set arr i v` takes ownership of `v` and replaces the slot's value.
-- Replacement destroys the previous occupant when its type requires destruction.
-- Evaluate the replacement value before destroying the previous occupant.
+- After evaluating `arr`, `i` and `v`, a successful `array_set arr i v` takes the
+  old value out of the slot and installs `v`. The array now owns `v`.
+- The write [invalidates existing element borrows](#mutation-effects-and-borrows).
+  Only then does `array_set` run any required cleanup for the old value, exactly
+  once. This order also covers [writes during cleanup](#5-a-destructor-can-write-the-same-slot-again).
 - A borrowed non-scalar element cannot supply ownership to `set` without duplication
   through an explicit clone operation supported by its type.
 
@@ -353,6 +408,7 @@ enum Intrinsic:
   case ArrayUnsafeGet
   case ArrayUnsafeSet
   case ArrayLength
+  case ArrayEmpty
   case ArrayInit
 ```
 
@@ -377,7 +433,7 @@ including [pointer operations](../mem/ptr.md). Arrays do not depend on that exte
 
 ### Term AST
 
-- Lower `xs[i]`, `xs[i] = v` and array `xs.length` to ordinary applications of
+- Lower `xs.[i]`, `xs.[i] = v` and array `xs.length` to ordinary applications of
   the corresponding intrinsic declarations. Preserve source locations and evaluation
   order. Explicit calls and their shorthand share type checks, ownership analysis
   and code generation.
@@ -408,8 +464,10 @@ protocol, and sequence patterns remain separate work.
 
 - In type position, parse `Array <type>` as the applied type.
 - In term position, parse `[ e1, e2, ... ]` into `Sequence`.
-- Recognize indexed reads and assignments. Keep ordinary struct field selection
-  available for `xs.length` until the receiver type is known.
+- Parse `.[i]` as a projection alongside `.field`. Projections bind more tightly
+  than function application. Recognize indexed assignment after a final element
+  projection. Keep ordinary struct field selection available for `xs.length`
+  until the receiver type is known.
 - Do not add sequence patterns or alternative-container desugaring in this step.
 
 ### Type checking
@@ -418,8 +476,8 @@ protocol, and sequence patterns remain separate work.
   argument.
 - For a non-empty literal: infer each element's type, check they all agree, and give
   the literal the type `Array <element>`.
-- For `[]`: take the element type from the ascription or the expected type; with
-  neither, report a dedicated error.
+- For `[]`, use the expected array type to specialize `array_empty`. Report a
+  dedicated error if the element type cannot be inferred.
 - Report a clear error for mixed element types in a literal, and for `Array` applied
   to the wrong number of arguments.
 
@@ -439,8 +497,8 @@ protocol, and sequence patterns remain separate work.
   stack storage. It requires lifetime proof and bounded stack use.
 - Checked access emits a bounds check; unchecked access omits it.
 - Reads and writes emit loads and stores, plus required element cleanup on replacement.
-- Literals allocate storage and initialize each slot. Scalar constants may use a block
-  copy. A block copy must not introduce implicit duplication of non-scalar elements.
+- Non-empty literals allocate storage and initialize each slot. Scalar constants
+  may use a block copy. A block copy must not duplicate non-scalar elements implicitly.
 - For a scalar constant literal, codegen may emit a constant data blob, allocate backing
   storage, and copy the blob with `memcpy`. Element widths, byte counts, and alignment come
   from the target layout, not fixed assumptions about `Int`. This remains the optional
@@ -455,9 +513,10 @@ protocol, and sequence patterns remain separate work.
 - Array destruction runs required element cleanup, then releases heap backing storage.
 - Future stack placement must preserve element cleanup while letting backing storage
   expire automatically.
-- Cloning produces independently owned storage and elements.
-- Cloning copies scalar elements and explicitly invokes the clone contract for each
-  non-scalar element, including scalar-only aggregates.
+- `^xs` produces independently owned storage and elements. It visits slots in
+  ascending index order, copying scalars and invoking `Clone` once per non-scalar
+  element, including scalar-only aggregates. Each call borrows its element under
+  the ordinary [invalidation rules](#mutation-effects-and-borrows).
 - Non-scalar elements without `Clone` are allowed. Their arrays have no clone operation.
 
 ### Element borrows are projections
@@ -471,25 +530,25 @@ records an `OwnershipPath` with the root binding ID and the resolved field IDs.
 keeps track of the owners they need. Moving the owner prevents later use of the
 borrow. The owner cleans up the field. The alias has no separate cleanup.
 
-Apply the same rule to `let name = xs[i]` when `xs` contains strings. A completed
+Apply the same rule to `let name = xs.[i]` when `xs` contains strings. A completed
 `array_get` or `array_unsafe_get` call projects from its first argument. A local
 borrow can be read or passed to a borrowing parameter while valid. It cannot
 supply a consuming argument, initialize an owning field or escape by return.
 
 ```mml
 fn first(xs: Array String): String =
-  xs[0];
+  xs.[0];
 ;
 
 fn first_copy(xs: Array String): String =
-  ^(xs[0]);
+  ^(xs.[0]);
 ;
 ```
 
 Reject `first` for the same reason as returning `p.name` from a borrowed `Person`
 parameter. The caller still owns the array and its strings. `first_copy` returns
-an independent string. Binding `xs[0]` to a local before returning it does not
-change either rule. A scalar read such as `xs[0]` from `Array Int` is a copy and
+an independent string. Binding `xs.[0]` to a local before returning it does not
+change either rule. A scalar read such as `xs.[0]` from `Array Int` is a copy and
 can be returned directly.
 
 The intrinsic establishes the projection at the call site. An ordinary function
@@ -515,9 +574,9 @@ The examples use source names for the resolved binding and field IDs.
 | Expression | Root | Projections in order |
 |---|---|---|
 | `p.name` | `p` | `Field(name)` |
-| `xs[i]` | `xs` | `Element` |
-| `xs[i].name` | `xs` | `Element`, `Field(name)` |
-| `grid.rows[i].cells[j]` | `grid` | `Field(rows)`, `Element`, `Field(cells)`, `Element` |
+| `xs.[i]` | `xs` | `Element` |
+| `xs.[i].name` | `xs` | `Element`, `Field(name)` |
+| `grid.rows.[i].cells.[j]` | `grid` | `Field(rows)`, `Element`, `Field(cells)`, `Element` |
 
 `Element` omits the index because a write invalidates prior borrows at every index
 of that array. Track each read separately so a fresh borrow after a write remains
@@ -550,7 +609,7 @@ Initial invalidation rule:
 5. Index-specific tracking is optional later precision.
 
 ```mml
-let x = xs[0];
+let x = xs.[0];
 array_set xs 0 replacement;
 println x;                  // Rejected: x was invalidated by the write.
 ```
@@ -609,28 +668,23 @@ Intermediate breakage between these steps is fine.
 
 ## Appendix: Open questions
 
-1. **Sized construction.** In what order does [the initializer](#array-initialization)
-   receive indices? Specify zero and negative lengths and allocation-size overflow.
-   How should the scalar fill declaration restrict its seed? Is a one-argument
-   zero-initialization shorthand useful?
-
-2. **Call-effect analysis.** How should the compiler preserve the source of a
+1. **Call-effect analysis.** How should the compiler preserve the source of a
    projection and the target of a write through aliases, partial applications,
    higher-order calls, recursion, native calls and captures? Account for borrows
    used inside a call as well as those used afterward. Trace both `array_get xs`
    and `array_set xs i` as function values. The latter must preserve the consuming
    parameter and invalidate borrows on invocation.
 
-3. **Implementation order.** How should the work be split into small executable stages?
+2. **Implementation order.** How should the work be split into small executable stages?
    Each stage needs its required ownership handling and cleanup. Aggregate replacement
    must arrive together with borrow invalidation. Refine the implementation outline above
    into stages with explicit dependencies and review points.
 
-4. **Planning gate.** Which details can the execution plan propose? Candidates
+3. **Planning gate.** Which details can the execution plan propose? Candidates
    include operation names, [module qualification](#array-module), the concrete
    projection representation and whether to defer constant-literal block copies.
 
-5. **Verification and signoff.** What are the acceptance checks for each stage? Separate
+4. **Verification and signoff.** What are the acceptance checks for each stage? Separate
    initial heap-backed array signoff from later storage-optimization signoff. Include
    typing, evaluation order, initialization, bounds, ownership, replacement cleanup,
    calls and captures, and migration in the relevant stages.
@@ -676,7 +730,7 @@ show (array_get xs 0) (array_set xs 0 replacement);
 ```
 
 The first argument borrows a string. The second replaces it before `show` runs.
-Reject this call, just as if the programmer had written `let x = xs[0]` first.
+Reject this call, just as if the programmer had written `let x = xs.[0]` first.
 An explicit clone in the first argument makes the call safe.
 
 **No language decision is needed.** An application has no binding ID of its own,
@@ -696,9 +750,9 @@ a fresh read after the write and a borrow whose last use precedes the write.
 Consider a module-level `xs: Array String`. Both of these let a borrow escape.
 
 ```mml
-let saved = xs[0];
+let saved = xs.[0];
 
-fn first(): String = xs[0];;
+fn first(): String = xs.[0];;
 ```
 
 - The **module initializer** stores the string once. A write in `main` can free
@@ -714,14 +768,14 @@ An owned clone or an independent scalar such as the string's length may escape.
 #### 3. Copying a pointer can preserve a borrow
 
 ```mml
-let p = xs[0].data;
-xs[0] = replacement;
+let p = xs.[0].data;
+xs.[0] = replacement;
 use_pointer p;
 ```
 
 `String.data` is a `CharPtr` into the string's bytes. Copying the address leaves
 it pointing at the same bytes. Replacing the string can free them. The integer
-copied from `xs[0].length` remains valid.
+copied from `xs.[0].length` remains valid.
 
 `StructCloneGenerator.scalarField` allows a non-owning native pointer to be
 copied. That test cannot establish lifetime independence. Preserve the storage
@@ -732,11 +786,11 @@ compiler cannot prove it safe. The existing
 #### 4. A write can change which function a slot holds
 
 Two functions can have type `String -> Int` even though one borrows `s: String`
-and the other consumes `~s: String`. Suppose `fs[0]` starts with the borrowing
+and the other consumes `~s: String`. Suppose `fs.[0]` starts with the borrowing
 function and a conditional write can replace it with the consuming one.
 
 ```mml
-let f = fs[0];
+let f = fs.[0];
 let n = f s;
 println s;
 ```
@@ -753,37 +807,40 @@ cannot be established. Test both conflicting targets and compatible alternatives
 
 #### 5. A destructor can write the same slot again
 
-Suppose a slot holds A and a write replaces it with B. A's
-[custom destructor](../../language-reference.md#custom-deallocation-functions)
-can reach the array through a global and write C into the same slot. If the
-destructor runs while the slot still holds A, the inner write can destroy A twice.
+**Decision A. Install the replacement before cleaning up the old value.**
 
-Two possible rules have different observable consequences.
+A destructor is the cleanup function for a value. It receives only that value.
+For example, string cleanup frees the string's bytes. The compiler generates
+cleanup for ordinary structs. A native heap type can name a
+[custom cleanup function](../../language-reference.md#custom-deallocation-functions)
+with `free=`. It gets no reference to the containing array or the slot index.
 
-- If MML **allows the nested write**, evaluate B, take A out of the slot,
-  install B, then destroy A. The inner write replaces B with C and destroys
-  B. The outer write leaves C in place. Each write invalidates the affected
-  borrows.
-- If MML **forbids the nested write**, the compiler needs to detect overlapping
-  writes during destruction, including through calls and native destructors.
+The edge case requires an independent way to reach the array, such as a
+module-level binding. Suppose a write replaces A with B. If A's cleanup writes
+C to the same slot through that binding, it finds B there. The nested write
+installs C and cleans up B. The outer write leaves C in place. Running cleanup
+while A still occupied the slot could destroy A twice.
 
-Evaluating B before destroying A is necessary under either rule. It still leaves
-open what a destructor can observe and change.
+The ordinary [replacement rule](#element-access) handles this case. Both writes
+obey the same borrow checks.
 
 #### 6. String literals in owning slots
 
-The [literal examples](#literal-syntax) include `["a", "b"]`.
-`compileLiteralString` points into constant storage. The string destructor frees
-owned bytes. Storing that descriptor directly would let the array free a constant.
-The compiler currently [inserts clones](../../memory-model.md#clone-operations)
-at some ownership boundaries, which conflicts with the draft's explicit
-duplication rule.
+**B follows MML's existing literal promotion rule.**
 
-The simplest rule consistent with [memory evolution](../mem/mem-evolution.md#decisions)
-is to require `[^"a", ^"b"]`. Accepting bare literals needs a rule for producing
-fresh owned storage at the literal site and explaining the cost. Cover literals,
-aliases and conditionals that mix static and owned values in array literals,
-assignments and initializer results.
+`array_set xs 0 "a"` passes a string literal to `~value`. The compiler promotes
+the literal to an owned string just as it does for any eager consuming parameter.
+`xs.[0] = "a"` is the same call. In `["a", "b"]`, each literal follows the
+same rule as an owning struct field.
+
+The current compiler uses `Clone` for this promotion because literal bytes live
+in constant storage. The array can safely free the owned copy. A borrowed
+element still needs an explicit copy, as in `xs.[0] = ^(xs.[1])`.
+
+Check literal aliases and mixed owned/literal branches against the corresponding
+struct constructor and consuming call. Any change to the
+[general promotion policy](../../../context/tasks/implicit-cloning.md) applies
+across those uses.
 
 #### 7. The compiler needs clone and destruction targets before code generation
 
@@ -841,13 +898,13 @@ invalid callee body reports both `TypeMismatch` and `UseAfterMove`.
 
 #### 10. Writing a child leaves the parent usable
 
-Start with `let row = rows[0]` where `rows: Array (Array Int)`. Consider each
+Start with `let row = rows.[0]` where `rows: Array (Array Int)`. Consider each
 write separately.
 
 | Write | Can the program then read `row.length`? | Reason |
 |---|---|---|
-| `row[0] = 7` | Yes | The same row still owns its slots. |
-| `rows[0] = replacement` | No | The outer write invalidates the borrowed row. |
+| `row.[0] = 7` | Yes | The same row still owns its slots. |
+| `rows.[0] = replacement` | No | The outer write invalidates the borrowed row. |
 
 `OwnershipPath.overlaps` checks prefixes in both directions. For a write to an
 array at path `p`, invalidate earlier borrows whose paths start with `p.Element`,
@@ -856,15 +913,15 @@ The [index-independent rule](#mutation-effects-and-borrows) still applies.
 
 #### 11. Brackets and assignment need parsing rules
 
-- MML calls functions by juxtaposition. Should `f [x]` **pass an array literal**
-  while `f[x]` **indexes** `f`? If adjacency matters,
-  specify how comments and newlines separate the terms. Another option treats
-  both as indexing and requires `f ([x])` to pass a literal.
-- In `xs[i] = a + b; use xs;`, the **replacement expression** is
-  `a + b` and `use xs` runs afterward. Expanding to `array_set xs i a + b`
-  groups the call too early. Parsing the whole statement sequence as the
-  replacement goes too far. Recognize the exact `=` token so `xs[i] == y`
-  remains a comparison.
+**Decision C. Use the dot for indexed reads and writes.**
+
+The [indexed access examples](#indexed-access) distinguish a projection from
+an array literal passed as an argument. Check that inserting whitespace, a
+newline or a line comment between `f` and `[x]` preserves the application.
+
+In `xs.[i] = a + b; use xs;`, the replacement expression is `a + b` and
+`use xs` runs afterward. The equivalent call is `array_set xs i (a + b)`.
+Recognize the exact `=` token so `xs.[i] == y` remains a comparison.
 
 Check the [expression rewriter](../../design/compiler-design.md#expression-parsing-strategy)
 against explicit calls with grouped arguments. Preserve source locations and
@@ -883,15 +940,16 @@ effects and logical bounds in either case. Reading index 1 succeeds and returns
 
 #### 13. Element clones can have observable effects
 
-An element's `Clone` implementation can run user code. Suppose the source holds
-A and B. While cloning A, the implementation replaces B with C through a global
-after its last read of A. If this write is allowed, copying from left to right
-yields copies of A and C. Copying from right to left yields copies of A and B.
+**Decision D. Clone in ascending index order and apply ordinary borrow checks.**
 
-Specify traversal order and whether an element clone may write to its source
-array. Check indirect effects and the lifetime of the element being cloned.
-Even if source writes are forbidden, logging each element's name reveals the
-order.
+An element's `Clone` implementation can run user code. If it logs each element's
+name, cloning an array containing A then B must log A then B, once each.
+Cloning an empty array makes no element calls.
+
+Borrowing an array permits writes. Each element clone also borrows the element
+it receives. A write to the source array through a global or alias invalidates
+that borrow even if it targets a different slot. Check this effect just as for
+any other call that borrows an element.
 
 #### 14. Replacement needs a test that can run
 
@@ -904,9 +962,13 @@ Add a valid one-slot case using two distinguishable owned values. With a
 destructor that records each value, expect this sequence for an ordinary write.
 
 1. Evaluate the replacement once.
-2. Destroy the old value once.
-3. Read the new value through a fresh projection.
-4. Destroy the new value once when the array dies.
+2. Install the new value.
+3. Destroy the old value once.
+4. Read the new value through a fresh projection.
+5. Destroy the new value once when the array dies.
+
+To check that installation precedes cleanup, use a separate case where cleanup
+can read the slot through a global binding. It must observe the new value.
 
 Run checked and unchecked writes at `-O0` and `-O3` with address and leak
 sanitizers. The trace checks cleanup order, which a leak check alone cannot prove.
@@ -931,25 +993,15 @@ and repeated resets of the same storage, as in the
 
 ### Decisions for the Author
 
-The design still needs a way to track borrows and writes across calls.
-[Finding 1](#1-an-unnamed-argument-can-borrow-an-element) leaves the direction
-of analysis open. No choice of algorithm is needed here.
+All six language decisions from this review are settled.
 
-**From the review**
+- **A** [Install the replacement](#element-access) before cleaning up the old value.
+- **B** Apply [ordinary literal promotion](#6-string-literals-in-owning-slots) to owning slots.
+- **C** Use [`xs.[i]`](#indexed-access) for indexed reads and writes.
+- **D** [Clone elements](#13-element-clones-can-have-observable-effects) in ascending index order.
+- **E** [Initialize elements](#array-initialization) once each in ascending index order.
+- **F** Use `array_init` for sized construction. `array_new` is an optional [by-name helper](#by-name-helper).
 
-- **A** May a [destructor](#5-a-destructor-can-write-the-same-slot-again)
-  write the same slot again? If so, should it see the new value?
-- **B** Should [string literals](#6-string-literals-in-owning-slots) require
-  `[^"a", ^"b"]`, or should `["a", "b"]` create owned strings directly?
-- **C** Should the space in [`f [x]`](#11-brackets-and-assignment-need-parsing-rules)
-  make it a call, or should passing a literal require `f ([x])`?
-- **D** Should [cloning](#13-element-clones-can-have-observable-effects) visit
-  elements from left to right? May an element clone mutate the source array?
-
-**Already open in the draft**
-
-- **E** Should [initialization](#array-initialization) visit indices in ascending
-  order and skip the callback for zero length? Should a negative length give
-  an empty array or an error? How should allocation-size overflow be reported?
-- **F** Should the first release include [scalar fill](#construction) with
-  `array_new n seed`, add a zero-filled form, or start with `array_init` alone?
+The next [open question](#appendix-open-questions) is how the compiler tracks
+borrows and writes across calls. [Finding 1](#1-an-unnamed-argument-can-borrow-an-element)
+leaves the direction of analysis open.

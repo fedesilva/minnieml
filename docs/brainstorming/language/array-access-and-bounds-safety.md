@@ -65,7 +65,7 @@ mathematical integer arithmetic; machine operations need the overflow treatment 
 
 Given `0 <= i`, `i <= j`, and `j < n`, combining `i - j <= 0` with
 `j - n <= -1` proves `i < n`. If `n` is the valid length of `a`, this establishes
-the numeric condition for `a[i]`. Zones already suffice for this example.
+the numeric condition for `a.[i]`. Zones already suffice for this example.
 
 | Relationship | Direct octagon representation? |
 | --- | --- |

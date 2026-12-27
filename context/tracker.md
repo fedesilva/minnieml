@@ -28,9 +28,9 @@ tree into the program.
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
 - **Status:** design
-- **Current focus:** Specify sized initialization and how calls preserve element borrows
-  and write effects. Heap-backed arrays use generic intrinsics, `Sequence` literals
-  and the same borrowing rules as struct fields. Storage optimization follows later.
+- **Current focus:** Specify how the compiler tracks element borrows and writes
+  across calls. Heap-backed arrays use generic intrinsics, `Sequence` literals and
+  the same borrowing rules as struct fields. Storage optimization follows later.
 
 ### Module naming
 
