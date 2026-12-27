@@ -6,6 +6,15 @@ Do not read or act on them unless directed to do so explicitely.
 
 ## Notes
 
+  * BUG
+    - the factorials do not match
+      
+      ❯ ./build/target/tcofactorial 2
+      -2102132736
+      ❯ ./build/target/factorial 2
+      2      
+      ❯
+
 * add tasks for 
 * Ptr 'T
   * add to ownership tracker
