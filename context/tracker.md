@@ -32,6 +32,20 @@ tree into the program.
   intrinsic arrays. Literals use `Sequence`; construction does not clone elements.
   Storage optimization follows as a later subtask.
 
+### Module naming
+
+- **Tracker:** [Prevent module symbol and output-name collisions](tasks/module-name-collisions.md)
+- **Status:** planned
+- **Current focus:** Define module identity and naming rules that prevent symbol and output collisions.
+
+### Modules, package root, and source inclusion
+
+- **Tracker:** [Modules, package root, and source inclusion](tasks/modules.md)
+- **Status:** design
+- **Current focus:** Settle remaining module and inclusion semantics and prepare a bounded
+  plan for Package and nested modules in one source file, followed by source inclusion.
+
+
 ### Allow globals at owning boundaries without cloning
 
 - **Tracker:** [Allow globals at owning boundaries without cloning](tasks/global-owning-boundaries.md)
@@ -70,18 +84,6 @@ tree into the program.
   burden, rewriter changes, and whether to keep both operator application and placeholders.
 
 
-### Module naming
-
-- **Tracker:** [Prevent module symbol and output-name collisions](tasks/module-name-collisions.md)
-- **Status:** planned
-- **Current focus:** Define module identity and naming rules that prevent symbol and output collisions.
-
-### Modules, package root, and source inclusion
-
-- **Tracker:** [Modules, package root, and source inclusion](tasks/modules.md)
-- **Status:** design
-- **Current focus:** Settle remaining module and inclusion semantics and prepare a bounded
-  plan for Package and nested modules in one source file, followed by source inclusion.
 
 ### Compiler stack safety and traversal cost
 

@@ -42,7 +42,7 @@ Package
 └── OtherModule
 ```
 
-The tree illustrates the module structure; it does not require a standard-library rewrite.
+The tree illustrates the module structure; it does not mandate this specific shape.
 
 `mmlc` receives the module containing the entry point, or the public-interface module for
 a library, and builds its package. Top-level `include` directives bring additional file
