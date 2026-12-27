@@ -11,7 +11,7 @@
 
 ## Execution Checklist
 
-1. [ ] **design** — Specify the sized-initializer API and analysis representation for required call effects.
+1. [ ] **design** — Specify the [initializer contract and call-effect analysis](../../docs/brainstorming/language/intrinsic-arrays.md#appendix-open-questions).
 2. [ ] **planned** — Approve a bounded implementation and migration plan.
 3. [ ] **planned** — Implement intrinsic arrays and migrate existing array uses.
 4. [ ] **planned** — Verify compiler behavior and ownership, review, and obtain signoff.
@@ -20,8 +20,8 @@
 ## Problem
 
 Separate monomorphic array types and operation families duplicate array behavior.
-The language needs one intrinsic array type with an element type parameter, literals,
-and indexed access, without requiring general polymorphism.
+The language needs one intrinsic array type with an element type parameter, literals
+and indexed access. Its operations can use the existing generic function system.
 
 ## Outcome
 
@@ -33,20 +33,27 @@ and conditional cloning, with explicit ownership and borrow-validity rules.
 Follow the [intrinsic-array draft](../../docs/brainstorming/language/intrinsic-arrays.md).
 Cover array types, literals, indexing, checked and unchecked operations,
 element ownership, and migration from the existing array families.
-General polymorphism, user-defined generic types, and static bounds proofs are separate work.
+User-defined generic types, general borrowed returns and static bounds proofs are separate work.
 The initial implementation uses heap-backed storage. String unification is out of scope.
 Storage placement optimization is a later subtask.
 
 ## Plan (Approval Gate)
 
-Settle the draft's open decisions before preparing bounded implementation stages.
-Literals use a `Sequence` AST node. Construction does not clone elements; sized
-non-scalar construction uses an initializer. Optional lowering to an internal lambda
-may reuse type checking and ownership analysis. Specify the sized-initializer API
-and analysis representation for required mutation-effect propagation through calls.
-Any array write invalidates all existing non-scalar element borrows from that array,
-regardless of index. Reads do not invalidate borrows; copied scalar values remain valid.
-Deliver implementation in small sequential stages with review between stages.
+Use [generic signatures](../../docs/brainstorming/language/intrinsic-arrays.md#intrinsic-signatures)
+with [compiler-provided bodies](../../docs/brainstorming/language/intrinsic-arrays.md#intrinsic-implementations).
+Indexing, indexed assignment and array length access call the same declarations as
+explicit calls. Literals use `Sequence`, with optional internal lambda lowering.
+Construction never clones elements. A reusable initializer produces one owned
+non-scalar value per slot.
+
+Treat [element reads as projections](../../docs/brainstorming/language/intrinsic-arrays.md#element-borrows-are-projections).
+Copy scalars and borrow all other elements, including scalar-only structs. Ordinary
+functions cannot return a borrowed element. Checked and unchecked writes invalidate
+all existing non-scalar element borrows from the affected array, regardless of index.
+Reads leave borrows valid. A fresh read after a write is valid.
+
+Settle the remaining design questions before preparing small implementation stages
+with review between stages.
 
 Approval: pending for implementation.
 
@@ -61,14 +68,24 @@ Approval: pending for implementation.
 
 ## Verification
 
-Implementation checks remain to be defined with the approved plan. Cover type and syntax
-diagnostics, bounds behavior, initialization, replacement, ownership, cleanup, and migration.
+Define executable checks with the implementation plan. Cover type and syntax diagnostics,
+bounds, initialization, replacement, cleanup and migration. Compare explicit and sugared
+calls, inferred and explicit type arguments, partial applications and indirect calls.
+Reject returning a borrowed string element directly or through an alias. Accept an
+explicit clone or a copied scalar. Check that a write invalidates older borrows
+through aliases and calls while allowing fresh reads.
 
 ## Risks / Notes
 
 Replacement cleanup and element borrows must be designed together. Coordinate with
 [struct field mutation](struct-field-mutation.md) and the candidate
 [backward-liveness analysis](../../docs/brainstorming/mem/backward-liveness.md).
+
+The [draft projection path](../../docs/brainstorming/language/intrinsic-arrays.md#draft-ownership-path)
+extends field paths with an index-independent `Element` step. A path identifies
+storage, but distinct reads of that storage can have different lifetimes.
+The analyzer currently uses destruction requirements to decide which values need
+ownership checks. That criterion misses scalar-only aggregates that must still borrow.
 
 ### Native array ownership failures
 
@@ -104,9 +121,9 @@ Two designs address these failures.
 
 ## Task Working Memory
 
-The initial scope uses heap-backed arrays and excludes string unification. Any write
-invalidates all existing non-scalar element borrows from the affected array.
-Literals use `Sequence`, with optional internal lambda lowering. Construction does not
-clone elements. Borrow invalidation follows aliases, captures, and transitive calls,
-including borrow uses within a call. Next action: specify the sized-initializer API
-and analysis representation, then prepare small implementation stages.
+Generic declarations, intrinsic bodies, syntax sugar and field-style element borrows
+are settled. The operation names, source annotation and Scala representation are
+provisional. Next, specify initializer index order, zero and negative lengths,
+allocation-size overflow and the scalar fill API. Then work out how to preserve
+projection sources and write effects through aliases, captures and transitive calls,
+including uses within a call and after it returns.

@@ -16,10 +16,10 @@ of operations.
 - Arrays are a language primitive, like structs.
 - `Array` takes one invariant element type parameter.
 - Arrays own their elements.
-- Array operations are intrinsics with dedicated AST nodes.
-- Initial backing storage is heap allocated; storage placement optimization is a later subtask.
-- General polymorphism is not required for this step.
-
+- Array operations are ordinary generic functions with compiler-provided bodies.
+- Indexing, indexed assignment and length access are syntax for calls to those functions.
+- A non-scalar element read borrows from the array just as a field read borrows from a struct.
+- Initial backing storage is heap allocated. Storage placement optimization is a later subtask.
 
 String unification is out of scope. `String` remains a distinct type; arrays may still
 contain strings as elements.
@@ -37,7 +37,8 @@ In scope:
 - `Array` as a built-in type, written `Array Int`, `Array Float`, `Array String`, and
   so on.
 - Array literals: `[1, 2, 3]`, and typed empty literals.
-- Indexed reads: `xs[i]`.
+- Indexed reads and writes, plus explicit checked and unchecked calls.
+- Use of the built-in `Array` constructor in [generic function signatures](#intrinsic-signatures).
 - Sized construction, element access, and length.
 - Type checking for array types and array literals.
 - Code generation for all of the above.
@@ -46,11 +47,8 @@ In scope:
 
 Not in scope:
 
-- User-written functions that are generic over the element type. Code can use
-  `Array Int` or `Array String` directly — as values, parameters, and struct fields —
-  but cannot yet write one function that works for any element type. That waits for
-  the polymorphic type system.
-- User-defined generic types.
+- User-defined generic types and higher-kinded type variables.
+- A general facility for returning borrows from user-defined functions.
 - Storage placement optimization in the initial implementation. It has a
   [later subtask](../../../context/tasks/intrinsic-arrays.md#storage-placement-optimization).
 - String unification and optimizer work beyond straightforward literal construction.
@@ -76,16 +74,11 @@ This design replaces:
 - Their injected functions and matching `mml_runtime.c` implementations with
   compiler-generated operations.
 
-The typed `ar_*` function families are replaced by one intrinsic per operation, with no
-element type in its name. For example, `array_get arr i` derives its result type and
-lowering from the element type of `arr`. These are compiler operations, not wrappers
-around the existing C implementation. The per-element-type C array implementation is
-removed; array layout, access, initialization, and element cleanup are lowered by the
-compiler. A small runtime allocation helper may remain.
-
-Element access and length are emitted directly. Heap allocation can use a small
-runtime helper. Destruction helpers are generated as needed; clone helpers require
-cloneable elements.
+One generic declaration per operation replaces the typed `ar_*` families. For example,
+`array_get arr i` infers its result type from `arr`. The compiler specializes the
+implementation for that element type and emits the access directly. A small runtime
+allocation helper may remain. The compiler generates destruction helpers as needed
+and clone helpers only for arrays with cloneable elements.
 
 ---
 
@@ -177,27 +170,63 @@ let xs = [1, 2];
 let z = xs[1];
 ```
 
-`xs[i]` is checked element access, equivalent to `array_get xs i`.
-This sequence-notation subset includes literals and indexing only.
-
+`xs[i]` calls `array_get xs i` with bounds checking.
 
 ### Indexed mutation
 
 ```mml
-let xs = [ 0, 2 ];
-xs[0] = 1;;
+let xs = [0, 2];
+xs[0] = 1;
 ```
+
+`xs[i] = value` calls `array_set xs i value` with bounds checking. Both spellings
+evaluate the array, index and replacement once each, in that order.
 
 ---
 
 ## Operations
 
-Names below are provisional; final names are an open question (see the end of this
-document).
+### Intrinsic signatures
+
+Each callable intrinsic has a generic declaration. These signatures show the proposed
+names and parameter lists. The compiler supplies the bodies.
+
+```text
+fn array_get(xs: Array 'T, i: Int): 'T;
+fn array_set(xs: Array 'T, i: Int, ~value: 'T): Unit;
+
+fn array_unsafe_get(xs: Array 'T, i: Int): 'T;
+fn array_unsafe_set(xs: Array 'T, i: Int, ~value: 'T): Unit;
+
+fn array_length(xs: Array 'T): Int;
+fn array_init(size: Int, init: Int -> 'T): Array 'T;
+```
+
+The repeated `'T` ties the element type to the result of a read or the value of a
+write. Both operations borrow `xs`. The `~` on `value` transfers ownership of the
+replacement into the array. Neither operation requires `Clone`.
+
+Use the existing [generic function rules](../../language-reference.md#generic-functions)
+for inference, explicit type arguments, function values and partial application.
+For `xs: Array String`, the following expressions illustrate the intended behavior.
+
+```mml
+let x = array_get xs 0;
+let get_string = array_get String;
+let get_from_xs = array_get xs;
+```
+
+The first call borrows a string. The second binding selects a concrete function of
+type `Array String -> Int -> String`. The third binds the array and leaves an
+`Int -> String` function. It borrows `xs` and reads a slot only when invoked.
+All three forms must preserve the link between a read and its array. The function
+type alone cannot express that dependency or the effect of a write.
 
 ### Construction
 
-For scalar elements, `array_new n init` fills `n` slots with copies of `init`:
+The proposed scalar shorthand `array_new n init` fills `n` slots with copies of
+`init`. Its declaration must restrict the seed to scalars. An unconstrained
+`'T` would also admit a single owned string as the seed for several slots.
 
 ```mml
 let xs = array_new 100 0;     // Array Int, 100 zeros
@@ -208,15 +237,35 @@ let ys = array_new 100 0.0;   // Array Float
 - Scalars can be repeated across slots.
 - Non-scalar elements require a separate owned value per slot, including scalar-only
   aggregates.
-- Sized non-scalar construction uses an initializer that supplies an owned value for
-  each element. Its surface syntax remains to be specified.
+- Sized non-scalar construction uses [an initializer](#array-initialization) that
+  supplies an owned value for each element.
 - Construction does not clone elements or require `Clone`. Repeating one non-scalar
   seed value is not a construction operation.
 
 Array literals evaluate elements once, in source order, and transfer non-scalar elements
 into their slots. The existing ownership rules for aggregate construction apply.
-The literal is represented directly by a `Sequence` AST node; it does not require
-an initializer lambda.
+The literal is represented directly by a `Sequence` AST node. It needs no initializer lambda.
+
+#### Array initialization
+
+Given `make_person: Int -> Person`, these calls use the same specialization of
+`array_init`.
+
+```mml
+let people = array_init 10 make_person;
+let people_explicit = array_init Person 10 make_person;
+```
+
+The initializer receives the index and supplies one value per slot. The array
+takes ownership of each non-scalar result. The initializer and its captures stay
+with the caller. A borrowing closure can read configuration to construct a fresh
+owned result on each invocation. A reusable move closure works too. A closure
+that transfers an owned capture on invocation is call-once and cannot satisfy
+this contract.
+
+The callback type `Int -> 'T` alone proves neither reusability nor result ownership.
+Check both properties through generic wrappers as well as direct calls. Invocation
+order, zero and negative lengths, and allocation-size overflow remain open.
 
 #### Native array failures to avoid
 
@@ -265,7 +314,8 @@ Checked and unchecked operations have identical ownership and mutation rules.
 
 ### Length
 
-The length is a field of the array. Read it directly:
+For an array, `xs.length` calls `array_length xs`. The result is a copy of the
+fixed length. Reading it leaves element borrows valid.
 
 ```mml
 let n = xs.length;
@@ -279,15 +329,61 @@ let n = xs.length;
 
 - A dedicated array type node carries the element type.
 - Surface type application resolves `Array T` to that node.
-- Arity and invariance are checked without general polymorphism.
+- In `Array 'T`, the constructor is fixed and the element type can be a function's
+  type variable. Inference and substitution must visit that element type.
+- Concrete type keys must distinguish arrays by element type, including nested
+  arrays. [Specialization](../../design/compiler-design.md#fnmonomorphizer-after-typechecker)
+  and protocol lookup both need this identity.
+
+### Intrinsic implementations
+
+The compiler builds standard functions in
+[`CommonFunctions.scala`](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/stdlib/CommonFunctions.scala).
+A binding (`Bnd`) contains a `Lambda` with declared parameters and a result type.
+Native functions have a [`NativeImpl` body](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/ast/terms.scala).
+Use the same declaration structure for intrinsics, with an `IntrinsicImpl` body
+identifying the operation the compiler implements.
+
+One possible representation is a closed set of operations carried by `IntrinsicImpl`.
+
+```scala
+enum Intrinsic:
+  case ArrayGet
+  case ArraySet
+  case ArrayUnsafeGet
+  case ArrayUnsafeSet
+  case ArrayLength
+  case ArrayInit
+```
+
+The declaration supplies the signature for name resolution, type checking,
+diagnostics and editor queries. The body distinguishes checked from unchecked
+access and identifies the operation's ownership and mutation rules. Specialization
+preserves that identity so the compiler can lower the operation for the concrete
+element type. Recognizing a call by the spelling of its name would lose this
+information through aliases and could mistake a shadowing binding for an intrinsic.
+
+The compiler can inject these declarations directly. A possible future spelling
+for the same declaration in the prelude is shown below. This syntax is provisional.
+
+```text
+fn array_get(xs: Array 'T, i: Int): 'T =
+  @metal:intrinsic["array_get"];
+;
+```
+
+The same body representation could serve other compiler-provided operations,
+including [pointer operations](../mem/ptr.md). Arrays do not depend on that extension.
 
 ### Term AST
 
+- Lower `xs[i]`, `xs[i] = v` and array `xs.length` to ordinary applications of
+  the corresponding intrinsic declarations. Preserve source locations and evaluation
+  order. Explicit calls and their shorthand share type checks, ownership analysis
+  and code generation.
 - A `Sequence` node contains an ordered list of expressions, with an empty list for `[]`.
   Every element is an expression: a literal, constructor call, function call, conditional,
   or any other expression whose result becomes an array element.
-- Construction, reads, writes, and length have intrinsic nodes.
-- Access nodes retain whether bounds checking is required.
 - Binding, scoping, and expression sequencing retain the lambda/application representation.
   `Sequence` represents collection literals, not statement sequencing.
 
@@ -312,7 +408,8 @@ protocol, and sequence patterns remain separate work.
 
 - In type position, parse `Array <type>` as the applied type.
 - In term position, parse `[ e1, e2, ... ]` into `Sequence`.
-- Parse `xs[i]` as checked array access.
+- Recognize indexed reads and assignments. Keep ordinary struct field selection
+  available for `xs.length` until the receiver type is known.
 - Do not add sequence patterns or alternative-container desugaring in this step.
 
 ### Type checking
@@ -330,8 +427,9 @@ protocol, and sequence patterns remain separate work.
 
 - Element types determine slot size, alignment, and layout.
 - Cache concrete element layout information and reuse generated destruction and clone
-  helpers for the same element type within a compilation. Reads and writes lower directly;
-  they do not require generated accessor functions.
+  helpers for the same element type within a compilation. Direct calls can emit the
+  operation inline. A specialized intrinsic used as a function value also needs a
+  callable entry that implements the same operation.
 - Initial backing storage is heap allocated, matching the existing array families.
 - A candidate heap-allocation interface takes the element count, slot size, and required
   alignment. The compiler supplies target-derived layout information; the runtime helper
@@ -361,6 +459,77 @@ protocol, and sequence patterns remain separate work.
 - Cloning copies scalar elements and explicitly invokes the clone contract for each
   non-scalar element, including scalar-only aggregates.
 - Non-scalar elements without `Clone` are allowed. Their arrays have no clone operation.
+
+### Element borrows are projections
+
+A projection selects part of a value while the enclosing value retains ownership.
+For example, `let name = p.name` borrows the string owned by `p`. The type checker
+resolves the field to a qualified `Ref`. The
+[ownership analyzer](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/OwnershipAnalyzer.scala)
+records an `OwnershipPath` with the root binding ID and the resolved field IDs.
+`fieldAliases` preserves the path through local aliases and `borrowedDependencies`
+keeps track of the owners they need. Moving the owner prevents later use of the
+borrow. The owner cleans up the field. The alias has no separate cleanup.
+
+Apply the same rule to `let name = xs[i]` when `xs` contains strings. A completed
+`array_get` or `array_unsafe_get` call projects from its first argument. A local
+borrow can be read or passed to a borrowing parameter while valid. It cannot
+supply a consuming argument, initialize an owning field or escape by return.
+
+```mml
+fn first(xs: Array String): String =
+  xs[0];
+;
+
+fn first_copy(xs: Array String): String =
+  ^(xs[0]);
+;
+```
+
+Reject `first` for the same reason as returning `p.name` from a borrowed `Person`
+parameter. The caller still owns the array and its strings. `first_copy` returns
+an independent string. Binding `xs[0]` to a local before returning it does not
+change either rule. A scalar read such as `xs[0]` from `Array Int` is a copy and
+can be returned directly.
+
+The intrinsic establishes the projection at the call site. An ordinary function
+that calls it still follows the [return rules](../../memory-model.md#return-values-and-borrow-escape).
+The existing `ReturnContract.Unowned` alone cannot identify the owner of a borrow.
+An indirect or partially applied read must retain the source array through the
+callable's identity and bound arguments.
+
+#### Draft ownership path
+
+Generalize the field list in `OwnershipPath` to a sequence of projections.
+
+```scala
+enum Projection:
+  case Field(id: String)
+  case Element
+
+case class OwnershipPath(ownerId: String, projections: List[Projection])
+```
+
+The examples use source names for the resolved binding and field IDs.
+
+| Expression | Root | Projections in order |
+|---|---|---|
+| `p.name` | `p` | `Field(name)` |
+| `xs[i]` | `xs` | `Element` |
+| `xs[i].name` | `xs` | `Element`, `Field(name)` |
+| `grid.rows[i].cells[j]` | `grid` | `Field(rows)`, `Element`, `Field(cells)`, `Element` |
+
+`Element` omits the index because a write invalidates prior borrows at every index
+of that array. Track each read separately so a fresh borrow after a write remains
+valid even when its path matches an earlier borrow. A temporary array must stay
+alive through the local use of its element, just as a
+[temporary struct stays alive through a field borrow](../../../modules/mmlc-lib/src/test/scala/mml/mmlclib/semantic/FieldQualifierOwnershipTests.scala).
+
+The analyzer's `isOwnedType` currently delegates to
+[`requiresDestruction`](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/ast/queries/TypeMemoryQueries.scala).
+Separate the decision to track a borrow from the decision to emit cleanup. A struct
+containing only integers still borrows from its array slot even though destroying
+that struct requires no work.
 
 ### Mutation effects and borrows
 
@@ -419,8 +588,8 @@ Intermediate breakage between these steps is fine.
 
 ## Implementation order
 
-1. Type and term AST, parser: array types, literals, indexing, and intrinsics.
-2. Type checking: array types, literal typing, the empty-literal error.
+1. Represent array types, generic intrinsic declarations and bodies, literals and indexed syntax.
+2. Check array types, generic calls, literal typing and the empty-literal error.
 3. Code generation for an element type that does not own heap memory first
    (`Array Int`), then any element type.
 4. Memory handling: destruction, conditional clone support, ownership integration.
@@ -431,8 +600,8 @@ Intermediate breakage between these steps is fine.
 
 ## Related documents
 
-- [Sequence notation](seq-notation.md): broader sequence syntax and other container types.
-  This design covers array literals and indexing only.
+- [Sequence notation](seq-notation.md) covers broader syntax and other container types.
+  This design includes array literals, indexing and indexed assignment.
 - [Struct field mutation](../../../context/tasks/struct-field-mutation.md): the shared
   replacement and borrow-invalidation problem.
 
@@ -440,91 +609,33 @@ Intermediate breakage between these steps is fine.
 
 ## Appendix: Open questions
 
-The core array decisions above are settled. The following questions guide the execution
-plan; they do not reopen construction without cloning or invalidation through calls.
+1. **Sized construction.** In what order does [the initializer](#array-initialization)
+   receive indices? Specify zero and negative lengths and allocation-size overflow.
+   How should the scalar fill declaration restrict its seed? Is a one-argument
+   zero-initialization shorthand useful?
 
-1. **Sized-construction API.** What is the initializer's signature and invocation contract?
-   The candidate signature is `Int -> (Int -> 'T) -> Array 'T`: a size and a function
-   producing an owned element from its index. Specify invocation order,
-   zero and negative lengths, and allocation-size overflow. Literals already supply their
-   expressions through `Sequence`; this question concerns runtime-sized construction.
-
-2. **Call-effect analysis.** How will mutation effects and borrow dependencies be represented
-   and propagated through recursion, higher-order functions, native calls, and captures?
-   Following calls is required. The plan must explain how it enforces invalidation both
-   within a call and in its continuation.
+2. **Call-effect analysis.** How should the compiler preserve the source of a
+   projection and the target of a write through aliases, partial applications,
+   higher-order calls, recursion, native calls and captures? Account for borrows
+   used inside a call as well as those used afterward. Trace both `array_get xs`
+   and `array_set xs i` as function values. The latter must preserve the consuming
+   parameter and invalidate borrows on invocation.
 
 3. **Implementation order.** How should the work be split into small executable stages?
    Each stage needs its required ownership handling and cleanup. Aggregate replacement
    must arrive together with borrow invalidation. Refine the implementation outline above
    into stages with explicit dependencies and review points.
 
-4. **Planning gate.** Which details should the execution plan propose rather than require
-   settled before drafting? These include operation names, analysis representation, and
-   whether to defer constant-literal block-copy optimization. The task currently requires
-   open decisions settled before preparing stages; reconcile that wording with a plan
-   that can present concrete proposals. Also settle whether scalar construction needs a
-   one-argument zero-initialization shorthand.
+4. **Planning gate.** Which details can the execution plan propose? Candidates
+   include operation names, [module qualification](#array-module), the concrete
+   projection representation and whether to defer constant-literal block copies.
 
 5. **Verification and signoff.** What are the acceptance checks for each stage? Separate
    initial heap-backed array signoff from later storage-optimization signoff. Include
    typing, evaluation order, initialization, bounds, ownership, replacement cleanup,
    calls and captures, and migration in the relevant stages.
 
-6. **Supporting-document consistency.** The backward-liveness draft still describes the
-   array invalidation policy as open. The policy is settled here; the analysis approach
-   remains a candidate. Reconcile that distinction when updating the supporting draft.
-
-### Generic functions and an Array module
-
-[Generic functions](generic-functions.md) specifies the typing foundation to address
-before intrinsic arrays, including inference, explicit type arguments, constraints,
-and abstract body checking. Array intrinsic signatures relate `Array 'T`, element
-values, and results, whether their implementations are compiler-provided or written in MML.
-
-The intrinsic-array scope does not itself implement ordinary generic functions. Their
-implementation stages and relationship to the array plan need to be planned together.
-
-#### Array initialization
-
-Array initialization is one example of a generic array intrinsic. Its proposed signature is:
-
-```text
-fn array_init(size: Int, init: Int -> 'T): Array 'T;
-```
-
-Assuming `make_person: Int -> Person`, both calls describe the same operation:
-
-```text
-let people = array_init 10 make_person;
-let people_explicit = array_init Person 10 make_person;
-```
-
-`Array` is a fixed type constructor and `'T` is an ordinary element type. Accepting a
-function makes `array_init` higher-order; it does not require higher-kinded type variables.
-
-The initializer is reusable. Each call supplies the value for one slot, transferring
-ownership of non-scalar results into the array. Construction does not duplicate a seed
-value and requires no `Clone` constraint.
-
-The array owns the results, not the initializer or its captures. A borrowing closure may
-read configuration and construct a fresh owned result on every call. A move closure is
-also suitable when reusable. A closure that transfers an owned capture on invocation is
-call-once and cannot satisfy this reusable-initializer contract. Enforce the ordinary
-closure rules; do not require move capture merely because the array owns its elements.
-
-The signature above shows the type relationship. The compiler must also preserve the
-initializer's invocation and result-ownership contract across function boundaries; the
-arrow spelling alone is not evidence that a result is owned. How existing callable
-metadata carries that contract is an implementation concern, not a new closure rule.
-
-The sized-construction plan must settle index invocation order, invalid lengths, and
-allocation-size overflow. Its acceptance checks must demonstrate that borrowed captures
-can produce owned array elements and that a call-once initializer is rejected. Trace an
-initializer wrapper through generic calls to verify that these contracts survive function
-boundaries.
-
-#### Array module
+### Array module
 
 Nested modules offer a home for the operations. A file is a module, and the proposed
 inner-module form is:

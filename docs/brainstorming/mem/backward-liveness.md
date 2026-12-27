@@ -14,7 +14,8 @@ first application. Struct field replacement has the same requirement.
 The approach follows Evan Ovadia's
 [reverse borrow checking](https://verdagon.dev/blog/reverse-borrow-checking): establish
 borrow provenance and mutation effects, then check future uses with a backward walk.
-The invalidation policy and its implementation in MML remain open.
+The array invalidation rule is settled. The backward walk is a candidate
+implementation. Struct field invalidation remains a separate design decision.
 
 ---
 
@@ -58,9 +59,11 @@ available; provenance and effect precision determine which programs are accepted
 
 ## Array replacement
 
-The array draft proposes an initial rule: any write invalidates all existing non-scalar
-element borrows from that array. Index-specific tracking can refine this later.
-The effect covers element borrows in `xs[]`; the array value itself remains usable.
+Any write invalidates all existing non-scalar element borrows from that array.
+In the [draft ownership path](../language/intrinsic-arrays.md#draft-ownership-path),
+`xs[i]` and `xs[j]` both project through `Element` from `xs`. A write also
+invalidates borrows of fields reached through those elements. The array itself
+remains usable. Index-specific tracking can refine this later.
 
 Using the proposed syntax, with `xs: Array String` and an owned `replacement`:
 
