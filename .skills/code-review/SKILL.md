@@ -84,6 +84,13 @@ Withhold conversation history, suspected findings, other agents' conclusions, pr
 fixes, and suggested verdicts. Supply only the claim needed for verification or the
 confirmed finding needed for a fix re-review.
 
+Give every packet a time budget and these process rules. Each compiler, test or
+generated-program run has a hard time limit. A run that reaches its limit is stopped
+and recorded with the limit; a hang needs no further waiting to count as evidence.
+Before returning, an agent stops every process it started. Experiments stay within the
+claim or assignment: an open-ended campaign, such as mutating code until time runs out,
+needs a stated bound in the packet.
+
 If a required agent remains unavailable, preserve completed results and report the
 missing coverage as incomplete. The conversation agent asks the Author how to proceed.
 The coordinator cannot fill a vacant specialist or verifier role.
