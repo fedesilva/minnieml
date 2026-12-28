@@ -1,5 +1,6 @@
 CC = clang
 CFLAGS = -O3 -flto -march=native -fomit-frame-pointer -fno-stack-protector  -DNDEBUG
+RUSTFLAGS = -O -C target-cpu=native
 BINDIR = bin
 JAVA ?= java
 JAVAC ?= javac
@@ -83,10 +84,10 @@ $(BINDIR)/fizzbuzz-buffered-go: fizzbuzz-buffered.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/fizzbuzz-rs: fizzbuzz.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/fizzbuzz-buffered-rs: fizzbuzz-buffered.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/fizzbuzz-mml: fizzbuzz.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
@@ -108,7 +109,7 @@ $(BINDIR)/ackermann-go: ackermann.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/ackermann-rs: ackermann.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/ackermann-mml: ackermann.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
@@ -130,7 +131,7 @@ $(BINDIR)/sieve-opt-go: sieve-opt.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/sieve-rs: sieve.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/sieve-mml: sieve.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
@@ -192,7 +193,7 @@ $(BINDIR)/quicksort-go: quicksort.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/quicksort-rs: quicksort.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/quicksort-mml: quicksort.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
@@ -220,10 +221,10 @@ $(BINDIR)/matmul-restricted-c: matmul-restricted.c | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $<
 
 $(BINDIR)/matmul-rs: matmul.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/matmul-opt-rs: matmul-opt.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/matmul-go: matmul.go | $(BINDIR)
 	go build -o $@ $<
@@ -289,7 +290,7 @@ $(BINDIR)/nbody-c $(BINDIR)/nbody-safe-c: $(BINDIR)/%-c: %.c nbody.h Makefile | 
 	$(CC) $(CFLAGS) -ffp-contract=off -o $@ $< -lm
 
 $(BINDIR)/nbody-rs: nbody.rs Makefile | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/nbody-go: nbody.go Makefile | $(BINDIR)
 	go build -o $@ $<
@@ -302,7 +303,7 @@ $(BINDIR)/nqueens-go: nqueens.go | $(BINDIR)
 	go build -o $@ $<
 
 $(BINDIR)/nqueens-rs: nqueens.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/nqueens-mml: nqueens.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<
@@ -312,7 +313,7 @@ $(BINDIR)/euclidean-ext-c: euclidean-ext.c | $(BINDIR)
 	$(CC) $(CFLAGS) -o $@ $<
 
 $(BINDIR)/euclidean-ext-rs: euclidean-ext.rs | $(BINDIR)
-	rustc -O -o $@ $<
+	rustc $(RUSTFLAGS) -o $@ $<
 
 $(BINDIR)/euclidean-ext-mml: euclidean-ext.mml | $(BINDIR)
 	mmlc --cpu native -I -b $(BUILDDIR)/$(@F) -O$(MML_OPT) -o $@ $<

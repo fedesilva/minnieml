@@ -2,6 +2,10 @@
 
 Durable product changes belong here. Current task state belongs in task files.
 
+## 2026-12-27
+
+- Compile Rust benchmarks with `-C target-cpu=native`, like the C and MML versions.
+
 ## 2026-12-25
 
 - Add by-name parameters with `=>`. Each read evaluates the argument again.
