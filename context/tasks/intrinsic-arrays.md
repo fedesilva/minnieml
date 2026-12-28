@@ -13,11 +13,33 @@
 
 1. [ ] **in_progress** — Implement the [heap-backed array plan](#implementation-stages).
 2. [ ] **in_progress** — Migrate programs and entry points, then remove the native array families.
-3. [ ] **design** — Replace call handling in the borrow analysis with
-   [function summaries](#function-summaries-for-the-borrow-analysis).
-4. [ ] **in_progress** — Verify compiler behavior and ownership, review, and obtain signoff.
-   - Install the corrected compiler and run the smoke, memory, benchmark and Linux checks.
-5. [ ] **design** — [Optimize storage placement](#storage-placement-optimization) after the heap-backed implementation.
+3. [ ] **planned** — Settle the
+   [last review](#review-of-the-callback-recursion-and-native-struct-checks) before the
+   borrow analysis changes.
+   1. [ ] **planned** — Install the corrected compiler. Run the smoke checks, the memory
+      fixtures and the benchmark build with it.
+   2. [ ] **planned** — Run the Linux suites on AArch64 and x86-64.
+   3. [ ] **planned** — Add the missing tests: the rule that a function stays unknown when
+      one of its alternatives is unknown ([open finding 16](#open-findings)), and the two
+      compile-time corrections. Show that the tests for a conditional with a nested callback
+      fail without that behavior.
+   4. [ ] **planned** — Review the corrections independently before function summaries
+      replace the call handling.
+   5. [ ] **blocked** — Decide open findings 1 to 12, 15, 17 and 18: fix, track or accept
+      each. Waits for the Author. [Metal safety](metal-safety.md) already lists finding 15.
+4. [ ] **design** — Replace call handling in the borrow analysis with
+   [function summaries](#function-summaries-for-the-borrow-analysis). Subtasks 2 to 5 start
+   when the design is approved.
+   1. [ ] **design** — Settle the [open points](#open-points) and get the design approved.
+   2. [ ] **planned** — Implement function summaries and replace the call handling.
+   3. [ ] **planned** — Close open finding 13: the analysis ends on the three confirmed
+      shapes, each with a test.
+   4. [ ] **planned** — Close open finding 14: a recursive function can call the functions
+      in an array parameter, with a test.
+   5. [ ] **planned** — Compare verdicts with the current compiler over the review programs
+      and generated programs, and list every difference.
+5. [ ] **in_progress** — Verify compiler behavior and ownership, review, and obtain signoff.
+6. [ ] **design** — [Optimize storage placement](#storage-placement-optimization) after the heap-backed implementation.
 
 ## Problem
 
@@ -188,7 +210,7 @@ do not change.
   keeps each input apart and approximates only by the cut above. No program is known to
   change verdict for this reason.
 
-**Open points.**
+#### Open points
 
 - Whether a diagnostic also names the call that decided a condition.
 - Whether a fixed limit on path length backs the cut at repeated fields.
@@ -504,8 +526,8 @@ The [last review](#review-of-the-callback-recursion-and-native-struct-checks) is
 and not clean. The working copy corrects fifteen of its twenty findings. The corrections
 have not been reviewed. The installed compiler predates them.
 
-The next actions are to install the corrected compiler, run the smoke checks, memory
-fixtures, benchmark build and Linux suites on it, then approval of the [function summaries](#function-summaries-for-the-borrow-analysis) design. No
-further review of the call handling is planned before function summaries replace it. The
-Author decides the [open findings](#open-findings) and the n-body benchmarks. Storage
-placement needs a separate plan.
+The next action is the first open subtask of step 3 in the
+[checklist](#execution-checklist): the checks on the corrected compiler. Approval of the
+[function summaries](#function-summaries-for-the-borrow-analysis) design follows. The Author
+decides the [open findings](#open-findings) and the n-body benchmarks. Storage placement
+needs a separate plan.

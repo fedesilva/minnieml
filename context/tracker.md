@@ -20,9 +20,9 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
 - **Status:** in_progress
-- **Current focus:** Run the host and Linux checks on the corrections from the last
-  review. Settle the function summaries design for the borrow analysis. Storage
-  placement follows separately.
+- **Current focus:** Settle the last review: checks on the corrected compiler, missing
+  tests and decisions on the open findings. Then the function summaries design for the
+  borrow analysis. Storage placement follows separately.
 
 
 ### Library output
