@@ -3,8 +3,36 @@ package mml.mmlclib.ast.queries
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
 
+/** Extracts the intrinsic from a function body whose only term is an IntrinsicImpl. The intrinsic
+  * implements the whole function, so a body with other terms does not match.
+  */
+object IntrinsicBody:
+
+  def unapply(terms: List[Term]): Option[IntrinsicImpl] = terms match
+    case List(intrinsic: IntrinsicImpl) => intrinsic.some
+    case _ => none
+
+  def apply(lambda: Lambda): Option[IntrinsicImpl] = unapply(lambda.body.terms)
+
+  def operation(lambda: Lambda): Option[ArrayOp] = apply(lambda).map(_.operation)
+
+  def operation(binding: Bnd): Option[ArrayOp] =
+    ApplicationQueries.lambdaInitializer(binding.value).flatMap(operation)
+
 /** Queries for declaration names, metadata, and instance implementation IDs. */
 object DeclarationQueries:
+
+  /** True when the body is a single intrinsic marker or contains a native marker, including inside
+    * nested expressions.
+    */
+  def hasNativeOrIntrinsicBody(body: Expr): Boolean = body.terms match
+    case IntrinsicBody(_) => true
+    case terms =>
+      terms.exists {
+        case _:      NativeImpl => true
+        case nested: Expr => hasNativeOrIntrinsicBody(nested)
+        case _ => false
+      }
 
   /** A checked generic function supplies a template, rather than an executable body. */
   def isGenericFunction(member: Member): Boolean = member match
@@ -13,6 +41,12 @@ object DeclarationQueries:
         case List(lambda: Lambda) => lambda.typeParams.nonEmpty
         case _ => false
     case _ => false
+
+  /** Returns the module without its generic function templates. All other members remain, and the
+    * symbol index still includes the templates.
+    */
+  def executableModule(module: Module): Module =
+    module.copy(members = module.members.filterNot(isGenericFunction))
 
   /** Returns checked template bindings stored in the index, including retained local declarations.
     */

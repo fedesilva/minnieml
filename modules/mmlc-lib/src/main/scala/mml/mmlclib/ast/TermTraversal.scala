@@ -11,6 +11,8 @@ object TermTraversal:
     case l: Lambda => List(l.body)
     case c: Cond => List(c.cond, c.ifTrue, c.ifFalse)
     case g: TermGroup => List(g.inner)
+    case i: Indexed => i.receiver :: i.index :: i.replacement.toList
+    case s: Sequence => s.elements
     case t: Tuple => t.elements.toList
     case r: Ref => r.qualifier.toList
     case i: InvalidExpression => List(i.originalExpr)

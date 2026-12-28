@@ -1,10 +1,10 @@
 // Grouped heap fields are destroyed when the enclosing value leaves scope.
-struct Grouped { text: (String), values: (IntArray) };
+struct Grouped { text: (String), values: (Array Int) };
 
 fn iteration(n: Int): Int =
-  let value = Grouped (to_str n) (ar_int_new 4);
-  ar_int_set value.values 0 n;
-  ar_int_get value.values 0;
+  let value = Grouped (to_str n) [0, 0, 0, 0];
+  value.values.[0] = n;
+  value.values.[0];
 ;
 
 fn loop(n: Int, total: Int): Int =

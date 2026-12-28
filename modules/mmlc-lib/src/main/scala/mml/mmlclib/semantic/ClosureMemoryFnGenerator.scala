@@ -24,7 +24,7 @@ object ClosureMemoryFnGenerator:
     TypeRef(source, "RawPtr", Some("stdlib::typedef::RawPtr"), Nil)
 
   private def typeId(moduleName: String, name: String): Option[String] =
-    BindingIds.declaration(moduleName, name, "typedef").some
+    DeclarationIds.declaration(moduleName, name, "typedef").some
 
   /** Collect capturing lambdas with module-wide unique environment names. */
   private type Collected = (List[(Lambda, String)], Int)
@@ -170,7 +170,7 @@ object ClosureMemoryFnGenerator:
             fnName,
             fnName
           ).some,
-          id = BindingIds.declaration(moduleName, fnName).some
+          id = DeclarationIds.declaration(moduleName, fnName).some
         )
       }
 

@@ -40,6 +40,12 @@ enum TypeError extends CompilationError:
   case UnknownField(ref: Ref, struct: TypeStruct, phase: String)
 
   case GenericInferenceFailed(ref: Ref, failure: GenericInference.Failure, phase: String)
+  case ArrayInferenceFailed(
+    site:      App,
+    operation: ArrayOp,
+    failure:   GenericInference.Failure,
+    phase:     String
+  )
   case MissingGenericRequirement(ref: Ref, protocol: ProtocolRef, tpe: Type, phase: String)
 
   // Conditional Errors
@@ -52,6 +58,8 @@ enum TypeError extends CompilationError:
   case ConditionalBranchTypeUnknown(cond: Cond, phase: String)
 
   // General Type Errors
+  case RecursiveArrayAlias(ref: TypeRef, phase: String)
+  case ArrayInNativeStruct(struct: TypeDef, field: String, tpe: Type, phase: String)
   case UnresolvableType(node: Typeable, context: Option[UnresolvableTypeContext], phase: String)
   case IncompatibleTypes(
     node:  AstNode,

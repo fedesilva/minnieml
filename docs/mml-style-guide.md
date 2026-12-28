@@ -71,13 +71,30 @@ let grid =
   Grid
     width
     height
-    (ar_int_new size)
+    (array_new size 0)
   ;
 ```
 
 The standalone terminator acts as a visual closing marker for the expression. Do not
 confuse this with writing both expression and declaration terminators together as `;;`
 for a multi-line body.
+
+## Arrays
+
+Use literals for small fixed sequences, `xs.[i]` for checked reads and writes,
+and `length xs` for the slot count. Put the index expression directly inside the
+brackets, including when it contains arithmetic.
+
+```mml
+let vx = bodies.[i + 3];
+bodies.[i + 1] = bodies.[i + 1] + dt * vy;
+```
+
+When the caller guarantees the index is in bounds, use `xs.![i]` for an
+unchecked read and `xs.![i] = value` for an unchecked write. Prefer checked
+access by default. Reserve explicit calls for tests of the functional API and
+places that need the function itself, such as partial applications.
+See [array operations](language-reference.md#array-operations).
 
 ## Function Calls
 

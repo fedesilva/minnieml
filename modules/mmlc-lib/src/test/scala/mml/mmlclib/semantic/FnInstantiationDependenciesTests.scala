@@ -1,12 +1,13 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.test.BaseEffFunSuite
 
 class FnInstantiationDependenciesTests extends BaseEffFunSuite:
 
-  private val intType  = ProtocolTypeKey.Nominal("types::Int")
-  private val boolType = ProtocolTypeKey.Nominal("types::Bool")
+  private val intType  = ConcreteTypeKey.Nominal("types::Int")
+  private val boolType = ConcreteTypeKey.Nominal("types::Bool")
   private val fInt     = FnInstanceKey("functions::f", List(intType))
   private val fBool    = FnInstanceKey("functions::f", List(boolType))
   private val gInt     = FnInstanceKey("functions::g", List(intType))

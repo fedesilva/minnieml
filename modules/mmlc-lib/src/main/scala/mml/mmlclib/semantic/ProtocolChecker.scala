@@ -2,7 +2,7 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{DeclarationQueries, TypeFailureQueries}
+import mml.mmlclib.ast.queries.{DeclarationQueries, TypeFailureQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticId, DiagnosticStore}
 import mml.mmlclib.semantic.stdlib.stdlibTypeId
@@ -92,6 +92,19 @@ object ProtocolChecker:
               available match
 
                 case Right(_) => result
+
+                // ArrayMemory.clones registers array instances after this phase. An array
+                // satisfies Clone when its elements copy by value or satisfy Clone.
+                case Left(ProtocolLookupError.MissingInstance(key))
+                    if key.protocolId == CloneTargets.protocolId &&
+                      ProtocolSelection.satisfiesRequirement(
+                        key.protocolId,
+                        instance.concreteType,
+                        Nil,
+                        result.registry,
+                        result.index
+                      ) =>
+                  result
 
                 case Left(ProtocolLookupError.MissingInstance(_)) =>
                   result.rejectPrerequisite(
@@ -208,6 +221,9 @@ object ProtocolChecker:
             current.index
           )
         then current.retain(resolved, Nil)
+        else if instance.source.isFromSource && protocol.id.contains(CloneTargets.protocolId) &&
+          TypeQueries.asArray(instance.concreteType, current.index).isDefined
+        then current.retain(resolved, List(ProtocolError.ReservedArrayClone(resolved)))
         else
           current.registry.registerInstance(resolved, current.index) match
 

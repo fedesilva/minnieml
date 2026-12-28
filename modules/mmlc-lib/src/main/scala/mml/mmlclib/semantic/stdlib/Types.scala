@@ -2,7 +2,6 @@ package mml.mmlclib.semantic.stdlib
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.semantic.BindingIds
 
 private val aliases = List("Int" -> "Int32", "Byte" -> "Int8", "Word" -> "Int8")
 
@@ -11,7 +10,7 @@ private val aliases = List("Int" -> "Int32", "Byte" -> "Int8", "Word" -> "Int8")
   */
 private[semantic] def stdlibTypeId(name: String): Option[String] =
   val kind = if aliases.exists((alias, _) => alias == name) then "typealias" else "typedef"
-  BindingIds.declaration("stdlib", name, kind).some
+  DeclarationIds.declaration("stdlib", name, kind).some
 
 /** Returns a reference resolved to the named standard type or alias. */
 private[stdlib] def standardType(name: String): TypeRef =
@@ -35,7 +34,7 @@ def injectBasicTypes(module: Module): Module =
   def pointer(name: String, element: String): TypeDef =
     definition(name, NativePointer(source, element))
 
-  // String and the native arrays are heap types with a signed 32-bit length and a data pointer.
+  // An owning native struct with a signed 32-bit length and a data pointer of the given type.
   def sizedBuffer(name: String, pointerType: String): TypeDef =
     val fields = List("length" -> standardType("Int32"), "data" -> standardType(pointerType))
     definition(name, NativeStruct(source, fields, memEffect = MemEffect.Alloc.some))
@@ -69,21 +68,17 @@ def injectBasicTypes(module: Module): Module =
     )
   }
 
-  val handlesAndArrays = List(
+  val handles = List(
     definition("Buffer", NativePointer(source, "i8", memEffect = MemEffect.Alloc.some)),
     definition("Rng", NativePointer(source, "i8", memEffect = MemEffect.Alloc.some)),
     pointer("Int64Ptr", "i64"),
     pointer("Int32Ptr", "i32"),
     pointer("StringPtr", "%struct.String"),
     pointer("FloatPtr", "float"),
-    pointer("DoublePtr", "double"),
-    sizedBuffer("IntArray", "Int32Ptr"),
-    sizedBuffer("StringArray", "StringPtr"),
-    sizedBuffer("FloatArray", "FloatPtr"),
-    sizedBuffer("DoubleArray", "DoublePtr")
+    pointer("DoublePtr", "double")
   )
 
-  val types = scalarsAndStrings ::: typeAliases ::: handlesAndArrays
+  val types = scalarsAndStrings ::: typeAliases ::: handles
   module.copy(
     members     = types ::: module.members,
     resolvables = module.resolvables.updatedAllTypes(types)

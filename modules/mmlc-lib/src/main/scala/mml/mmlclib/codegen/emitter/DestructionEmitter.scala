@@ -85,11 +85,12 @@ def compileDestruction(
           case _ => CodeGenError(CodeGenReason.MissingClosureLayout, d.some).asLeft
   }
 
-private def destroyClosureValue(
+/** Destroys the environment held in the second field of a function value. */
+private[emitter] def destroyClosureValue(
   value:    String,
   targetId: String,
   state:    CodeGenState,
-  node:     Destruction
+  node:     Term
 ): Either[CodeGenError, CodeGenState] =
   val reg = state.nextRegister
   val extracted = state
@@ -97,12 +98,13 @@ private def destroyClosureValue(
     .emit(emitExtractValue(reg, "{ ptr, ptr }", value, 1))
   callDestructor(targetId, s"%$reg", "ptr", extracted, node)
 
-private def callDestructor(
+/** Calls a destructor by binding ID. Errors refer to the node that requires the destruction. */
+private[emitter] def callDestructor(
   targetId: String,
   value:    String,
   llvmType: String,
   state:    CodeGenState,
-  node:     Destruction
+  node:     Term
 ): Either[CodeGenError, CodeGenState] =
   state.resolvables.lookup(targetId) match
     case Some(binding: Bnd) =>

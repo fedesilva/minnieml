@@ -892,9 +892,9 @@ fn sum_loop(i: Int, limit: Int, acc: Int): Int =
 Loops with state use the accumulator pattern:
 
 ```mml
-fn count(arr: IntArray, i: Int, size: Int, acc: Int): Int =
+fn count(arr: Array Int, i: Int, size: Int, acc: Int): Int =
   if i < size then
-    let v = unsafe_ar_int_get arr i;
+    let v = arr.![i];
     count arr (i + 1) size (acc + v);
   else
     acc;
@@ -930,26 +930,18 @@ Word  → Int8
 `Int` literals range from `-2147483648` to `2147483647`. Out-of-range literals
 produce diagnostics.
 
-For `Int` addition and multiplication, the result must fit in that signed range.
-The compiler emits LLVM's no-signed-wrap flag (`nsw`). If a sum or product
-overflows, its result is *poison*. Poison propagates through arithmetic and
-comparisons. Using a poisoned condition to choose a branch, or a poisoned address
-to read or write memory, makes the program's behavior undefined.
-[LLVM poison semantics](https://llvm.org/docs/LangRef.html#poison-values)
-
-For example, when `b > 0`, the compiler can simplify `(a + b) < a` to
-`false`. Every sum that fits is greater than `a`. To detect overflow for
-positive `b`, check `a > 2147483647 - b` before adding.
-
-Subtraction and unary negation wrap modulo 2³². Subtracting one from
-`-2147483648` produces `2147483647`.
+`Int` addition, subtraction, multiplication and unary negation wrap modulo 2³².
+Adding one to `2147483647` produces `-2147483648`, and subtracting one from
+`-2147483648` produces `2147483647`. For positive `b`, `(a + b) < a` is `true`
+exactly when the sum overflows.
 
 Integer division (`/`) rounds toward zero. A nonzero remainder (`%`) has the
 sign of the dividend. For example, `(-7) / 3` gives `-2` and `(-7) % 3`
-gives `-1`. Both operations have undefined behavior if the divisor is zero
-or if the operands are `-2147483648` and `-1`, in that order.
-[LLVM signed division](https://llvm.org/docs/LangRef.html#sdiv-instruction) ·
-[LLVM signed remainder](https://llvm.org/docs/LangRef.html#srem-instruction)
+gives `-1`. Both operations panic if the divisor is zero. `-2147483648 / -1`
+panics because the quotient does not fit, and `-2147483648 % -1` gives `0`.
+
+Shifts use the low five bits of the count, so `a << 33` equals `a << 1`. Left
+shifts discard the high bits, and right shifts copy the sign bit.
 
 Use `int_to_int64` and explicitly typed native arithmetic when a calculation needs
 64 bits. `Int64` is a distinct type. `SizeT`, pointers, and allocation byte counts
@@ -960,11 +952,27 @@ Int32 returns its value directly, and Int64 is truncated to the C entry point's 
 
 ### Arrays
 
-`IntArray`, `StringArray`, `FloatArray` and `DoubleArray` are temporary native types
-until MML has a single generic array type. See [array operations](#array-operations).
+`Array T` is a mutable, fixed-length sequence with one invariant element type.
+Write nested types as `Array (Array Int)` and function elements as `Array (Int -> Int)`.
+Aliases for the same element type are interchangeable. String and array lengths and
+indexes use signed `Int32`. The function `length xs` returns the number of slots.
+Arrays expose no fields.
 
-String and array lengths and indexes use signed Int32. `IntArray` stores 32-bit elements.
-Runtime lengths are checked before narrowing to Int32.
+```mml
+fn example(): Int =
+  let xs = [1, 2, 3];
+  xs.[1] = xs.[0] + 8;
+  let empty: Array Int = [];
+  xs.[1] + length empty;
+;
+```
+
+Both `f[x]` and `f [x]` call `f` with a one-element literal. Use the dot in
+`xs.[i]` to read a slot. An empty literal needs an expected array type.
+The program entry point can borrow `args: Array String`. The first element is
+the first user argument, excluding the executable name.
+
+See [array operations](#array-operations) for construction and ownership.
 
 ### Native type declarations
 
@@ -1003,6 +1011,15 @@ type AnotherInt64 = @metal:repr[t=i64];
 
 Native struct declarations are mirrors of types defined in the linked C runtime. MML
 uses these declarations to understand memory layout and generate correct IR.
+
+A field of a native struct cannot hold an MML array, directly or inside another struct:
+
+```mml
+type Batch = @metal:repr { count: Int, names: Array String };  // Rejected
+```
+
+Keep the array in an MML `struct`, or pass it to the native function as its own argument.
+Native functions can also return arrays.
 
 ### Structs
 
@@ -1050,9 +1067,10 @@ let original = User (concat "A" "da") 30;
 let copied = ^original;
 ```
 
-The source remains valid. Native String, Buffer, Rng, IntArray, StringArray, FloatArray, and
-DoubleArray have declared Clone instances. A native representation or a function named
-`__clone_T` does not grant Clone support. An ownership-tracked Clone result must be owned; returning
+The source remains valid. Native String, Buffer and Rng have declared Clone instances.
+Arrays support Clone when their elements can be duplicated. The compiler supplies every array
+Clone instance, so a declaration such as `instance Clone (Array Int)` is rejected. A native
+representation or a function named `__clone_T` does not grant Clone support. An ownership-tracked Clone result must be owned; returning
 its borrowed input is rejected. Clone can also be selected as a callable, for example
 `let duplicate: String -> String = (^);`.
 
@@ -1144,7 +1162,7 @@ declarations.
 ```mml
 op +(a: Int, b: Int): Int 60 left = @metal:tpl["add %type %operand1, %operand2"];;
 op *(a: Int, b: Int): Int 80 left = @metal:tpl["mul %type %operand1, %operand2"];;
-op %(a: Int, b: Int): Int 80 left = @metal:tpl["srem %type %operand1, %operand2"];;
+op %(a: Int, b: Int): Int 80 left = @metal:ffi[name="__mml_int_remainder"];;
 ```
 
 ### Operator kinds
@@ -1580,10 +1598,7 @@ the compiler design document.
 | `String`      | Struct: `{ length: Int32, data: CharPtr }`. Heap-allocated.   |
 | `Buffer`      | Opaque pointer to a buffered I/O writer. Heap-allocated.      |
 | `Rng`         | Opaque pointer to a random number generator. Heap-allocated.  |
-| `IntArray`    | Struct: `{ length: Int32, data: Int32Ptr }`. Heap-allocated.  |
-| `StringArray` | Struct: `{ length: Int32, data: StringPtr }`. Heap-allocated. |
-| `FloatArray`  | Struct: `{ length: Int32, data: FloatPtr }`. Heap-allocated.  |
-| `DoubleArray` | Struct: `{ length: Int32, data: DoublePtr }`. Heap-allocated. |
+| `Array T`     | Fixed length, heap storage. `length xs` returns an `Int`.     |
 
 ### Operators
 
@@ -1593,8 +1608,8 @@ associativity. Remainder, shifts and unary plus are separate Int-only operators.
 
 #### Integer arithmetic
 
-The [basic types section](#basic-types) describes overflow and the exceptional
-operands for integer division and remainder.
+The [basic types section](#basic-types) describes overflow, shift counts and the
+operands on which division and remainder panic.
 
 | Operator | Type                | Prec | Assoc | Description            |
 | -------- | ------------------- | ---- | ----- | ---------------------- |
@@ -1845,69 +1860,65 @@ without flushing; any pending output is discarded.
 
 #### Array operations
 
-The array types (`IntArray`, `StringArray`, `FloatArray`, `DoubleArray`) provide creation, element
-access, and length operations. The table below uses `IntArray` / `Int` as the example;
-family-specific operations and ownership rules follow it.
+The operations below are generic. The compiler infers the element type or
+accepts it explicitly, as in `array_empty Int ()`. Literal elements evaluate
+from left to right.
 
-| Function                       | Type                             | Description        |
-| ------------------------------ | -------------------------------- | ------------------ |
-| `ar_int_new(size)`             | `Int -> IntArray`                | Create. Allocates. |
-| `ar_int_set(arr, i, v)`        | `IntArray -> Int -> Int -> Unit` | Bounds-checked set |
-| `ar_int_get(arr, i)`           | `IntArray -> Int -> Int`         | Bounds-checked get |
-| `unsafe_ar_int_set(arr, i, v)` | `IntArray -> Int -> Int -> Unit` | Unchecked set      |
-| `unsafe_ar_int_get(arr, i)`    | `IntArray -> Int -> Int`         | Unchecked get      |
-| `ar_int_len(arr)`              | `IntArray -> Int`                | Array length       |
+| Expression | Equivalent call | Result |
+|---|---|---|
+| `[]` | `array_empty ()` | Empty array of the expected type |
+| `array_init n make` | | Array of `make i` for each index |
+| `array_new n value` | | Evaluate the by-name expression once per slot |
+| `length xs` | | Number of slots |
+| `xs.[i]` | `array_get xs i` | Copy of a scalar or borrow of an element |
+| `xs.[i] = value` | `array_set xs i value` | `Unit` |
+| `xs.![i]` | `array_unsafe_get xs i` | Read without checking the index |
+| `xs.![i] = value` | `array_unsafe_set xs i value` | Replace without checking the index |
 
-`ar_int_fill(arr, value): IntArray -> Int -> Unit` fills every element of an
-integer array with the given value. It borrows the array, allocates no storage,
-and accepts empty arrays. This operation is specific to `IntArray`.
+`array_init n { i -> i * i }` calls the initializer once for each index in
+ascending order. To initialize every slot to zero use `array_new n 0`.
+This library helper calls `array_init` with an initializer that ignores the index.
+For an owned string per slot write `array_new n (^"hi")`.
+The initializer must be reusable and supply an independent owned value per
+non-scalar slot, except that slots can share a function without captures. For
+example, `array_init n { i -> int_to_str i }` creates independent strings. Zero length skips the callback. Negative length and
+allocation-size overflow panic before allocation or callback execution.
 
-The `StringArray` family uses `ar_str_*`, the `FloatArray` family uses `ar_float_*`, and
-the `DoubleArray` family uses `ar_double_*`. The `StringArray` family does not have
-`unsafe_ar_str_set` or `unsafe_ar_str_get` variants.
+Checked access fails if `i < 0` or `i >= length xs`. The standard
+[Int operators](#basic-types) have no undefined results, so this holds for every index
+they compute. An index from a native template must also be defined, because LLVM can
+remove a check that depends on an undefined value. Unchecked access requires
+the caller to establish those bounds. The `!` skips only the bounds check.
+Checked and unchecked access both borrow the array. Each operand is evaluated
+once, in order. The array expression comes first, then the index, then the
+replacement for a write. The write takes ownership of the replacement, installs
+it and releases the old element.
+String literals in owning slots receive the usual promotion to owned storage.
 
-Checked access requires storage and `0 <= i < length`. The `unsafe_` variants
-skip these checks.
-
-`ar_double_new n` allocates space for `n` uninitialized 64-bit values.
-Nonpositive sizes produce an empty array. Write each slot before reading it.
-`ar_double_len` returns the number of elements. Use `^values` for an independent
-copy. The compiler releases each owned array when its lifetime ends.
-
-```mml
-pub fn main(): Unit =
-  let values = ar_double_new 1;
-  ar_double_set values 0 .5D;
-  let copy = ^values;
-  ar_double_set values 0 1.0D;
-  println (to_str (ar_double_get copy 0)); // 0.5
-;
-```
-
-Avoid constructing arrays from raw fields. Bounds checks trust `length`, even if it
-exceeds capacity. A non-null `data` pointer expires with its array, and sharing it
-between arrays can free the same allocation twice.
-
-`ar_str_new(size)` initializes every slot to an empty String. An unfilled or partially
-filled array can be read, cloned, and destroyed. Nonpositive sizes produce an empty array.
-
-`ar_str_set(arr: StringArray, i: Int, ~value: String): Unit` borrows the array and
-consumes the string value. After storing an owned string, the caller must not reuse it;
-the array owns that value.
+A write ends prior element borrows from that array, even at other indexes.
+This applies through aliases, captures and helper calls. An aggregate such as
+a struct with only integer fields is still borrowed. Copy a scalar field or
+clone the element before replacing a slot or returning from a function.
+For instance, `xs.[0] = ^(xs.[1])` stores an independent copy. Cloning
+the whole array creates independent storage and duplicates elements in
+ascending order. It requires copyable scalars or a `Clone` instance for the
+element type.
 
 ---
 
 ## 10. Current limitations
 
 **Generic data types**: Generic functions are supported. User-defined generic data types,
-higher-kinded variables, and polymorphic callable values are not. Arrays retain the concrete
-`IntArray`, `StringArray`, `FloatArray`, and `DoubleArray` families.
+higher-kinded variables, and polymorphic callable values are not. `Array` is a built-in type constructor.
 
 **Overloading**: Operators can be overloaded by arity — a unary and a binary
 operator can share a name — but two binary operators with the same name are
 rejected as free declarations even if their parameter types differ. Ordinary functions cannot
 be overloaded by repeated declarations. Protocol signatures support type-based selection for
 both functions and operators, with concrete instances selected before execution.
+
+**Arrays in native structs**: A `@metal:repr` struct cannot have a field that holds an
+MML array. See [Native type declarations](#native-type-declarations).
 
 **Protocols**: Each protocol has one type parameter and can declare prerequisites. Required
 functions and operators can declare member-local type variables and constraints. Defaults and

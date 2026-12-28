@@ -93,7 +93,9 @@ object AstLookup:
 
   /** A selected navigation destination leaves the caret at its exclusive end in some editors.
     * Prefer the token under the caret; otherwise accept the immediately preceding written name.
-    * Source text distinguishes names from enclosing declaration spans returned by hover lookup.
+    * Source text distinguishes names from enclosing declaration spans returned by hover lookup. For
+    * structs, type definitions and values that lookup returns the whole declaration, so also
+    * compare the caret with the declared names.
     */
   private def navigationColumn(state: CompilerState, line: Int, col: Int): Int =
 
@@ -116,7 +118,14 @@ object AstLookup:
         if span.end.line == line && span.end.col == col
       yield col - 1
 
-      precedingName.getOrElse(col)
+      val afterDeclaredName = SourceDeclarations.members(state.module).exists {
+        case declaration: Resolvable =>
+          declaration.nameNode.spanOpt
+            .exists(span => span.end.line == line && span.end.col == col)
+        case _ => false
+      }
+
+      precedingName.getOrElse(if afterDeclaredName then col - 1 else col)
 
   private def isNonSourceRef(ref: Ref, module: Module): Boolean =
     ref.qualifier.isEmpty && ref.sourceId
@@ -420,12 +429,13 @@ object AstLookup:
     }
 
   private def findInExpr(expr: Expr, line: Int, col: Int): Option[LookupResult] =
-    if isValidSpan(expr) && !containsPosition(expr, line, col) then None
+    if !termContains(expr, line, col) then None
     else
-      // Only return results for actual terms, not for whitespace/comments within the expr span
-      expr.terms.collectFirst {
-        case t if termContains(t, line, col) => findInTerm(t, line, col)
-      }.flatten
+      expr.typeAsc.flatMap(findInType(_, line, col)).orElse {
+        expr.terms.collectFirst {
+          case t if termContains(t, line, col) => findInTerm(t, line, col)
+        }.flatten
+      }
 
   /** Checked references retain explicit type arguments and ascriptions outside the name span. */
   private def writtenRefTypes(ref: Ref): List[Type] =
@@ -435,10 +445,28 @@ object AstLookup:
     case ref: Ref =>
       containsOrInvalid(ref, line, col) ||
       (ref.source.isFromSource && writtenRefTypes(ref).exists(containsPosition(_, line, col)))
+    case app: App =>
+      containsOrInvalid(app, line, col) ||
+      app.writtenAscriptions.exists(containsPosition(_, line, col))
+    case expr: Expr =>
+      // A grouped call such as (length xs): Count keeps the annotation on its wrapper. An
+      // operand such as xs.[0]: Count keeps it on the inner term, outside the wrapper's span.
+      containsOrInvalid(expr, line, col) || expr.typeAsc.exists(containsPosition(_, line, col)) ||
+      expr.terms.match
+        case List(operand) => termContains(operand, line, col)
+        case _ => false
     case other => containsOrInvalid(other, line, col)
 
   private def findInTerm(term: Term, line: Int, col: Int): Option[LookupResult] =
     term match
+      case _: IntrinsicImpl => None
+      case _: Indexed | _: Sequence =>
+        TermTraversal
+          .children(term)
+          .iterator
+          .filter(termContains(_, line, col))
+          .flatMap(findInTerm(_, line, col))
+          .nextOption()
       case ref: Ref =>
         val explicit = ref.explicitTypeArgs.toList.flatten
         explicit.iterator.flatMap(findInType(_, line, col)).nextOption().orElse {
@@ -518,15 +546,21 @@ object AstLookup:
         None
 
   private def findInApp(app: App, line: Int, col: Int): Option[LookupResult] =
-    // Check arg first - fn may have overly broad span (e.g., lambda from let binding)
+    val annotation = app.writtenAscriptions.iterator.flatMap(findInType(_, line, col)).nextOption()
+    // A lowered let can give the callee the entire enclosing span. Prefer written operands.
     val argResult =
-      if containsOrInvalid(app.arg, line, col) then findInExpr(app.arg, line, col)
-      else None
+      if !termContains(app.arg, line, col) then None
+      else
+        app.arg.terms match
+          // Empty brackets supply a generated unit. The written expression is the array.
+          case List(unit: LiteralUnit) if !unit.source.isFromSource && app.source.isFromSource =>
+            Some(LookupResult(app.typeSpec, None, app.spanOpt))
+          case _ => findInExpr(app.arg, line, col)
 
-    argResult.orElse {
+    annotation.orElse(argResult).orElse {
       app.fn match
         case ref:      Ref if termContains(ref, line, col) => findInTerm(ref, line, col)
-        case innerApp: App if containsOrInvalid(innerApp, line, col) =>
+        case innerApp: App if termContains(innerApp, line, col) =>
           findInApp(innerApp, line, col)
         case lambda: Lambda if containsOrInvalid(lambda, line, col) =>
           findInExpr(lambda.body, line, col)
@@ -642,7 +676,8 @@ object AstLookup:
     col:    Int,
     module: Module
   ): List[SrcSpan] =
-    if isValidSpan(expr) && !containsPosition(expr, line, col) then Nil
+    val annotation = expr.typeAsc.toList.flatMap(findDefinitionInType(_, line, col, module))
+    if annotation.nonEmpty || !termContains(expr, line, col) then annotation
     else
       val fromValidSpan = expr.terms.collectFirst {
         case t if isValidSpan(t) && termContains(t, line, col) =>
@@ -776,24 +811,21 @@ object AstLookup:
         case innerApp: App => findFnRefAtCursor(innerApp.fn)
         case _ => None
 
-    val typeDefs = app.calleeAscriptions.flatMap(findDefinitionInType(_, line, col, module))
+    val typeDefs = app.writtenAscriptions.flatMap(findDefinitionInType(_, line, col, module))
     if typeDefs.nonEmpty then typeDefs
     else
       findFnRefAtCursor(app.fn) match
         case Some(ref) =>
           findDefinitionInRef(ref, line, col, module)
         case None =>
-          val argResult =
-            if containsOrInvalid(app.arg, line, col) then
-              findDefinitionInExpr(app.arg, line, col, module)
-            else Nil
+          val argResult = findDefinitionInExpr(app.arg, line, col, module)
 
           if argResult.nonEmpty then argResult
           else
             app.fn match
               case ref: Ref if termContains(ref, line, col) =>
                 findDefinitionInRef(ref, line, col, module)
-              case innerApp: App if containsOrInvalid(innerApp, line, col) =>
+              case innerApp: App if termContains(innerApp, line, col) =>
                 findDefinitionInApp(innerApp, line, col, module)
               case lambda: Lambda if containsOrInvalid(lambda, line, col) =>
                 val typeDefs =
@@ -872,6 +904,7 @@ object AstLookup:
             }
             .getOrElse(Nil)
 
+        case TypeArray(_, element) => findDefinitionInType(element, line, col, module)
         case TypeApplication(_, base, args) =>
           val baseDefs = findDefinitionInType(base, line, col, module)
           if baseDefs.nonEmpty then baseDefs
@@ -1044,8 +1077,8 @@ object AstLookup:
         else ta.id.map(TypeTarget(_))
 
       case ts: TypeStruct =>
-        findReferenceTargetInStructFields(ts, line, col, module)
-          .orElse(ts.id.map(TypeTarget(_)))
+        if containsPosition(ts.nameNode, line, col) then ts.id.map(TypeTarget(_))
+        else findReferenceTargetInStructFields(ts, line, col, module)
 
       case dm: DuplicateMember =>
         findReferenceTargetInMember(dm.originalMember, line, col, module)
@@ -1075,12 +1108,14 @@ object AstLookup:
     col:    Int,
     module: Module
   ): Option[ReferenceTarget] =
-    if isValidSpan(expr) && !containsPosition(expr, line, col) then None
+    if !termContains(expr, line, col) then None
     else
-      expr.terms.collectFirst {
-        case t if termContains(t, line, col) =>
-          findReferenceTargetInTerm(t, line, col, module)
-      }.flatten
+      expr.typeAsc.flatMap(findReferenceTargetInType(_, line, col, module)).orElse {
+        expr.terms.collectFirst {
+          case t if termContains(t, line, col) =>
+            findReferenceTargetInTerm(t, line, col, module)
+        }.flatten
+      }
 
   private def findReferenceTargetInTerm(
     term:   Term,
@@ -1189,17 +1224,17 @@ object AstLookup:
     col:    Int,
     module: Module
   ): Option[ReferenceTarget] =
-    app.calleeAscriptions
+    app.writtenAscriptions
       .find(containsPosition(_, line, col))
       .flatMap(findReferenceTargetInType(_, line, col, module))
       .orElse {
-        if containsOrInvalid(app.arg, line, col) then
+        if termContains(app.arg, line, col) then
           findReferenceTargetInExpr(app.arg, line, col, module)
         else
           app.fn match
             case ref: Ref if termContains(ref, line, col) =>
               findReferenceTargetInTerm(ref, line, col, module)
-            case innerApp: App if containsOrInvalid(innerApp, line, col) =>
+            case innerApp: App if termContains(innerApp, line, col) =>
               findReferenceTargetInApp(innerApp, line, col, module)
             case lambda: Lambda if containsOrInvalid(lambda, line, col) =>
               findReferenceTargetInTerm(lambda, line, col, module)
@@ -1268,6 +1303,7 @@ object AstLookup:
               findReferenceTargetInType(t, line, col, module)
           }.flatten
 
+        case TypeArray(_, element) => findReferenceTargetInType(element, line, col, module)
         case TypeApplication(_, base, args) =>
           findReferenceTargetInType(base, line, col, module).orElse {
             args.collectFirst {
@@ -1423,7 +1459,8 @@ object AstLookup:
     includeDeclaration: Boolean,
     module:             Module
   ): List[SrcSpan] =
-    expr.terms.flatMap(collectReferencesInTerm(_, target, includeDeclaration, module))
+    expr.terms.flatMap(collectReferencesInTerm(_, target, includeDeclaration, module)) ++
+      expr.typeAsc.toList.flatMap(collectReferencesInType(_, target, module))
 
   private def collectReferencesInTerm(
     term:               Term,
@@ -1509,7 +1546,7 @@ object AstLookup:
         collectReferencesInApp(innerApp, target, includeDeclaration, module)
       case lambda: Lambda =>
         collectReferencesInTerm(lambda, target, includeDeclaration, module)
-    val typeRefs = app.calleeAscriptions.flatMap(
+    val typeRefs = app.writtenAscriptions.flatMap(
       collectReferencesInType(_, target, module)
     )
     argRefs ++ fnRefs ++ typeRefs
@@ -1563,6 +1600,7 @@ object AstLookup:
       case NativeStruct(_, fields, _, _) =>
         fields.flatMap { case (_, t) => collectReferencesInType(t, target, module) }
 
+      case TypeArray(_, element) => collectReferencesInType(element, target, module)
       case TypeApplication(_, base, args) =>
         collectReferencesInType(base, target, module) ++
           args.flatMap(collectReferencesInType(_, target, module))
@@ -1739,6 +1777,10 @@ object AstLookup:
       case Intersection(_, types) =>
         types.map(formatTypeInner).mkString(" & ")
 
+      case TypeArray(_, element) =>
+        element match
+          case _: TypeFn | _: TypeArray => s"Array (${formatTypeInner(element)})"
+          case _ => s"Array ${formatTypeInner(element)}"
       case TypeApplication(_, base, args) =>
         s"${formatTypeInner(base)} ${args.map(formatTypeInner).mkString(" ")}"
 

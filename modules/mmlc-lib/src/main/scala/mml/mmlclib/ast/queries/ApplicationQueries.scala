@@ -45,15 +45,7 @@ object ApplicationQueries:
     * signature alone does not establish that the callee or its operands are available.
     */
   def signature(callee: Callee, index: ResolvablesIndex): Option[TypeFn] =
-    val declaredType = callee match
-      case ref: Ref =>
-        ref.resolvedId
-          .flatMap(index.lookup)
-          .collect { case value: Typeable => value }
-          .flatMap(_.typeSpec)
-      case _ => none
-
-    callee.typeSpec
-      .orElse(declaredType)
+    TypeQueries
+      .valueType(callee, index)
       .flatMap(TypeQueries.canonical(_, index))
       .collect { case callable: TypeFn => callable }

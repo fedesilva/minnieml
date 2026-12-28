@@ -121,12 +121,12 @@ class OwnershipDiagnosticCauseTests extends BaseEffFunSuite:
 
   test("a reported invalid capture explains its downstream use without deleting it") {
     val source = """
-      fn length(value: String): Int = value.length;;
+      fn text_length(value: String): Int = value.length;;
       fn consume(~value: String): Unit = println value;;
       fn example(): Int =
         let s = int_to_str 42;
         consume s;
-        let read = { length s; };
+        let read = { text_length s; };
         read ();
       ;
     """
@@ -140,7 +140,7 @@ class OwnershipDiagnosticCauseTests extends BaseEffFunSuite:
       assertEquals(original.ownerId, Some(resolvedBindingId(state.module, "example", "s")))
       assertEquals(
         original.source.spanOpt.map(_.start.index),
-        Some(source.indexOf("length s") + "length ".length)
+        Some(source.indexOf("text_length s") + "text_length ".length)
       )
       downstream.foreach { (record, error) =>
         assertEquals(error.ownerId, original.ownerId)

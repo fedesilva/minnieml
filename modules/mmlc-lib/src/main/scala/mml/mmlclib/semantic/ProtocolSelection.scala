@@ -3,24 +3,25 @@ package mml.mmlclib.semantic
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.TypeQueries
+import mml.mmlclib.ast.queries.{ConcreteTypeKey, TypeMemoryQueries, TypeQueries}
 import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 /** Candidate discovery and signature evidence are independent of expression checking. */
 object ProtocolSelection:
 
-  /** A protocol operation justified by a generic body's declared requirement. The signature ID
-    * remains the target until monomorphization replaces the rigid variable with a concrete type.
+  /** A protocol operation justified by a declared constraint or an array's element type. The
+    * signature ID identifies the operation until specialization selects its implementation.
     */
   case class ConstrainedCandidate(
     matched:      SignatureMatch,
-    protocolType: TypeVariable,
+    protocolType: Type,
     callableType: TypeFn
   ):
     def signature: ProtocolSignature = matched.registered.signature
 
-  /** Resolve signature evidence against lexical requirements and their validated prerequisites.
-    * Evidence belongs to the same variable binder; concrete instances cannot justify a rigid type.
+  /** Finds signatures whose implementation can be selected later. A rigid type variable needs a
+    * requirement on its own binder. An array without a matching Clone implementation qualifies when
+    * its elements support copying or cloning.
     */
   def constrainedCandidates(
     matches:      List[SignatureMatch],
@@ -35,27 +36,33 @@ object ProtocolSelection:
         case SignatureEvidence.Concrete(tpe, _) =>
           TypeQueries
             .canonical(tpe, index)
-            .collect { case variable: TypeVariable => variable }
-            .filter(variable =>
-              registered.protocol.id
-                .exists(declaredRequirement(_, variable, requirements, registry))
-            )
-            .flatMap { variable =>
+            .filter {
+              case variable: TypeVariable =>
+                registered.protocol.id.exists(
+                  declaredRequirement(_, variable, requirements, registry)
+                )
+              case array: TypeArray =>
+                registered.signature.id.contains(CloneTargets.signatureId) &&
+                matched.implementationIds.isEmpty &&
+                satisfiesRequirement(CloneTargets.protocolId, array, requirements, registry, index)
+              case _ => false
+            }
+            .flatMap { protocolType =>
               val callable = matched.memberCall.map(_.callable).orElse {
                 for
                   binder <- registered.protocol.typeParameter.resolvedId
                   declared <- signatureType(registered.signature)
-                yield TypeSubstitution(declared, Map(binder -> variable))
+                yield TypeSubstitution(declared, Map(binder -> protocolType))
               }
-              callable.map(ConstrainedCandidate(matched, variable, _))
+              callable.map(ConstrainedCandidate(matched, protocolType, _))
             }
             .toList
         case _ => Nil
     }
 
-  /** Check a requirement at a generic use. Rigid arguments require lexical evidence; concrete
-    * arguments require an accepted instance. Concrete registrations cannot justify a rigid
-    * variable.
+  /** Checks a protocol requirement at a generic use. A rigid type variable needs a matching lexical
+    * constraint. An array satisfies Clone when its elements copy by value or recursively satisfy
+    * Clone. Other concrete types need a usable instance.
     */
   def satisfiesRequirement(
     protocolId:   String,
@@ -67,6 +74,9 @@ object ProtocolSelection:
     TypeQueries.canonical(tpe, index) match
       case Some(variable: TypeVariable) =>
         declaredRequirement(protocolId, variable, requirements, registry)
+      case Some(array: TypeArray) if protocolId == CloneTargets.protocolId =>
+        TypeMemoryQueries.copiesByValue(array.element, index) ||
+        satisfiesRequirement(protocolId, array.element, requirements, registry, index)
       case Some(concrete) => registry.usableInstance(protocolId, concrete, index).isRight
       case None => false
 
@@ -299,7 +309,7 @@ object ProtocolSelection:
     index:        ResolvablesIndex
   ): List[ProtocolTypeRequirement] =
 
-    val empty = (Set.empty[(SourceOrigin, ProtocolTypeKey)], List.empty[ProtocolTypeRequirement])
+    val empty = (Set.empty[(SourceOrigin, ConcreteTypeKey)], List.empty[ProtocolTypeRequirement])
     val (_, retained) = requirements.foldLeft(empty) { case ((seen, result), requirement) =>
       ProtocolRegistry.typeKey(requirement.concreteType, index).toOption match
         case Some(key) =>
@@ -360,6 +370,9 @@ object ProtocolSelection:
                   )
 
                 case SignatureEvidence.Incompatible => evidence
+
+            case (Some(left: TypeArray), Some(right: TypeArray)) =>
+              matchChildren(left, right, source, evidence)
 
             case (Some(left: TypeFn), Some(right: TypeFn)) if left.sameInputModes(right) =>
               matchChildren(left, right, source, evidence)

@@ -2,14 +2,14 @@
 // Matrices are N x N, flattened into 1D arrays of size N*N
 // Access: index = row * N + col
 
-fn fill_matrix(arr: IntArray, n: Int, seed: Int): Unit =
+fn fill_matrix(arr: Array Int, n: Int, seed: Int): Unit =
   let size = n * n;
 
   fn fill_matrix_loop(i: Int, current_seed: Int): Unit =
     if i < size then
       let next_seed = (current_seed * 25173 + 13849) % 65536;
       // Values in [-50, 49] keep the 500x500 products and trace within Int32.
-      ar_int_set arr i ((next_seed % 100) - 50);
+      arr.[i] = ((next_seed % 100) - 50);
       fill_matrix_loop (i + 1) next_seed;
     ;
   ;
@@ -17,7 +17,7 @@ fn fill_matrix(arr: IntArray, n: Int, seed: Int): Unit =
   fill_matrix_loop 0 seed;
 ;
 
-fn mat_mul(a: IntArray, b: IntArray, c: IntArray, n: Int): Unit =
+fn mat_mul(a: Array Int, b: Array Int, c: Array Int, n: Int): Unit =
   // Outer loop: i from 0 to n
   fn mat_mul_i(i: Int): Unit =
     // Middle loop: j from 0 to n
@@ -30,8 +30,8 @@ fn mat_mul(a: IntArray, b: IntArray, c: IntArray, n: Int): Unit =
           // B[k][j]: strided access
           let idx_b = (k * n) + j;
 
-          let val_a = ar_int_get a idx_a;
-          let val_b = ar_int_get b idx_b;
+          let val_a = a.[idx_a];
+          let val_b = b.[idx_b];
 
           mat_mul_k (k + 1) (acc + (val_a * val_b));
         else
@@ -42,7 +42,7 @@ fn mat_mul(a: IntArray, b: IntArray, c: IntArray, n: Int): Unit =
       if j < n then
         let val = mat_mul_k 0 0;
         let idx_c = (i * n) + j;
-        ar_int_set c idx_c val;
+        c.[idx_c] = val;
         mat_mul_j (j + 1);
       ;
     ;
@@ -57,11 +57,11 @@ fn mat_mul(a: IntArray, b: IntArray, c: IntArray, n: Int): Unit =
 ;
 
 // Verify result (Trace)
-fn trace(arr: IntArray, n: Int): Int =
+fn trace(arr: Array Int, n: Int): Int =
   fn trace_loop(i: Int, acc: Int): Int =
     if i < n then
       let idx = (i * n) + i;
-      let val = ar_int_get arr idx;
+      let val = arr.[idx];
       trace_loop (i + 1) (acc + val);
     else
       acc;
@@ -74,9 +74,9 @@ fn trace(arr: IntArray, n: Int): Int =
 pub fn main(): Unit =
   // 500x500 matrix = 250,000 elements.
   let n = 500;
-  let a = ar_int_new (n * n);
-  let b = ar_int_new (n * n);
-  let c = ar_int_new (n * n);
+  let a = array_new (n * n) 0;
+  let b = array_new (n * n) 0;
+  let c = array_new (n * n) 0;
 
   fill_matrix a n 42;
   fill_matrix b n 1337;

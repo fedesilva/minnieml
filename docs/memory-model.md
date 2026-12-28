@@ -49,12 +49,13 @@ see [Clone operations](#clone-operations).
 
 A type is a **heap type** if values of that type require destruction.
 
-- **Native types** that allocate memory (e.g. `String`, `Buffer`, `IntArray`,
-  `StringArray`, `FloatArray`, `DoubleArray`).
+- **Native types** that allocate memory, including `String` and `Buffer`.
+- **Arrays** own their storage and every initialized element.
 - **User-defined structs** that contain a heap-typed or function-typed field (transitively).
 
 Primitive types (`Int`, `Float`, `Bool`, `Unit`) and structs with only primitive fields
-are value types and require no ownership tracking.
+need no destruction. A struct still moves into an owning array slot. Reading the
+struct back [borrows it from the array](#array-element-borrows).
 
 ---
 
@@ -723,14 +724,63 @@ Custom or unknown payload destructors retain their execution order.
 These restrictions describe compiler support. Ownership alone does not require them.
 Use-after-move rejection and keeping borrows within their owners' lifetimes remain model rules.
 
+### Array element borrows
+
+Reading a scalar copies it. Reading an aggregate, including a scalar-only struct,
+borrows it from the array. A pointer projected from a borrowed string retains the
+borrow. A function can return an independent copy made with `^` or a copied scalar.
+It cannot return the borrowed element.
+
+Replacing any slot ends all earlier element borrows of that array. The compiler
+checks borrows held in arguments, closures and local aliases through calls.
+For nested arrays, updating `row.[0]` leaves `row` usable. Replacing an element
+of `rows` invalidates a row borrowed from `rows`. A fresh read starts a new borrow.
+The write installs the replacement before destroying the displaced value.
+
+The compiler cannot inspect a native function. A call to one ends the element borrows
+of every array it receives, including arrays in struct fields. It can also call any
+function it receives, and pass it storage from its other arguments. Functions inside a
+struct or an array are not followed one by one: the call counts as running every function
+of that type that the module uses as a value. Unless the native
+function allocates its result, a returned array, string or function may share storage
+with the arguments and with other native results. It may also be part of an array
+element, so replacing a slot in an array that the function received ends its use.
+
+The compiler does not track a raw pointer that a native function returns, such as a
+`RawPtr` or `CharPtr`. Only native code can read through it, and that code must not use
+it after the array element or string it points to is replaced, moved or released. A raw
+pointer in a returned struct is tracked only when the struct also holds a string, an array
+or a function. The struct can then be part of an array element, and a pointer read from it
+ends with the struct.
+
+The compiler assumes that a native function does not return an array that is itself an
+element of an array it stores.
+
+A field of a native struct cannot hold an MML array. Copying a native struct copies its
+fields, and the struct may have no destructor, so such an array would have no single
+owner. The compiler reports the field at the struct's declaration.
+
+Releasing a closure runs the destructors of the values it owns, whether or not it was
+called. A destructor that replaces a slot in a global array therefore ends borrows of
+that array's elements. When the compiler does not know which closure is released, for
+example one stored in an array, it applies the destructors of every closure that owns
+its captures.
+
+The compiler does not follow functions through a cloned array. Calling one read from
+`^handlers` is rejected. Clone each element instead, as in
+`array_init (length handlers) { i -> ^(handlers.[i]) }`.
+
+A function without captures has no environment, so `array_init` and `array_new` can
+place the same one in every slot. A function with captures must be created for each slot.
+
 ### Clone operations
 
 `^value` selects the declared Clone instance, borrows its input, and produces an independent
-owned copy. Native instances forward to `clone_String`, `clone_Buffer`, `clone_Rng`,
-`clone_IntArray`, `clone_StringArray`, `clone_FloatArray`, and `clone_DoubleArray`; each helper
-explicitly names its `__clone_*` C symbol. Generated struct instances and internal duplication
-use the same protocol member lookup. Ownership-tracked instances cannot simply return their
-borrowed input.
+owned copy. Native instances forward to `clone_String`, `clone_Buffer` and `clone_Rng`.
+Each helper explicitly names its `__clone_*` C symbol. Array cloning allocates new
+storage and copies scalars or calls the element's Clone member in index order.
+Generated struct instances and internal duplication use the same protocol member
+lookup. Ownership-tracked instances cannot simply return their borrowed input.
 
 The compiler still inserts implicit clones at these boundaries:
 

@@ -3,6 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.{NativeTypeQueries, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticId, DiagnosticStore}
 
@@ -53,7 +54,8 @@ object TypeResolver:
     )
     // Resolve declarations first so an instance can inherit a later signature's type scope.
     val resolution = for
-      declarations <- state.module.members.traverse(resolveMember(_, scope))
+      resolved <- state.module.members.traverse(resolveMember(_, scope))
+      declarations <- checkArrayAliases(resolved)
       resolvedScope = scope.copy(protocols = declarations.collect { case p: Protocol => p })
       members <- declarations.traverse {
         case instance: ProtocolInstance =>
@@ -75,11 +77,64 @@ object TypeResolver:
     state
       .copy(diagnostics = resolved.diagnostics, bindingIds = resolved.bindingIds)
       .withModule(module)
+      .addErrors(nativeArrayFields(module).map(SemanticError.TypeCheckingError(_)))
+
+  /** Finds the fields of native structs that hold an array. Copying a native struct copies its
+    * fields, and it may have no destructor, so such an array would have no single owner. A field
+    * whose type is another native struct is reported at that declaration.
+    */
+  private def nativeArrayFields(module: Module): List[TypeError] =
+    val index = module.resolvables
+    for
+      case struct @ TypeDef(typeSpec = Some(native: NativeStruct)) <- module.members
+      (field, tpe) <- native.fields
+      if NativeTypeQueries.resolveNativeType(tpe, index).isEmpty
+      if TypeQueries.arrayElements(tpe, index).nonEmpty
+    yield TypeError.ArrayInNativeStruct(struct, field, tpe, phaseName)
+
+  /** Rejects aliases that contain themselves through an array, such as `type Rec = Array Rec`. An
+    * error node replaces the reference that closes the cycle, so later phases see a finite type. A
+    * struct can refer to itself through an array because its name already identifies the type.
+    */
+  private def checkArrayAliases(members: List[Member]): Resolution[List[Member]] =
+    val aliases = members.collect { case a: TypeAlias => a }.flatMap(a => a.id.map(_ -> a)).toMap
+
+    def reaches(tpe: Type, owner: String, seen: Set[String]): Boolean =
+      TypeTraversal.exists(tpe) {
+        case ref: TypeRef =>
+          ref.resolvedId.exists { id =>
+            id == owner || (!seen(id) && aliases
+              .get(id)
+              .exists(a => reaches(a.typeRef, owner, seen + id)))
+          }
+        case _ => false
+      }
+
+    def check(tpe: Type, owner: String, inArray: Boolean): Resolution[Type] = tpe match
+      case ref: TypeRef if inArray && reaches(ref, owner, Set.empty) =>
+        val error = TypeError.RecursiveArrayAlias(ref, phaseName)
+        report(SemanticError.TypeCheckingError(error))
+          .map(causes => RecursiveArrayAliasError(ref.source, ref, causes))
+      case other =>
+        val element = inArray || other.isInstanceOf[TypeArray]
+        TypeTraversal.traverseChildren(other)(check(_, owner, element))
+
+    members.traverse {
+      case alias: TypeAlias =>
+        alias.id
+          .fold(alias.pure[Resolution]) { owner =>
+            check(alias.typeRef, owner, inArray = false).map(tpe => alias.copy(typeRef = tpe))
+          }
+          .widen[Member]
+      case member => member.pure[Resolution]
+    }
 
   private def buildTypeMap(members: List[Member]): TypeMap =
     members.collect { case declaration: ResolvableType => declaration }.groupBy(_.name)
 
-  /** Alias metadata retains nominal targets; native representation remains on the declaration. */
+  /** Follows an alias chain to a named type reference or a structural array type. Native layout
+    * stays on the declaration. Cyclic or unresolved chains yield no type.
+    */
   @scala.annotation.tailrec
   private def computeTypeSpecForAlias(
     tpe:   Type,
@@ -87,7 +142,8 @@ object TypeResolver:
     seen:  Set[String]
   ): Option[Type] =
     tpe match
-      case ref: TypeRef if !ref.resolvedId.exists(seen.contains) =>
+      case array: TypeArray => array.some
+      case ref:   TypeRef if !ref.resolvedId.exists(seen.contains) =>
         ref.resolvedId.flatMap(index.lookupType) match
           case Some(alias: TypeAlias) =>
             computeTypeSpecForAlias(alias.typeRef, index, seen ++ ref.resolvedId)

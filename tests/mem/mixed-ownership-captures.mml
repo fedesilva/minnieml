@@ -156,24 +156,23 @@ fn shadowed_capture(flag: Bool, scoped: Bool): Int =
   check (value.length + f 1 == 8);
 ;
 
-fn decide(trace: IntArray, flag: Bool): Bool =
-  ar_int_set trace 0 (ar_int_get trace 0 + 1);
+fn decide(trace: Array Int, flag: Bool): Bool =
+  trace.[0] = (trace.[0] + 1);
   flag;
 ;
 
-fn allocate(trace: IntArray): String =
-  ar_int_set trace 1 (ar_int_get trace 1 + 1);
+fn allocate(trace: Array Int): String =
+  trace.[1] = (trace.[1] + 1);
   to_str 123;
 ;
 
 fn capture_effects(flag: Bool): Int =
-  let trace = ar_int_new 2;
-  ar_int_fill trace 0;
+  let trace = [0, 0];
   let value = if decide trace flag then allocate trace; else "abc";;
   let f = ~{ n: Int -> value.length + n; };
   let result = f 1 + f 2;
   let allocations = if flag then 1; else 0;;
-  check (result == 9 and ar_int_get trace 0 == 1 and ar_int_get trace 1 == allocations);
+  check (result == 9 and trace.[0] == 1 and trace.[1] == allocations);
 ;
 
 fn recursive_capture(flag: Bool): Int =
@@ -219,4 +218,4 @@ fn run(remaining: Int, seed: Int, failures: Int): Int =
   ;
 ;
 
-pub fn main(args: StringArray): Int = run 4 (ar_str_len args) 0;;
+pub fn main(args: Array String): Int = run 4 (length args) 0;;

@@ -73,7 +73,7 @@ class PreCodegenValidatorSuite extends BaseEffFunSuite:
     }
   }
 
-  test("binary mode main function with non-StringArray parameter is not a valid entry point") {
+  test("binary mode main function with non-Array String parameter is not a valid entry point") {
     val source = """
       fn main(a: Int32) = 1;;
     """
@@ -86,9 +86,9 @@ class PreCodegenValidatorSuite extends BaseEffFunSuite:
     }
   }
 
-  test("binary mode main function with StringArray parameter is valid") {
+  test("binary mode main function with Array String parameter is valid") {
     val source = """
-      pub fn main(args: StringArray): Unit = ();;
+      pub fn main(args: Array String): Unit = ();;
     """
     semStateNotFailed(source).map { state =>
       val validatedState = PreCodegenValidator.validate(CompilationMode.Exe)(state)
@@ -96,9 +96,20 @@ class PreCodegenValidatorSuite extends BaseEffFunSuite:
     }
   }
 
-  test("binary mode consuming StringArray main parameter is not a valid entry point") {
+  test("binary mode rejects an array of non-String arguments") {
+    semStateNotFailed("pub fn main(args: Array Int): Unit = ();;").map { state =>
+      val validated = PreCodegenValidator.validate(CompilationMode.Exe)(state)
+      assertEquals(
+        validated.errors,
+        Vector(InvalidEntryPoint(EntryPointError.NotFound(state.module.source)))
+      )
+      assertEquals(validated.entryPoint, None)
+    }
+  }
+
+  test("binary mode consuming Array String main parameter is not a valid entry point") {
     val source = """
-      fn main(~args: StringArray): Unit = ();;
+      fn main(~args: Array String): Unit = ();;
     """
     semStateNotFailed(source).map { state =>
       val validatedState = PreCodegenValidator.validate(CompilationMode.Exe)(state)

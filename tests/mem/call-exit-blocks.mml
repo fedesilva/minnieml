@@ -8,23 +8,23 @@ fn combine(left: Int, right: Int): Int = left + right;;
 fn keep(effect: Unit, value: Int): Int = value;;
 fn invoke(f: Unit -> Bool): Bool = f ();;
 
-fn mark(trace: IntArray, digit: Int, value: Int): Int =
-  ar_int_set trace 0 (ar_int_get trace 0 * 10 + digit);
+fn mark(trace: Array Int, digit: Int, value: Int): Int =
+  trace.[0] = (trace.[0] * 10 + digit);
   value;
 ;
 
-fn effect(trace: IntArray, digit: Int): Unit =
-  ar_int_set trace 0 (ar_int_get trace 0 * 10 + digit);
+fn effect(trace: Array Int, digit: Int): Unit =
+  trace.[0] = (trace.[0] * 10 + digit);
 ;
 
-fn direct(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn direct(enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     combine (if flag then mark trace 1 10; else mark trace 2 20;) (mark trace 3 7);
   else 3;
   ;
 ;
 
-fn local(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn local(enabled: Bool, flag: Bool, trace: Array Int): Int =
   fn sum(left: Int, right: Int): Int = left + right;;
   if enabled then
     sum (if flag then mark trace 1 10; else mark trace 2 20;) (mark trace 3 7);
@@ -32,7 +32,7 @@ fn local(enabled: Bool, flag: Bool, trace: IntArray): Int =
   ;
 ;
 
-fn known(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn known(enabled: Bool, flag: Bool, trace: Array Int): Int =
   let seed = 7;
   fn add(value: Int): Int = value + seed;;
   if enabled then add (if flag then mark trace 1 10; else mark trace 2 20;);
@@ -40,27 +40,27 @@ fn known(enabled: Bool, flag: Bool, trace: IntArray): Int =
   ;
 ;
 
-fn indirect(f: Int -> Int, enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn indirect(f: Int -> Int, enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then f (if flag then mark trace 1 10; else mark trace 2 20;);
   else 3;
   ;
 ;
 
-fn qualified(yes: Ops, no: Ops, enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn qualified(yes: Ops, no: Ops, enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     (if mark trace 2 (if flag then 1; else 0;) == 1 then yes; else no;).call (mark trace 1 7);
   else 3;
   ;
 ;
 
-fn qualified_closure(yes: Ops, no: Ops, enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn qualified_closure(yes: Ops, no: Ops, enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     (if invoke { effect trace 2; flag } then yes; else no;).call (mark trace 1 7);
   else 3;
   ;
 ;
 
-fn qualified_value(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn qualified_value(enabled: Bool, flag: Bool, trace: Array Int): Int =
   let yes = Value 10;
   let no = Value 20;
   if enabled then
@@ -69,14 +69,14 @@ fn qualified_value(enabled: Bool, flag: Bool, trace: IntArray): Int =
   ;
 ;
 
-fn unit_arg(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn unit_arg(enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     keep (if flag then effect trace 1; else effect trace 2;) (mark trace 3 7);
   else 3;
   ;
 ;
 
-fn known_qualified(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn known_qualified(enabled: Bool, flag: Bool, trace: Array Int): Int =
   let seed = 7;
   fn ~add(value: Int): Int = value + seed;;
   let box = Ops add;
@@ -88,36 +88,35 @@ fn known_qualified(enabled: Bool, flag: Bool, trace: IntArray): Int =
   ;
 ;
 
-fn operator(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn operator(enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then (if flag then mark trace 1 10; else mark trace 2 20;) + (mark trace 3 7);
   else 3;
   ;
 ;
 
-fn check(value: Int, expected: Int, trace: IntArray, expected_trace: Int): Int =
-  let valid = value == expected and ar_int_get trace 0 == expected_trace;
-  ar_int_set trace 0 0;
+fn check(value: Int, expected: Int, trace: Array Int, expected_trace: Int): Int =
+  let valid = value == expected and trace.[0] == expected_trace;
+  trace.[0] = 0;
   if valid then 0; else 1;
   ;
 ;
 
-fn fill(values: IntArray, count: Int, flag: Bool): Unit =
+fn fill(values: Array Int, count: Int, flag: Bool): Unit =
   fn loop(i: Int): Unit =
     if i < count then
       let selected = if flag then i % 2 == 0; else i % 2 != 0;;
-      ar_int_set values i (if selected then 1; else 0;);
+      values.[i] = (if selected then 1; else 0;);
       loop (i + 1);
     ;
   ;
   loop 0;
 ;
 
-pub fn main(args: StringArray): Int =
-  let count = ar_str_len args;
+pub fn main(args: Array String): Int =
+  let count = length args;
   let enabled = count < 2;
   let flag = count == 0;
-  let trace = ar_int_new 1;
-  ar_int_fill trace 0;
+  let trace = [0];
   let pair = if flag then 13; else 23;;
   let selected = if flag then 1; else 2;;
   let base = if flag then 10; else 20;;
@@ -152,11 +151,11 @@ pub fn main(args: StringArray): Int =
       callee_trace
     ;
   let j = check (qualified_value enabled flag trace) single trace predicate_trace;
-  let values = ar_int_new 10000;
+  let values = array_new 10000 0;
   fill values 10000 flag;
   let first = if flag then 1; else 0;;
   let last = if flag then 0; else 1;;
-  let loop_ok = ar_int_get values 0 == first and ar_int_get values 9999 == last;
+  let loop_ok = values.[0] == first and values.[9999] == last;
   if a + b + c + d + e + f + g + h + i + j == 0 and loop_ok then 0;
   else 1;
   ;

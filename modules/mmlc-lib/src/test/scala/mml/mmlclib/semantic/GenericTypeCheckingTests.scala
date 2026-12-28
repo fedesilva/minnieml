@@ -2,6 +2,7 @@ package mml.mmlclib.semantic
 
 import cats.effect.IO
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.termLambda
@@ -29,12 +30,12 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       case ref: Ref if ref.resolvedId == target.id => ref
     }
 
-  private def typeKey(tpe: Type, state: CompilerState): ProtocolTypeKey =
+  private def typeKey(tpe: Type, state: CompilerState): ConcreteTypeKey =
     ProtocolRegistry
       .typeKey(tpe, state.module.resolvables)
       .fold(error => fail(s"Expected concrete fixture type: $error"), identity)
 
-  private def namedKey(name: String, state: CompilerState): ProtocolTypeKey =
+  private def namedKey(name: String, state: CompilerState): ConcreteTypeKey =
     typeKey(typeReference(name, state.module.resolvables), state)
 
   private def assertResult(state: CompilerState, name: String, expected: String): Unit =
@@ -278,7 +279,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       assertEquals(refs.size, 2)
       val integer       = namedKey("Int", state)
       val selectedTypes = refs.flatMap(_.typeArgs).map(typeKey(_, state)).toSet
-      assertEquals(selectedTypes, Set(integer, ProtocolTypeKey.Function(List(integer), integer)))
+      assertEquals(selectedTypes, Set(integer, ConcreteTypeKey.Function(List(integer), integer)))
     }
 
   test("local generic declarations keep independent concrete substitutions at every use"):
@@ -384,7 +385,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
           val result = binding(state, "result")
           assertEquals(
             typeKey(result.typeSpec.getOrElse(fail("Missing function type")), state),
-            ProtocolTypeKey.Function(List(tpe), tpe)
+            ConcreteTypeKey.Function(List(tpe), tpe)
           )
           val calls = referencesTo(result, binding(state, "identity"))
           assertEquals(calls.size, 1)
@@ -414,7 +415,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       assertEquals(
         calls.head.typeArgs.map(typeKey(_, state)),
         List(
-          ProtocolTypeKey.Function(List(namedKey("Int", state)), namedKey("Person", state))
+          ConcreteTypeKey.Function(List(namedKey("Int", state)), namedKey("Person", state))
         )
       )
     }
@@ -426,7 +427,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
           val mismatches = failures(state).collect { case error: TypeError.TypeMismatch =>
             error
           }
-          val constructorType = ProtocolTypeKey.Function(
+          val constructorType = ConcreteTypeKey.Function(
             List(namedKey("Int", state)),
             namedKey("Person", state)
           )
@@ -446,7 +447,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       val mismatches = failures(state).collect { case error: TypeError.TypeMismatch => error }
       assert(mismatches.exists { error =>
         typeKey(error.expected, state) == namedKey("Bool", state) &&
-        typeKey(error.actual, state) == ProtocolTypeKey.Function(
+        typeKey(error.actual, state) == ConcreteTypeKey.Function(
           List(namedKey("Int", state)),
           namedKey("Person", state)
         )
@@ -462,7 +463,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
             assertResult(state, "result", "Person")
             val result = binding(state, "result")
             val calls  = referencesTo(result, binding(state, "identity"))
-            val constructorType = ProtocolTypeKey.Function(
+            val constructorType = ConcreteTypeKey.Function(
               List(namedKey("Int", state)),
               namedKey("Person", state)
             )
@@ -614,7 +615,7 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       assertEquals(callbacks.head.body.typeSpec.map(typeKey(_, state)), Some(boolean))
       assertEquals(
         callbacks.head.typeSpec.map(typeKey(_, state)),
-        Some(ProtocolTypeKey.Function(List(integer), boolean))
+        Some(ConcreteTypeKey.Function(List(integer), boolean))
       )
     }
 
@@ -639,8 +640,8 @@ class GenericTypeCheckingTests extends BaseEffFunSuite:
       assertEquals(
         callbacks.flatMap(_.typeSpec).map(typeKey(_, state)),
         List(
-          ProtocolTypeKey.Function(List(boolean), boolean),
-          ProtocolTypeKey.Function(List(integer), boolean)
+          ConcreteTypeKey.Function(List(boolean), boolean),
+          ConcreteTypeKey.Function(List(integer), boolean)
         )
       )
       assertEquals(

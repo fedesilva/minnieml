@@ -1,6 +1,7 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.{callRootReference, termApplication}
 
@@ -249,8 +250,8 @@ class ProtocolMemberCallTests extends BaseEffFunSuite:
             ) =>
           alternatives.map(a => (a.protocolName, a.name, key(a.functionType)))
       }
-      val first = ProtocolTypeKey.Function(List(ProtocolTypeKey.Function(List(int), box), int), box)
-      val second = ProtocolTypeKey.Function(List(int), ProtocolTypeKey.Function(List(box), box))
+      val first = ConcreteTypeKey.Function(List(ConcreteTypeKey.Function(List(int), box), int), box)
+      val second = ConcreteTypeKey.Function(List(int), ConcreteTypeKey.Function(List(box), box))
       assertEquals(choices.map(_.size).toList, List(2))
       assertEquals(
         choices.flatten.toSet,

@@ -10,14 +10,14 @@ fn abs(x: Int): Int =
 ;
 
 /* Entry point for is_safe, calls recursive is_safe_loop */
-fn is_safe(board: IntArray, row: Int, col: Int): Bool =
+fn is_safe(board: Array Int, row: Int, col: Int): Bool =
 
   // Check if placing queen at (row, col) is safe
-  fn is_safe_loop(board: IntArray, row: Int, col: Int, check_row: Int): Bool =
+  fn is_safe_loop(board: Array Int, row: Int, col: Int, check_row: Int): Bool =
     if check_row >= row then
       true;
     else
-      let queen_col = unsafe_ar_int_get board check_row;
+      let queen_col = board.![check_row];
       let same_col = queen_col == col;
       let row_diff = abs (row - check_row);
       let col_diff = abs (col - queen_col);
@@ -38,13 +38,13 @@ fn is_safe(board: IntArray, row: Int, col: Int): Bool =
 ;
 
 // Single recursive function - calls itself for both columns and rows
-fn solve_cols(board: IntArray, row: Int, n: Int, col: Int, acc: Int): Int =
+fn solve_cols(board: Array Int, row: Int, n: Int, col: Int, acc: Int): Int =
   if col >= n then
     acc;
   else
     let solutions_from_col =
       if is_safe board row col then
-        unsafe_ar_int_set board row col;
+        board.![row] = col;
         if row == (n - 1) then
           1;
         else
@@ -60,7 +60,7 @@ fn solve_cols(board: IntArray, row: Int, n: Int, col: Int, acc: Int): Int =
 
 pub fn main(): Unit =
   let n = 12;
-  let board = ar_int_new n;
+  let board = array_new n 0;
 
   let solutions = solve_cols board 0 n 0 0;  // Start directly
   println ("Solutions for " ++ (to_str n) ++ "-queens: " ++ (to_str solutions));

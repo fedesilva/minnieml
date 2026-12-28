@@ -92,6 +92,17 @@ enum Visibility derives CanEqual:
 /** Represents a top level member of a module. */
 trait Member extends AstNode
 
+/** Stable IDs for module declarations. Standard type definitions and aliases have distinct kinds,
+  * even when both names resolve to the same type.
+  */
+object DeclarationIds:
+  def declaration(moduleName: String, name: String, kind: String = "bnd"): String =
+    s"$moduleName::$kind::$name"
+
+  def standardBinding(name: String): String = declaration("stdlib", name)
+
+  def standardTypeDefinition(name: String): String = declaration("stdlib", name, "typedef")
+
 trait Resolvable extends AstNode:
   def nameNode: Name
   def name:     String = nameNode.value

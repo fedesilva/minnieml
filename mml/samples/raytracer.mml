@@ -27,10 +27,10 @@ inline fn dot(u: Vec3, v: Vec3): Float =
 
 inline fn length_squared(v: Vec3): Float = dot v v;;
 
-inline fn length(v: Vec3): Float = sqrt (length_squared v);;
+inline fn vec_length(v: Vec3): Float = sqrt (length_squared v);;
 
 inline fn unit_vector(v: Vec3): Vec3 =
-  vec_scale v (1.0 / (length v));
+  vec_scale v (1.0 / (vec_length v));
 ;
 
 // --- Scene Geometry ---
@@ -138,12 +138,10 @@ fn ray_color(r: Ray): Vec3 =
 ;
 // --- Batch Rendering ---
 // Separate computation from I/O for SIMD vectorization opportunity.
-// Each row is computed into FloatArrays, then written to the buffer.
+// Each row is computed into an array of colors, then written to the buffer.
 
 fn compute_row(
-  r_arr: FloatArray,
-  g_arr: FloatArray,
-  b_arr: FloatArray,
+  row: Array Vec3,
   i: Int,
   j: Int,
   width: Int,
@@ -163,29 +161,23 @@ fn compute_row(
     let direction = vec_sub target origin;
 
     let r = Ray origin direction;
-    let color = ray_color r;
+    row.![i] = ray_color r;
 
-    unsafe_ar_float_set r_arr i color.x;
-    unsafe_ar_float_set g_arr i color.y;
-    unsafe_ar_float_set b_arr i color.z;
-
-    compute_row r_arr g_arr b_arr (i + 1) j width height
+    compute_row row (i + 1) j width height
       origin ll_corner horizontal vertical;
   ;
 ;
 
 fn write_row(
   buf: Buffer,
-  r_arr: FloatArray,
-  g_arr: FloatArray,
-  b_arr: FloatArray,
+  row: Array Vec3,
   i: Int,
   width: Int
 ): Unit =
   if i < width then
-    let ir = 255.999 * (unsafe_ar_float_get r_arr i);
-    let ig = 255.999 * (unsafe_ar_float_get g_arr i);
-    let ib = 255.999 * (unsafe_ar_float_get b_arr i);
+    let ir = 255.999 * row.![i].x;
+    let ig = 255.999 * row.![i].y;
+    let ib = 255.999 * row.![i].z;
 
     buffer_write_int buf (float_to_int ir);
     buffer_write buf " ";
@@ -193,15 +185,13 @@ fn write_row(
     buffer_write buf " ";
     buffer_writeln_int buf (float_to_int ib);
 
-    write_row buf r_arr g_arr b_arr (i + 1) width;
+    write_row buf row (i + 1) width;
   ;
 ;
 
 fn render_rows(
   buf: Buffer,
-  r_arr: FloatArray,
-  g_arr: FloatArray,
-  b_arr: FloatArray,
+  row: Array Vec3,
   j: Int,
   width: Int,
   height: Int,
@@ -211,10 +201,10 @@ fn render_rows(
   vertical: Vec3
 ): Unit =
   if j >= 0 then
-    compute_row r_arr g_arr b_arr 0 j width height
+    compute_row row 0 j width height
       origin ll_corner horizontal vertical;
-    write_row buf r_arr g_arr b_arr 0 width;
-    render_rows buf r_arr g_arr b_arr (j - 1) width height
+    write_row buf row 0 width;
+    render_rows buf row (j - 1) width height
       origin ll_corner horizontal vertical;
   ;
 ;
@@ -237,10 +227,8 @@ pub fn main(): Unit =
     (0.0 - (viewport_height / 2.0))
     (0.0 - focal_length);
 
-  // Per-row float buffers (allocated once, reused across rows)
-  let r_arr = ar_float_new image_width;
-  let g_arr = ar_float_new image_width;
-  let b_arr = ar_float_new image_width;
+  // Row of colors (allocated once, reused across rows)
+  let row = array_new image_width (Vec3 0.0 0.0 0.0);
 
   // Stdout buffer
   let buf = mkBufferWithFd 1;
@@ -253,7 +241,7 @@ pub fn main(): Unit =
   buffer_writeln buf "255";
 
   // Render
-  render_rows buf r_arr g_arr b_arr (image_height - 1) image_width image_height
+  render_rows buf row (image_height - 1) image_width image_height
     origin ll_corner horizontal vertical;
 
   flush buf;

@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import mml.mmlclib.ast.*
 import mml.mmlclib.ast.queries.{
   ApplicationQueries,
+  IntrinsicBody,
   NativeTypeQueries,
   TypeMemoryQueries,
   TypeQueries
@@ -13,8 +14,8 @@ import mml.mmlclib.compiler.CompilerState
 
 import BindingIds.Allocation
 
-/** Supplied arguments become values before a partial application's lambda is created. Field
-  * qualifiers retain their owners in local bindings around the field's consumer.
+/** Evaluates supplied arguments before creating a partial application's lambda. Local bindings keep
+  * temporary arrays and records alive through uses of their borrowed elements and fields.
   */
 object PartialApplicationElaborator:
 
@@ -280,8 +281,15 @@ object PartialApplicationElaborator:
                   rewrittenArgs.size < signature.paramTypes.length =>
               elaborate(app, function.value, rewrittenArgs, signature, owner, index, values)
             case _ =>
+              // A borrowed result must retain a temporary receiver through its consumer.
+              val borrowsElement = app.typeSpec.exists(
+                !TypeMemoryQueries.copiesByValue(_, index)
+              ) &&
+                values
+                  .invokedLambdas(app)
+                  .exists(lambda => IntrinsicBody.operation(lambda).exists(_.readsElement))
               val prepared =
-                if forceArguments || function.bindings.nonEmpty ||
+                if forceArguments || borrowsElement || function.bindings.nonEmpty ||
                   rewrittenArgs.exists(_.bindings.nonEmpty)
                 then rewrittenArgs.traverse(prepareTypedArgument(_, owner, index))
                 else rewrittenArgs.pure[Allocation]
@@ -486,6 +494,7 @@ object PartialApplicationElaborator:
         typeSpec = term.typeSpec,
         isMove   = transferred.nonEmpty || (!borrowsHeap && !borrowsCallee),
         meta = LambdaMeta(
+          forwardsCall         = true,
           isPartialApplication = args.nonEmpty,
           transferredCaptures  = transferred,
           borrowedCaptures     = borrowed ++ borrowedCallee

@@ -1,12 +1,12 @@
 // Argument statements and selected branches run exactly once, in source order.
-fn mark(trace: IntArray, digit: Int): Unit =
-  ar_int_set trace 0 ((ar_int_get trace 0) * 10 + digit);
+fn mark(trace: Array Int, digit: Int): Unit =
+  trace.[0] = (trace.[0] * 10 + digit);
 ;
 
 fn take(~text: String): Int = text.length;;
 fn borrow(text: String): Int = text.length;;
 
-fn take_inline(trace: IntArray, flag: Bool): Int =
+fn take_inline(trace: Array Int, flag: Bool): Int =
   { ~text: String ->
     mark trace 5;
     text.length;
@@ -20,8 +20,7 @@ fn take_inline(trace: IntArray, flag: Bool): Int =
 ;
 
 fn check(flag: Bool): Int =
-  let trace = ar_int_new 1;
-  ar_int_set trace 0 0;
+  let trace = [0];
 
   let first = take (
     mark trace 1;
@@ -35,7 +34,7 @@ fn check(flag: Bool): Int =
   );
 
   let expected = if flag then 12356; else 12456; ;
-  if (ar_int_get trace 0) == expected and first + second + third == 9 then
+  if trace.[0] == expected and first + second + third == 9 then
     0;
   else
     1;

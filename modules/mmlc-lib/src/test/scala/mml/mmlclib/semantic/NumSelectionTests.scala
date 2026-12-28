@@ -2,6 +2,7 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.semantic.stdlib.standardIntNegationId
 import mml.mmlclib.test.BaseEffFunSuite
@@ -155,11 +156,11 @@ class NumSelectionTests extends BaseEffFunSuite:
       assertEquals(selectedId(result, "add_float"), numericMember(initial, "Float", "+").id)
       assertEquals(
         computedType(binding(result, "add_int"), result),
-        ProtocolTypeKey.Function(List(int), int)
+        ConcreteTypeKey.Function(List(int), int)
       )
       assertEquals(
         computedType(binding(result, "add_float"), result),
-        ProtocolTypeKey.Function(List(float), float)
+        ConcreteTypeKey.Function(List(float), float)
       )
       assertEquals(computedType(binding(result, "int_result"), result), int)
       assertEquals(computedType(binding(result, "float_result"), result), float)
@@ -192,7 +193,7 @@ class NumSelectionTests extends BaseEffFunSuite:
       assertEquals(body.params.head.id, original.id)
       assertEquals(computedType(body.params.head, result), float)
       assertEquals(rootReference(body.body).resolvedId, expected.id)
-      assertEquals(computedType(body, result), ProtocolTypeKey.Function(List(float), float))
+      assertEquals(computedType(body, result), ConcreteTypeKey.Function(List(float), float))
     }
 
   test("Float operand evidence reaches a lambda parameter through a local binding alias"):
@@ -213,7 +214,7 @@ class NumSelectionTests extends BaseEffFunSuite:
       assertEquals(body.params.head.id, original.id)
       assertEquals(computedType(body.params.head, result), float)
       assertEquals(additions.map(_.resolvedId), List(expected.id))
-      assertEquals(computedType(body, result), ProtocolTypeKey.Function(List(float), float))
+      assertEquals(computedType(body, result), ConcreteTypeKey.Function(List(float), float))
     }
 
   test("Num inference keeps shadowed locals separate in either statement order"):
@@ -246,7 +247,7 @@ class NumSelectionTests extends BaseEffFunSuite:
         }
 
         assertEquals(body.params.head.id, original.params.head.id)
-        assertEquals(computedType(body, result), ProtocolTypeKey.Function(List(bool), float))
+        assertEquals(computedType(body, result), ConcreteTypeKey.Function(List(bool), float))
         assertEquals(selected.size, 1)
       }
     }
@@ -271,7 +272,7 @@ class NumSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(body.params.head.id, original.id)
-      assertEquals(computedType(body, result), ProtocolTypeKey.Function(List(bool), float))
+      assertEquals(computedType(body, result), ConcreteTypeKey.Function(List(bool), float))
     }
 
   test("a shadowed Num operand cannot supply the outer parameter's missing evidence"):
@@ -342,7 +343,7 @@ class NumSelectionTests extends BaseEffFunSuite:
       assertEquals(computedType(body.params.head, result), float)
       assertEquals(body.captures.map(_.ref.resolvedId), List(original.params.head.id))
       assertEquals(rootReference(body.body).resolvedId, expected.id)
-      assertEquals(computedType(body, result), ProtocolTypeKey.Function(List(float), float))
+      assertEquals(computedType(body, result), ConcreteTypeKey.Function(List(float), float))
     }
 
   test("numeric usage without a concrete operand leaves both lambda parameters uninferred"):
@@ -545,15 +546,15 @@ class NumSelectionTests extends BaseEffFunSuite:
   private def selectedId(state: CompilerState, name: String): Option[String] =
     rootReference(binding(state, name).value).resolvedId
 
-  private def typeKey(tpe: Type, state: CompilerState): ProtocolTypeKey =
+  private def typeKey(tpe: Type, state: CompilerState): ConcreteTypeKey =
     ProtocolRegistry
       .typeKey(tpe, state.module.resolvables)
       .fold(error => fail(s"Expected concrete type: $error"), identity)
 
-  private def namedType(name: String, state: CompilerState): ProtocolTypeKey =
+  private def namedType(name: String, state: CompilerState): ConcreteTypeKey =
     typeKey(typeReference(name, state.module.resolvables), state)
 
-  private def computedType(node: Typeable, state: CompilerState): ProtocolTypeKey =
+  private def computedType(node: Typeable, state: CompilerState): ConcreteTypeKey =
     typeKey(node.typeSpec.getOrElse(fail(s"Expected computed type on $node")), state)
 
   private def reference(term: Term): Ref =

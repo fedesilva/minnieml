@@ -65,7 +65,7 @@ class FnMonomorphizerTests extends BaseEffFunSuite:
         assert(first.nonEmpty)
         assertEquals(first.toSet.intersect(second.toSet), Set.empty[String])
         assertEquals(
-          DeclarationQueries.genericFunctions(state.module.resolvables).map(_.name),
+          sourceTemplates(state.module).map(_.name),
           List("identity")
         )
         assert(state.module.members.contains(binding(state, "identity")))

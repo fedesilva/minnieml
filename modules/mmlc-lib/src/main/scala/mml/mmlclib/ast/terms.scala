@@ -22,6 +22,9 @@ sealed trait Term extends AstNode, Typeable, FromSource:
     case x: BindOwnership => x.copy(typeAsc = Some(t))
     case x: Lambda => x.copy(typeAsc = Some(t))
     case x: TermGroup => x.copy(typeAsc = Some(t))
+    case x: Indexed => x.copy(typeAsc = Some(t))
+    case x: Sequence => x.copy(typeAsc = Some(t))
+    case x: IntrinsicImpl => x.copy(typeAsc = Some(t))
     case x: Tuple => x.copy(typeAsc = Some(t))
     case x: Ref => x.copy(typeAsc = Some(t))
     case x: Placeholder => x.copy(typeAsc = Some(t))
@@ -81,7 +84,9 @@ case class App(
   typeAsc:           Option[Type] = None,
   typeSpec:          Option[Type] = None,
   calleeAscriptions: List[Type]   = Nil
-) extends Term
+) extends Term:
+  /** Written annotations on the callee and the result can extend beyond the application span. */
+  def writtenAscriptions: List[Type] = calleeAscriptions ++ typeAsc.toList
 
 object App:
   def apply(
@@ -145,6 +150,10 @@ enum Capture:
 
 /** A lambda's lexical role, optimization flags, and captured-storage obligations.
   *
+  * @param forwardsCall
+  *   Marks a generated lambda whose body only passes its captures and parameters to another
+  *   function. It may return or hold a borrowed array element. The borrow is checked where the
+  *   lambda is invoked.
   * @param borrowedCaptures
   *   IDs of captures whose storage remains owned elsewhere.
   * @param isBindingScope
@@ -157,6 +166,7 @@ enum Capture:
   *   classifies them in their lexical scope, updates borrowedCaptures, and clears this pending set.
   */
 case class LambdaMeta(
+  forwardsCall:          Boolean         = false,
   isPartialApplication:  Boolean         = false,
   isTailRecursive:       Boolean         = false,
   envLayoutId:           Option[String]  = None,
@@ -454,6 +464,46 @@ case class DispatchClosureDestructor(
   operand:  Expr,
   typeSpec: Option[Type]
 ) extends Destruction
+
+/** A dotted index selects one element, or replaces it when a value follows the equals sign. */
+final case class Indexed(
+  source:      SourceOrigin,
+  receiver:    Term,
+  index:       Expr,
+  replacement: Option[Expr],
+  unchecked:   Boolean,
+  typeSpec:    Option[Type] = None,
+  typeAsc:     Option[Type] = None
+) extends Term
+
+/** A bracketed literal retains its element expressions in evaluation order. */
+final case class Sequence(
+  source:   SourceOrigin,
+  elements: List[Expr],
+  typeSpec: Option[Type] = None,
+  typeAsc:  Option[Type] = None
+) extends Term
+
+/** The array operation that an IntrinsicImpl body performs. */
+enum ArrayOp derives CanEqual:
+  case Get, UnsafeGet, Set, UnsafeSet, Length, Empty, Init, Literal, Destroy, Clone
+
+  def readsElement:      Boolean = this == Get || this == UnsafeGet
+  def writesElement:     Boolean = this == Set || this == UnsafeSet
+  def returnsOwnedArray: Boolean = this == Empty || this == Init || this == Literal || this == Clone
+
+/** The body of an array function that the compiler supplies. ArrayMemory sets elementHelper to the
+  * binding ID of the element's Clone member for array cloning, or of its destructor for replacement
+  * and array destruction. The ID is absent for every other operation, and when the element needs no
+  * such call.
+  */
+final case class IntrinsicImpl(
+  source:        SourceOrigin,
+  operation:     ArrayOp,
+  elementHelper: Option[String] = None,
+  typeSpec:      Option[Type]   = None,
+  typeAsc:       Option[Type]   = None
+) extends Term
 
 case class NativeImpl(
   source:       SourceOrigin,

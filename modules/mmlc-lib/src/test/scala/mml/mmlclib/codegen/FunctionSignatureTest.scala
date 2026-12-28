@@ -32,37 +32,72 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
     )
     assert(!closure.body.contains(closure.environment), closure.body)
 
-  test("synthesized main passes argv as StringArray for unit-returning main(args)") {
-    val source =
-      """
-        pub fn main(args: StringArray): Unit = println (int_to_str (ar_str_len args));;
-      """
-    val config =
-      CompilerConfig.exe("build", targetTriple = Some("x86_64-apple-macosx"))
+  /** Trace the converted argv value through the call, flush and release, then check the status
+    * returned by the wrapper. Conversion uses the target's native ABI adapter.
+    */
+  private def assertArgumentLifetime(ir: String, resultType: String): Unit =
+    val wrapper = functionBody(ir, "main")
+    val conversion = uniqueMatch(
+      wrapper,
+      """(?<array>%\w+) = call %struct\.Array @(?<adapter>[^ (]+)\(i32 %0, ptr %1\)"""
+    )
+    val adapter = functionBody(ir, conversion.group("adapter"))
+    uniqueMatch(adapter, """call \{ i32, i64 \} @mml_args_to_array\(i32 %0, ptr %1\)""")
 
-    compileAndGenerate(source, config = config).map { llvmIr =>
-      assert(llvmIr.contains("define i32 @main(i32 %0, ptr %1) #0"))
-      assert(llvmIr.contains("call { i32, i64 } @mml_args_to_array(i32 %0, ptr %1)"))
-      assert(llvmIr.contains("call void @test_main(%struct.StringArray %"))
-      assert(llvmIr.contains("call void @__free_StringArray(i32 %"))
-      assert(llvmIr.contains("call void @mml_sys_flush()"))
+    val call = uniqueMatch(
+      wrapper,
+      raw"""(?:(?<result>%\w+) = )?call $resultType @test_main\(%struct\.Array (?<arg>%\w+)\)"""
+    )
+    val flush = uniqueMatch(wrapper, """call void @mml_sys_flush\(\)""")
+    val release =
+      uniqueMatch(wrapper, """call void @[^ (]*__free_Array_\w+\(%struct\.Array (%\w+)\)""")
+    val status = uniqueMatch(wrapper, """ret i32 (%\w+|0)""")
+
+    assertEquals(call.group("arg"), conversion.group("array"))
+    assertEquals(release.group(1), conversion.group("array"))
+    assert(conversion.end < call.start && call.end < flush.start, wrapper)
+    assert(flush.end < release.start && release.end < status.start, wrapper)
+    assertEquals(status.group(1), if resultType == "void" then "0" else call.group("result"))
+
+  test("a nullary main can use local string arrays without converting argv") {
+    val source = """pub fn main(): Unit = let xs = ["local"]; println xs.[0];;"""
+    val config = CompilerConfig.exe("build", targetTriple = Some("x86_64-apple-macosx"))
+    compileAndGenerate(source, config = config).map { ir =>
+      val wrapper = functionBody(ir, "main")
+      assert(wrapper.contains("call void @test_main()"), wrapper)
+      // The conversion runs inside a native adapter, so inspect the adapter's calls too.
+      val calls = expandNativeAdapters(ir, wrapper)
+      assert(!calls.contains("@mml_args_to_array"), calls)
     }
   }
 
-  test("synthesized main passes argv as StringArray for int-returning main(args)") {
+  test("synthesized main passes argv as Array String for unit-returning main(args)") {
     val source =
       """
-        pub fn main(args: StringArray): Int = ar_str_len args;;
+        pub fn main(args: Array String): Unit = println (int_to_str (length args));;
       """
     val config =
       CompilerConfig.exe("build", targetTriple = Some("x86_64-apple-macosx"))
 
     compileAndGenerate(source, config = config).map { llvmIr =>
       assert(llvmIr.contains("define i32 @main(i32 %0, ptr %1) #0"))
-      assert(llvmIr.contains("call { i32, i64 } @mml_args_to_array(i32 %0, ptr %1)"))
-      assert(llvmIr.contains("call i32 @test_main(%struct.StringArray %"))
-      assert(llvmIr.contains("call void @__free_StringArray(i32 %"))
-      assert("ret i32 %\\d+".r.findFirstIn(llvmIr).nonEmpty)
+      assertArgumentLifetime(llvmIr, "void")
+    }
+  }
+
+  test("synthesized main passes argv as Array String for int-returning main(args)") {
+    val source =
+      """
+        type Text = String;
+        type Arguments = Array Text;
+        pub fn main(args: Arguments): Int = length args;;
+      """
+    val config =
+      CompilerConfig.exe("build", targetTriple = Some("x86_64-apple-macosx"))
+
+    compileAndGenerate(source, config = config).map { llvmIr =>
+      assert(llvmIr.contains("define i32 @main(i32 %0, ptr %1) #0"))
+      assertArgumentLifetime(llvmIr, "i32")
     }
   }
 
@@ -342,7 +377,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       val second = calls.last
       uniqueMatch(
         mainBody,
-        s"(?<sum>%[^ ]+) = add nsw i32 ${Regex.quote(first.result)}, " +
+        s"(?<sum>%[^ ]+) = add i32 ${Regex.quote(first.result)}, " +
           s"${Regex.quote(second.result)}\\n  ret i32 \\k<sum>"
       )
       assert(!mainBody.contains("load { ptr, ptr }"), mainBody)
@@ -372,7 +407,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       assertUnaryForwarder(llvmIr, higherOrder.group("entry"), "test_inc")
       uniqueMatch(
         mainBody,
-        s"(?<sum>%[^ ]+) = add nsw i32 ${Regex.quote(direct.group("result"))}, " +
+        s"(?<sum>%[^ ]+) = add i32 ${Regex.quote(direct.group("result"))}, " +
           s"${Regex.quote(higherOrder.group("result"))}\\n  ret i32 \\k<sum>"
       )
       assert(!mainBody.contains("load { ptr, ptr }"), mainBody)
@@ -776,7 +811,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       assertEquals(capturedValue, callableCapture.storedValue)
       uniqueMatch(
         captured.body,
-        s"(?<sum>%[^ ]+) = add nsw i32 ${Regex.quote(captured.argument)}, " +
+        s"(?<sum>%[^ ]+) = add i32 ${Regex.quote(captured.argument)}, " +
           s"${Regex.quote(scalarCapture.loadedValue)}\\n  ret i32 \\k<sum>"
       )
 
@@ -852,7 +887,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       )
       uniqueMatch(
         sibling.body,
-        s"(?<sum>%[^ ]+) = add nsw i32 ${Regex.quote(sibling.argument)}, " +
+        s"(?<sum>%[^ ]+) = add i32 ${Regex.quote(sibling.argument)}, " +
           s"${Regex.quote(scalarField.group("value"))}\\n  ret i32 \\k<sum>"
       )
 
@@ -969,7 +1004,7 @@ class FunctionSignatureTest extends BaseEffFunSuite with ClosureAssertions:
       ).group("entry")
       val entryBody = functionBodyMatching(llvmIr, s"${Regex.quote(target)}\\(i32 %0\\).*")
 
-      uniqueMatch(entryBody, "(?<result>%[^ ]+) = add nsw i32 %0, 1\\n  ret i32 \\k<result>")
+      uniqueMatch(entryBody, "(?<result>%[^ ]+) = add i32 %0, 1\\n  ret i32 \\k<result>")
       assert(!mainBody.contains("{ ptr, ptr }"), mainBody)
       assert(!mainBody.contains("ptr null"), mainBody)
     }

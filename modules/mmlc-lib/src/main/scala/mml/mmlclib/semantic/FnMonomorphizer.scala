@@ -4,6 +4,7 @@ import cats.Id
 import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.IntrinsicBody
 import mml.mmlclib.compiler.CompilerState
 
 /** Instantiates checked generic functions at concrete uses before callable and ownership lowering.
@@ -186,11 +187,25 @@ object FnMonomorphizer:
               tpe <- concrete.protocolType.toRight(())
               candidates <- input.protocols.signatureCandidates(signature, index).leftMap(_ => ())
               protocolId <- candidates.protocol.id.toRight(())
-              instance <- input.protocols.usableInstance(protocolId, tpe, index).leftMap(_ => ())
-              binding <- input.protocols.memberBinding(instance, signature, index).leftMap(_ => ())
+              binding <- input.protocols
+                .usableInstance(protocolId, tpe, index)
+                .flatMap(input.protocols.memberBinding(_, signature, index))
+                .leftMap(_ => ())
+                .orElse {
+                  // This array type can first appear here. ArrayMemory.clones registers the same
+                  // binding after specialization.
+                  if signature == CloneTargets.signatureId then
+                    ArrayMemory.cloneBinding(tpe, index).toRight(())
+                  else ().asLeft
+                }
+              // An array's Clone binding is generated and has no source position. Keep the protocol
+              // signature in sourceId so that the editor can resolve the reference, and keep the
+              // written name for the AST dump.
+              arrayClone = IntrinsicBody.operation(binding).contains(ArrayOp.Clone)
             yield concrete.copy(
-              name         = binding.name,
+              name         = if arrayClone then concrete.name else binding.name,
               resolvedId   = binding.id,
+              sourceId     = concrete.sourceId.orElse(Option.when(arrayClone)(signature)),
               candidateIds = binding.id.toList,
               protocolType = None
             )
@@ -486,6 +501,10 @@ object FnMonomorphizer:
           .withTypes(typeSpec = lit.typeSpec.map(scope.tpe), typeAsc = lit.typeAsc.map(scope.tpe))
           .pure[Expand]
 
+      case i: IntrinsicImpl =>
+        i.copy(typeSpec = i.typeSpec.map(scope.tpe), typeAsc = i.typeAsc.map(scope.tpe))
+          .pure[Expand]
+
       case n: NativeImpl =>
         n.copy(typeSpec = n.typeSpec.map(scope.tpe), typeAsc = n.typeAsc.map(scope.tpe))
           .pure[Expand]
@@ -500,6 +519,6 @@ object FnMonomorphizer:
         h.copy(typeSpec = h.typeSpec.map(scope.tpe), typeAsc = h.typeAsc.map(scope.tpe))
           .pure[Expand]
 
-      case _: FnTypeApp | _: BindOwnership | _: YieldOwnership | _: Destruction |
-          _: ParseTermError =>
+      case _: Indexed | _: Sequence | _: FnTypeApp | _: BindOwnership | _: YieldOwnership |
+          _: Destruction | _: ParseTermError =>
         value.pure[Expand]

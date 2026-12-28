@@ -99,17 +99,43 @@ private[parser] def evaluationP(using P[Any]): P[Evaluation] =
   */
 private[parser] def typeSpecP(info: SourceInfo, context: TypeContext)(using P[Any]): P[Type] =
 
-  // Signatures retain fixed type-constructor applications and their nested variables.
+  // Array accepts one type argument even where ordinary type applications are disabled.
+  // Report ArrayArity over the whole application for a missing or extra argument.
   def appliedTypeP: P[Type] =
-    if !context.allowsTypeApplications then typeAtomP(info, context)
-    else
+    def arrayP: P[Type] =
+      // A grouped value after an expression annotation starts the next argument.
+      // In declarations, keep extra type arguments for the arity diagnostic.
+      val limit = context match
+        case TypeContext.Expression => 1
+        case _ => Int.MaxValue
       P(
-        pointP(info) ~ typeAtomP(info, context) ~
-          (&(typeAtomStartP) ~ typeAtomP(info, context)).rep
-      ).map { case (start, base, args) =>
-        if args.isEmpty then base
-        else TypeApplication(span(start, sourceEnd(args.last, start)), base, args.toList)
+        pointP(info) ~ tokenP(info)("Array" ~~ wordBoundary) ~
+          (&(typeAtomStartP) ~ typeAtomP(info, context, arrayElement = true)).rep(max = limit)
+      ).map { case (start, name, args) =>
+        val end      = args.lastOption.fold(name.location.end)(sourceEnd(_, name.location.end))
+        val location = span(start, end)
+        args.toList match
+          case one :: Nil => TypeArray(SourceOrigin.Loc(location), one)
+          case _ =>
+            ParseTypeError(
+              location,
+              SyntaxError.ArrayArity(args.size),
+              info.slice(start.index, end.index).some
+            )
       }
+
+    def ordinaryP: P[Type] =
+      if !context.allowsTypeApplications then typeAtomP(info, context)
+      else
+        P(
+          pointP(info) ~ typeAtomP(info, context) ~
+            (&(typeAtomStartP) ~ typeAtomP(info, context)).rep
+        ).map { case (start, base, args) =>
+          if args.isEmpty then base
+          else TypeApplication(span(start, sourceEnd(args.last, start)), base, args.toList)
+        }
+
+    P(arrayP | ordinaryP)
 
   def componentP: P[ParameterType] =
     P(evaluationP ~ appliedTypeP).map { case (mode, tpe) => ParameterType(tpe, mode) }
@@ -144,7 +170,8 @@ private def validTypeAtomP(using P[Any]): P[Unit] =
 
   def atomP: P[Unit] =
     P(
-      ("(" ~ validTypeAtomP ~ (arrowKw ~ validTypeAtomP).rep ~ ")") |
+      ("Array" ~~ wordBoundary ~ atomP) |
+        ("(" ~ validTypeAtomP ~ (arrowKw ~ validTypeAtomP).rep ~ ")") |
         typeIdP.map(_ => ()) | ("'" ~~ typeIdP).map(_ => ())
     )
 
@@ -153,7 +180,11 @@ private def validTypeAtomP(using P[Any]): P[Unit] =
 private def typeAtomStartP(using P[Any]): P[Unit] = P("(" | "'" | typeIdP.map(_ => ()))
 
 /** Parses a type atom, preserving a failed fragment up to the next type or caller boundary. */
-private[parser] def typeAtomP(info: SourceInfo, context: TypeContext)(using P[Any]): P[Type] =
+private[parser] def typeAtomP(
+  info:         SourceInfo,
+  context:      TypeContext,
+  arrayElement: Boolean = false
+)(using P[Any]): P[Type] =
 
   def boundaryP: P[Unit] =
     context match
@@ -169,7 +200,8 @@ private[parser] def typeAtomP(info: SourceInfo, context: TypeContext)(using P[An
     if context.allowsTypeVariables then typeVariableP(info) else Fail
 
   def applicationBoundaryP: P[Unit] =
-    if context.allowsTypeApplications then P(&(typeAtomStartP) | boundaryP) else boundaryP
+    if arrayElement || context.allowsTypeApplications then P(&(typeAtomStartP) | boundaryP)
+    else boundaryP
 
   P(
     NoCut(
@@ -268,6 +300,16 @@ private[parser] def typeRefP(info: SourceInfo)(using P[Any]): P[Type] =
     .map { case (id, _) =>
       TypeRef(id.location, id.value)
     }
+
+/** Consume a complete declaration before reporting a reserved name. This keeps a following
+  * declaration on the same line available to the parser.
+  */
+private[parser] def typeDeclarationP(info: SourceInfo)(using P[Any]): P[Member] =
+  P(structDefP(info) | typeAliasP(info) | nativeTypeDefP(info)).map {
+    case decl: ResolvableType if decl.name == "Array" =>
+      ParsingMemberError(decl.nameNode.source, SyntaxError.ReservedArrayName, decl.name.some)
+    case other => other
+  }
 
 /** Parses a native type definition.
   *

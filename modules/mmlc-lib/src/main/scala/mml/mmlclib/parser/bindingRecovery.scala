@@ -144,8 +144,16 @@ private[parser] def bindingFrameP(
 private def bindingFramePartP(info: SourceInfo, termParser: => P[ParsedTerm])(using
   P[Any]
 ): P[Expr] =
+  // A foreign implementation occupies the whole body. A malformed attribute list belongs
+  // to recovery at the opening bracket, even when it also parses as a literal argument.
+  def termsP: P[Seq[ParsedTerm]] =
+    P(
+      (&(ffiKw) ~ NoCut(termParser)).map(Seq(_)) |
+        (!expressionBoundaryP ~ NoCut(termParser)).rep
+    )
+
   P(
-    pointP(info) ~ (!expressionBoundaryP ~ NoCut(termParser)).rep ~
+    pointP(info) ~ termsP ~
       P(pointP(info) ~~ recoveryP(info, expressionRecovery)) ~ pointP(info)
   ).filter { case (_, terms, (scannerStart, recovered), _) =>
     terms.nonEmpty || recovered.end > scannerStart.index

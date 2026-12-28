@@ -433,6 +433,9 @@ object GenericInference:
             if left.elements.size == right.elements.size =>
           matchChildren(left, right, known)
 
+        case (Some(left: TypeArray), Some(right: TypeArray)) =>
+          matchType(left.element, right.element, known)
+
         case (Some(left: TypeApplication), Some(right: TypeApplication))
             if left.args.size == right.args.size =>
           matchChildren(left, right, known)
@@ -446,7 +449,9 @@ object GenericInference:
         case (current, (left, right)) => matchType(left, right, current)
       }
 
-    def consume(remaining: Type, call: Call, known: Solution): Result = call.arguments match
+    /** Matches the arguments of a call in order, then its result. */
+    @tailrec
+    final def consume(remaining: Type, call: Call, known: Solution): Result = call.arguments match
 
       case Nil =>
         call.result.fold(known.asRight[Failure])(
@@ -460,12 +465,20 @@ object GenericInference:
           ascriptions     = call.ascriptions.drop(1),
           argumentSources = call.argumentSources.drop(1)
         )
-        call.ascriptions.headOption
+        val ascribed = call.ascriptions.headOption
           .getOrElse(Nil)
           .foldLeftM(known) { (current, annotation) =>
             at(annotation.source).matchType(remaining, annotation, current)
           }
-          .flatMap(consumeArgument(remaining, argument, site, later, _))
+        ascribed.flatMap(consumeArgument(remaining, argument, site, later, _)) match
+          case Left(failure) => failure.asLeft
+          case Right(Consumed(Some(next), current)) => consume(next, later, current)
+          case Right(Consumed(None, current)) => current.asRight
+
+    /** The solution after one argument and the type that receives the next one. No type remains
+      * when the callable is unknown and matching has to stop.
+      */
+    private case class Consumed(remaining: Option[Type], solution: Solution)
 
     /** Matches an operand against the next input, including a returned function. One final known
       * input and a non-function result determine an unknown callable's arity. Otherwise matching
@@ -478,13 +491,13 @@ object GenericInference:
       site:      SourceOrigin,
       later:     Call,
       known:     Solution
-    ): Result =
+    ): Either[Failure, Consumed] =
       TypeQueries.canonical(remaining, index) match
 
         case Some(function: TypeFn) =>
           argument
             .fold(known.asRight[Failure])(at(site).matchType(function.paramTypes.head, _, known))
-            .flatMap(consume(remainingCallableType(function, function.source), later, _))
+            .map(Consumed(remainingCallableType(function, function.source).some, _))
 
         case Some(variable: TypeVariable) if variable.resolvedId.exists(variables.contains) =>
           val resolved = resolve(variable, known.types)
@@ -493,11 +506,13 @@ object GenericInference:
             (argument, later.arguments, later.result) match
               case (Some(input), Nil, Some(result))
                   if !TypeQueries.canonical(result, index).exists(_.isInstanceOf[TypeFn]) =>
-                at(site).matchType(
-                  variable,
-                  TypeFn(variable.source, NonEmptyList.one(input), result),
-                  known
-                )
-              case _ => known.asRight
+                at(site)
+                  .matchType(
+                    variable,
+                    TypeFn(variable.source, NonEmptyList.one(input), result),
+                    known
+                  )
+                  .map(Consumed(none, _))
+              case _ => Consumed(none, known).asRight
 
         case _ => Failure.NotCallable(remaining).asLeft

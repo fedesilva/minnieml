@@ -252,7 +252,7 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
 
   for (capturedType, allocation, use) <- List(
       ("String", "int_to_str i", "println value"),
-      ("DoubleArray", "ar_double_new i", "println (to_str (ar_double_len value))")
+      ("Array", "array_init i { i -> 0.0D }", "println (to_str (length value))")
     )
   do
     test(s"loopified move lambda frees its $capturedType once before the back edge"):
@@ -269,9 +269,13 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
 
       val config = CompilerConfig.default.copy(noTco = false)
       compileAndGenerate(source, config = config).map { llvmIr =>
-        val loop    = functionBody(llvmIr, "test_run")
-        val release = s"__free_$capturedType"
-        val owned   = assertOwnedEnvironment(llvmIr, loop, s"%struct.$capturedType", release)
+        val loop = functionBody(llvmIr, "test_run")
+        val release =
+          if capturedType == "String" then "__free_String"
+          else
+            uniqueMatch(llvmIr, """define [^\n]*void @([^ (]*__free_Array_\w+)\(%struct.Array """)
+              .group(1)
+        val owned = assertOwnedEnvironment(llvmIr, loop, s"%struct.$capturedType", release)
 
         assertCalls(loop, owned.destructor, 1)
         assertCalls(loop, "test_run", 0)
@@ -363,7 +367,7 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
 
       val increment = uniqueMatch(
         stepBody,
-        s"(%[^ ]+) = add nsw i32 ${Regex.quote(acc.loadedValue)}, 1"
+        s"(%[^ ]+) = add i32 ${Regex.quote(acc.loadedValue)}, 1"
       ).group(1)
       val decrement = uniqueMatch(
         stepBody,
@@ -578,7 +582,7 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
       val capture   = assertCaptureField(mainBody, innerBody, "i32")
 
       assertEquals(capture.storedValue, "1")
-      assert(innerBody.contains(s"add nsw i32 %0, ${capture.loadedValue}"), innerBody)
+      assert(innerBody.contains(s"add i32 %0, ${capture.loadedValue}"), innerBody)
       assertCalls(mainBody, innerName, 1)
       assertCalls(innerBody, innerName, 0)
       assert(!innerBody.contains("insertvalue { ptr, ptr }"), innerBody)
@@ -703,7 +707,7 @@ class ClosureCodegenTest extends BaseEffFunSuite with ClosureAssertions:
       assertEquals("\\balloca\\b".r.findAllIn(loopBody).size, 1, loopBody)
       assertCalls(loopBody, "malloc", 0)
       assertCalls(loopBody, entry, 1)
-      assert(body.contains(s"add nsw i32 %0, ${capture.loadedValue}"), body)
+      assert(body.contains(s"add i32 %0, ${capture.loadedValue}"), body)
       uniqueMatch(
         loopBody,
         s"${Regex.quote(capture.storedValue)} = phi i32 \\[ %0, %entry \\]"

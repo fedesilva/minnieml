@@ -2,6 +2,7 @@ package mml.mmlclib.codegen.emitter
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.DeclarationQueries
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.{callRootReference, collectModuleTerms, onlyUserLambda}
 import mml.mmlclib.util.error.print.diagnosticMessage
@@ -118,11 +119,12 @@ class ParameterLoweringTests extends BaseEffFunSuite:
     module: Module,
     lambda: Lambda
   ): (ClosureEnvironmentLayout, CodeGenState) =
-    val id      = lambda.meta.flatMap(_.envLayoutId).getOrElse(fail("Missing environment"))
-    val targets = CallableTargetAnalysis.analyze(module)
-    val plans   = value(ClosureEnvironmentLayout.analyze(module, targets))
-    val plan    = plans(id)
-    val struct  = s"struct.${plan.layout.name}"
+    val id       = lambda.meta.flatMap(_.envLayoutId).getOrElse(fail("Missing environment"))
+    val concrete = DeclarationQueries.executableModule(module)
+    val targets  = CallableTargetAnalysis.analyze(concrete)
+    val plans    = value(ClosureEnvironmentLayout.analyze(concrete, targets))
+    val plan     = plans(id)
+    val struct   = s"struct.${plan.layout.name}"
     val initial = CodeGenState(
       resolvables            = module.resolvables.updatedAllTypes(plans.values.map(_.layout)),
       closureEnvironments    = plans,

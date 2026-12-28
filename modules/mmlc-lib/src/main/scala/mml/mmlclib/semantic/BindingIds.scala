@@ -12,7 +12,7 @@ final case class BindingOwner(path: String):
 object BindingOwner:
 
   def binding(moduleName: String, bindingName: String): BindingOwner =
-    BindingOwner(BindingIds.declaration(moduleName, bindingName))
+    BindingOwner(DeclarationIds.declaration(moduleName, bindingName))
 
 /** Immutable state shared by compiler passes to allocate distinct binding IDs and lexical scopes.
   */
@@ -42,10 +42,6 @@ final case class BindingIdSupply(
 object BindingIds:
 
   type Allocation[A] = State[BindingIdSupply, A]
-
-  /** Declaration identity shared by definitions, generated references, and allocation owners. */
-  def declaration(moduleName: String, name: String, kind: String = "bnd"): String =
-    s"$moduleName::$kind::$name"
 
   /** Returns the binding ID `<protocolId>::signature::<mangledName>` of a protocol signature;
     * source and injected signatures both take this form.

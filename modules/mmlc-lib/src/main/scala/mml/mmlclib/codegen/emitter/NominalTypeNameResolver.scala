@@ -15,6 +15,7 @@ def getNominalTypeName(typeSpec: Type): Either[CodeGenError, String] =
       Right(name)
     case ts: TypeStruct =>
       Right(ts.name)
+    case _: TypeArray => Right("Array")
     case _: TypeFn =>
       Right("Function")
     case _: TypeUnit =>

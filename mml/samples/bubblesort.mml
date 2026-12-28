@@ -1,17 +1,17 @@
 // Bubble Sort Implementation
 
-fn bubble_sort(arr: IntArray): Unit =
-  let n = ar_int_len arr;
+fn bubble_sort(arr: Array Int): Unit =
+  let n = length arr;
 
   fn loop(i: Int, j: Int): Unit =
     if i >= n - 1 then
       ();
     elif j >= n - i - 1 then
       loop (i + 1) 0;
-    elif (unsafe_ar_int_get arr j) > (unsafe_ar_int_get arr (j + 1)) then
-      let temp = unsafe_ar_int_get arr j;
-      unsafe_ar_int_set arr j (unsafe_ar_int_get arr (j + 1));
-      unsafe_ar_int_set arr (j + 1) temp;
+    elif arr.![j] > arr.![j + 1] then
+      let temp = arr.![j];
+      arr.![j] = arr.![j + 1];
+      arr.![j + 1] = temp;
       loop i (j + 1);
     else
       loop i (j + 1);
@@ -21,17 +21,17 @@ fn bubble_sort(arr: IntArray): Unit =
   loop 0 0;
 ;
 
-fn fill_random(arr: IntArray, seed: Int, i: Int, size: Int): Unit =
+fn fill_random(arr: Array Int, seed: Int, i: Int, size: Int): Unit =
   if i < size then
     let next = (seed * 25173 + 13849) % 65536;
-    unsafe_ar_int_set arr i next;
+    arr.![i] = next;
     fill_random arr next (i + 1) size;
   ;
 ;
 
-fn checksum(arr: IntArray, i: Int, size: Int, acc: Int): Int =
+fn checksum(arr: Array Int, i: Int, size: Int, acc: Int): Int =
   if i < size then
-    checksum arr (i + 1) size (acc + (unsafe_ar_int_get arr i));
+    checksum arr (i + 1) size (acc + arr.![i]);
   else
     acc;
   ;
@@ -39,14 +39,14 @@ fn checksum(arr: IntArray, i: Int, size: Int, acc: Int): Int =
 
 pub fn main(): Unit =
   let size = 1000;
-  let arr = ar_int_new size;
+  let arr = array_new size 0;
 
   fill_random arr 42 0 size;
   bubble_sort arr;
 
-  let first = unsafe_ar_int_get arr 0;
-  let middle = unsafe_ar_int_get arr (size / 2);
-  let last = unsafe_ar_int_get arr (size - 1);
+  let first = arr.![0];
+  let middle = arr.![size / 2];
+  let last = arr.![size - 1];
   let total = checksum arr 0 size 0;
 
   println (

@@ -13,7 +13,30 @@ def prettyPrintTerm(
   showTypes:       Boolean = false
 ): String =
   val indentStr = "  " * indent
+
+  def arrayNode(label: String): String =
+    val origin = if showSourceSpans then s" ${printSourceOrigin(term.source)}" else ""
+    val types =
+      if showTypes then
+        List(
+          s"$indentStr  typeSpec: ${prettyPrintTypeSpec(term.typeSpec)}",
+          s"$indentStr  typeAsc: ${prettyPrintTypeSpec(term.typeAsc)}"
+        )
+      else Nil
+    val children = TermTraversal
+      .children(term)
+      .map(prettyPrintTerm(_, indent + 1, showSourceSpans, showTypes))
+    (s"$indentStr$label$origin" :: types ::: children).mkString("\n")
+
   term match {
+    case _:     Sequence => arrayNode("Sequence")
+    case index: Indexed =>
+      val mode = if index.unchecked then "unchecked" else "checked"
+      val op   = if index.replacement.isDefined then "write" else "read"
+      arrayNode(s"Indexed $mode $op")
+
+    case i: IntrinsicImpl => s"${indentStr}Intrinsic ${i.operation}"
+
     case Placeholder(sp, typeSpec, typeAsc) =>
       val spanStr = if showSourceSpans then printSourceOrigin(sp) else ""
       val typeStr =

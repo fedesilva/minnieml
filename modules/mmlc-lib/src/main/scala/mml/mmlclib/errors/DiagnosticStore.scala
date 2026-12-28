@@ -2,7 +2,7 @@ package mml.mmlclib.errors
 
 import cats.data.State
 import cats.syntax.all.*
-import mml.mmlclib.ast.{Bnd, FromSource, SrcSpan}
+import mml.mmlclib.ast.{ArrayOp, Bnd, FromSource, SrcSpan}
 import mml.mmlclib.semantic.{GenericInference, SemanticError, TypeError}
 import mml.mmlclib.util.error.print.diagnosticMessage
 
@@ -124,6 +124,15 @@ final case class DiagnosticStore(
         covering(node.spanOpt.toList ++ node.typeAsc.flatMap(_.spanOpt))
       case TypeError.GenericInferenceFailed(ref, _: GenericInference.Failure.MissingArguments, _) =>
         ref.spanOpt
+      // An untyped empty array is itself the mistake, so it hides related fallback errors.
+      case TypeError.ArrayInferenceFailed(_, ArrayOp.Empty, _, _) => None
+      case TypeError.ArrayInferenceFailed(
+            site,
+            _,
+            _: GenericInference.Failure.MissingArguments,
+            _
+          ) =>
+        site.spanOpt
       case TypeError.ConditionalBranchTypeUnknown(cond, _) => cond.spanOpt
       case SemanticError.InvalidExpressionFound(error, _) => error.originalExpr.spanOpt
       case SemanticError.InvalidExpression(expr, _, _) => expr.spanOpt

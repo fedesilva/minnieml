@@ -28,7 +28,11 @@ class RuntimeTests extends BaseEffFunSuite:
         .map(_.fold(error => fail(diagnosticMessage(error)), identity))
     yield (triple, target)
 
-  private def runSanitizedRuntime(driver: String): IO[Unit] =
+  private def runSanitizedRuntime(
+    driver:        String,
+    expectedCode:  Int            = 0,
+    expectedError: Option[String] = None
+  ): IO[Unit] =
     withDirectory { directory =>
       for
         pair <- targetAt(directory, CompilerConfig.default)
@@ -57,7 +61,8 @@ class RuntimeTests extends BaseEffFunSuite:
         _ <- programExits(
           List(directory.resolve("runtime-test").toString),
           directory,
-          expectedCode = 0
+          expectedCode  = expectedCode,
+          expectedError = expectedError
         )
       yield ()
     }
@@ -94,59 +99,24 @@ class RuntimeTests extends BaseEffFunSuite:
       yield ()
     }
 
-  test("StringArray destruction accepts unfilled slots") {
-    val driver = """
-      int main(void) {
-        StringArray array = ar_str_new(2);
-        __free_StringArray(array);
-        return 0;
-      }
-    """
-    runSanitizedRuntime(driver)
-  }
-
-  test("StringArray destruction accepts partially filled slots") {
-    val driver = """
-      int main(void) {
-        StringArray array = ar_str_new(3);
-        ar_str_set(array, 1, int_to_str(42));
-        __free_StringArray(array);
-        return 0;
-      }
-    """
-    runSanitizedRuntime(driver)
-  }
-
-  test("StringArray empty slots support reads and independent clones") {
+  test("argument conversion owns copies of user arguments and omits argv zero") {
     val driver = """
       #include <assert.h>
 
       int main(void) {
-        StringArray empty = ar_str_new(0);
-        StringArray negative = ar_str_new(-2);
-        assert(ar_str_len(empty) == 0);
-        assert(ar_str_len(negative) == 0);
-        __free_StringArray(empty);
-        __free_StringArray(negative);
-
-        StringArray partial = ar_str_new(3);
-        ar_str_set(partial, 1, int_to_str(42));
-        assert(str_eq(ar_str_get(partial, 0), (String){0, NULL}));
-        assert(str_eq(ar_str_get(partial, 2), (String){0, NULL}));
-        StringArray copied = __clone_StringArray(partial);
-        __free_StringArray(partial);
-        assert(ar_str_len(copied) == 3);
-        assert(str_eq(ar_str_get(copied, 0), (String){0, NULL}));
-        assert(str_eq(ar_str_get(copied, 1), (String){2, "42"}));
-        assert(str_eq(ar_str_get(copied, 2), (String){0, NULL}));
-        __free_StringArray(copied);
-
-        StringArray full = ar_str_new(2);
-        ar_str_set(full, 0, int_to_str(7));
-        ar_str_set(full, 1, int_to_str(8));
-        assert(str_eq(ar_str_get(full, 0), (String){1, "7"}));
-        assert(str_eq(ar_str_get(full, 1), (String){1, "8"}));
-        __free_StringArray(full);
+        char arg[] = "first";
+        char *args[] = { "main", arg, "" };
+        Array empty = mml_args_to_array(1, args);
+        assert(empty.length == 0 && empty.data == NULL);
+        Array values = mml_args_to_array(3, args);
+        arg[0] = 'x';
+        String *strings = values.data;
+        assert(values.length == 2);
+        assert(str_eq(strings[0], (String){5, "first"}));
+        assert(strings[1].length == 0);
+        __free_String(strings[0]);
+        __free_String(strings[1]);
+        free(strings);
         return 0;
       }
     """
@@ -154,41 +124,40 @@ class RuntimeTests extends BaseEffFunSuite:
   }
 
   for optimization <- List(0, 3) do
-    test(s"compiled StringArray scopes release unfilled and partial arrays at O$optimization") {
+    test(s"Array String cleanup after replacing zero, some or all elements at O$optimization") {
       val source = """
-        fn unfilled(size: Int): Int =
-          let array = ar_str_new size;
-          ar_str_len array;
+        fn unchanged(size: Int): Int =
+          let array = array_init size { i -> ^"" };
+          length array;
         ;
-        fn partial(): Unit =
-          let array = ar_str_new 3;
-          ar_str_set array 1 (int_to_str 42);
+        fn replace_one(): Unit =
+          let array = array_init 3 { i -> ^"" };
+          array.[1] = (int_to_str 42);
           let copied = ^array;
-          println (ar_str_get copied 0);
-          println (ar_str_get copied 1);
-          println (ar_str_get copied 2);
+          println copied.[0];
+          println copied.[1];
+          println copied.[2];
         ;
-        fn full(): Unit =
-          let array = ar_str_new 2;
-          ar_str_set array 0 (int_to_str 7);
-          ar_str_set array 1 (int_to_str 8);
-          println (ar_str_get array 0);
-          println (ar_str_get array 1);
+        fn replace_all(): Unit =
+          let array = array_init 2 { i -> ^"" };
+          array.[0] = (int_to_str 7);
+          array.[1] = (int_to_str 8);
+          println array.[0];
+          println array.[1];
         ;
         pub fn main(): Int =
-          println (int_to_str (unfilled 0));
-          println (int_to_str (unfilled (-2)));
-          println (int_to_str (unfilled 1));
-          println (int_to_str (unfilled 3));
-          partial ();
-          full ();
+          println (int_to_str (unchanged 0));
+          println (int_to_str (unchanged 1));
+          println (int_to_str (unchanged 3));
+          replace_one ();
+          replace_all ();
           0;
         ;
       """
       runSanitizedProgram(
         source,
         "StringArrayInitialization",
-        List("0", "0", "1", "3", "", "42", "", "7", "8"),
+        List("0", "1", "3", "", "42", "", "7", "8"),
         optLevel = optimization
       )
     }
@@ -405,35 +374,42 @@ class RuntimeTests extends BaseEffFunSuite:
       }
   }
 
-  test("IntArray fill initializes every element and accepts empty arrays") {
+  test("Array Int fill initializes every element and accepts empty arrays") {
     val source = """
       fn check(ok: Bool): Int = if ok then 0; else 1;;;
-      fn all_equal(arr: IntArray, value: Int, i: Int): Bool =
-        if i < ar_int_len arr then
-          ar_int_get arr i == value and all_equal arr value (i + 1);
+      fn fill(arr: Array Int, value: Int): Unit =
+        fn loop(i: Int): Unit =
+          if i < length arr then
+            arr.[i] = value;
+            loop (i + 1);
+          ;
+        ;
+        loop 0;
+      ;
+      fn all_equal(arr: Array Int, value: Int, i: Int): Bool =
+        if i < length arr then
+          arr.[i] == value and all_equal arr value (i + 1);
         else
           true;
         ;
       ;
       pub fn main(): Int =
-        let empty = ar_int_new 0;
-        let negative = ar_int_new (0 - 5);
-        let single = ar_int_new 1;
-        let many = ar_int_new 17;
-        ar_int_fill empty 123456789;
-        ar_int_fill negative (-2147483648);
-        ar_int_fill single 2147483647;
-        ar_int_fill many 123456789;
-        let initial = check (ar_int_len empty == 0) + check (ar_int_len negative == 0) +
-          check (ar_int_get single 0 == 2147483647) +
+        let empty = array_init 0 { i -> 0 };
+        let single = array_init 1 { i -> 0 };
+        let many = array_init 17 { i -> 0 };
+        fill empty 123456789;
+        fill single 2147483647;
+        fill many 123456789;
+        let initial = check (length empty == 0) +
+          check (single.[0] == 2147483647) +
           check (all_equal many 123456789 0);
-        ar_int_fill many 0;
+        fill many 0;
         let zero = check (all_equal many 0 0);
-        ar_int_fill many (-2147483648);
+        fill many (-2147483648);
         let minimum = check (all_equal many (-2147483648) 0);
-        ar_int_fill many 2147483647;
+        fill many 2147483647;
         initial + zero + minimum + check (all_equal many 2147483647 0) +
-          check (ar_int_len many == 17);
+          check (length many == 17);
       ;
     """
     withDirectory { directory =>
@@ -462,30 +438,30 @@ class RuntimeTests extends BaseEffFunSuite:
       fn check(ok: Bool): Int = if ok then 0; else 1;;;
       fn convert(n: Int): Int = float_to_int (int_to_float n);;
       fn min64(): Int64 = @metal:tpl["add i64 0, -9223372036854775808"];;
-      fn clone_array(a: IntArray): IntArray = @metal:ffi[name="__clone_IntArray", mem=alloc];;
-      fn at(a: IntArray, i: Int): Int = ar_int_get a i;;
+      fn clone_array(a: Array Int): Array Int = ^a;;
+      fn at(a: Array Int, i: Int): Int = a.[i];;
       let greeting = "global";
-      pub fn main(args: StringArray): Int =
+      pub fn main(args: Array String): Int =
         let local = "local";
         let min = -2147483648;
         let max = 2147483647;
-        let arr = ar_int_new 2;
-        ar_int_set arr 0 min;
-        ar_int_set arr 1 max;
+        let arr = array_init 2 { i -> 0 };
+        arr.[0] = min;
+        arr.[1] = max;
         let copied = clone_array arr;
-        ar_int_set arr 0 0;
+        arr.[0] = 0;
         let get = at copied;
         let capture = ~{ x: Int -> x + min };
         check (str_eq (int_to_str min) "-2147483648") +
         check (str_eq (int_to_str max) "2147483647") +
         check (str_to_int "-2147483648" == min) +
         check (str_to_int "+2147483647" == max) +
-        check (max + 1 == min) + check (min - 1 == max) +
+        check ((max - 1) + 1 == max) + check (min - 1 == max) +
         check (convert (0 - 12345) == (0 - 12345)) +
         check (get 0 == min and get 1 == max) +
-        check (capture 0 == min) + check (arr.length == 2) +
+        check (capture 0 == min) + check (length arr == 2) +
         check (greeting.length == 6) + check (local.length == 5) +
-        check (args.length == 1 and str_eq (ar_str_get args 0) "argument") +
+        check (length args == 1 and str_eq args.[0] "argument") +
         check (str_eq (int64_to_str (int_to_int64 min)) "-2147483648") +
         check (str_eq (int64_to_str (min64 ())) "-9223372036854775808");
       ;
@@ -556,8 +532,7 @@ class RuntimeTests extends BaseEffFunSuite:
       }
       int main(void) {
         _Static_assert(sizeof(((String *)0)->length) == 4, "String length");
-        _Static_assert(sizeof(((IntArray *)0)->length) == 4, "Array length");
-        _Static_assert(sizeof(*((IntArray *)0)->data) == 4, "Array storage");
+        _Static_assert(sizeof(((Array *)0)->length) == 4, "Array length");
         _Static_assert(sizeof(((RngImpl *)0)->state) == 8, "RNG state");
         _Static_assert(sizeof(((BufferImpl *)0)->capacity) == sizeof(size_t), "Allocation size");
         char formatted[32];
@@ -590,12 +565,11 @@ class RuntimeTests extends BaseEffFunSuite:
         assert(format_int32(formatted, 0, 1) == 0);
         assert(str_to_int(text("-2147483648")) == INT32_MIN);
         assert(str_to_int(text("2147483647")) == INT32_MAX);
-        IntArray a = ar_int_new(2);
-        ar_int_set(a, 0, INT32_MIN); ar_int_set(a, 1, INT32_MAX);
-        IntArray b = __clone_IntArray(a);
-        ar_int_set(a, 0, 0);
-        assert(ar_int_get(b, 0) == INT32_MIN && ar_int_get(b, 1) == INT32_MAX);
-        __free_IntArray(a); __free_IntArray(b);
+        int32_t *slots = __mml_array_allocate(2, sizeof(int32_t), _Alignof(int32_t));
+        slots[0] = INT32_MIN;
+        slots[1] = INT32_MAX;
+        assert(slots[0] == INT32_MIN && slots[1] == INT32_MAX);
+        free(slots);
         Rng rng = rng_new(INT32_MIN);
         for (int i = 0; i < 10000; ++i) {
           assert(rng_next(rng) >= 0);
@@ -611,4 +585,17 @@ class RuntimeTests extends BaseEffFunSuite:
       }
     """
     runSanitizedRuntime(driver)
+  }
+
+  test("array allocation checks overflow before multiplying slot size by length") {
+    runSanitizedRuntime(
+      """
+      int main(void) {
+        __mml_array_allocate(2, UINT64_MAX, 8);
+        return 0;
+      }
+    """,
+      134,
+      Some("panic: array allocation size overflow")
+    )
   }

@@ -121,12 +121,7 @@ final case class DiagnosticCauses private (
           .withBinding(binding.witnessParam, binding.initializer)
           .evidenceOf(binding.body)
 
-      case app: App =>
-        app.fn match
-          case scope: Lambda =>
-            val context = scope.params.headOption.fold(this)(withBinding(_, app.arg))
-            context.evidenceOf(scope.body)
-          case _ => evidenceOf(app.fn).combine(evidenceOf(app.arg))
+      case app: App => applicationDependencies(app, evidenceOf(app.fn))
 
       case application: FnTypeApp =>
         evidenceOf(application.fn)
@@ -157,6 +152,8 @@ final case class DiagnosticCauses private (
       case cond: Cond =>
         evidenceOf(cond.cond).combine(evidenceOf(cond.ifTrue)).combine(evidenceOf(cond.ifFalse))
 
+      case _: Sequence | _: Indexed => combine(TermTraversal.children(term).map(evidenceOf))
+      case _:           IntrinsicImpl => CauseEvidence.empty
       case tuple:       Tuple => combine(tuple.elements.toList.map(evidenceOf))
       case destruction: Destruction => evidenceOf(destruction.operand)
       case _: LiteralValue | _: Placeholder | _: Hole | _: DataConstructor | _: NativeImpl =>
@@ -166,6 +163,21 @@ final case class DiagnosticCauses private (
     term match
       case _: InvalidExpression | _: ParseTermError => result
       case _ => result.combine(annotations(term))
+
+  /** Extend an already checked callee's evidence with its next argument and result annotations.
+    * Keep incomplete evidence so a later argument cannot turn it into proof of a single cause. A
+    * directly applied lambda is a local scope: its body's evidence replaces the callee's, and the
+    * argument contributes only where the body uses the parameter.
+    */
+  private[semantic] def applicationEvidence(app: App, fn: CauseEvidence): CauseEvidence =
+    applicationDependencies(app, fn).combine(annotations(app))
+
+  private def applicationDependencies(app: App, fn: => CauseEvidence): CauseEvidence =
+    app.fn match
+      case scope: Lambda =>
+        val context = scope.params.headOption.fold(this)(withBinding(_, app.arg))
+        context.evidenceOf(scope.body)
+      case _ => fn.combine(evidenceOf(app.arg))
 
   private def typeEvidence(tpe: Type, seen: Set[String]): CauseEvidence = tpe match
 
@@ -200,6 +212,7 @@ final case class DiagnosticCauses private (
     case tuple: TypeTuple => combine(tuple.elements.map(typeEvidence(_, seen)))
     case group: TypeGroup => combine(group.types.map(typeEvidence(_, seen)))
 
+    case array:       TypeArray => typeEvidence(array.element, seen)
     case application: TypeApplication =>
       combine((application.base :: application.args).map(typeEvidence(_, seen)))
 

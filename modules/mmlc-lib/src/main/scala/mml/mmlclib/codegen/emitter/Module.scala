@@ -2,7 +2,7 @@ package mml.mmlclib.codegen.emitter
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{ApplicationQueries, NativeTypeQueries}
+import mml.mmlclib.ast.queries.{ApplicationQueries, MemoryFunctions, NativeTypeQueries}
 import mml.mmlclib.codegen.emitter.abis.NativeAbiPlan
 import mml.mmlclib.codegen.emitter.alias.AliasScopeEmitter
 import mml.mmlclib.codegen.emitter.tbaa.TbaaEmitter
@@ -90,10 +90,11 @@ private def emitPlannedModule(
   locals:           LocalCallableAnalysis,
   environments:     Map[String, ClosureEnvironmentLayout]
 ): Either[CodeGenError, EmitResult] = {
-  // Setup the initial state with the module name, resolvables and header
+  // Intrinsic arrays have no native TypeDef. Every element type uses the same LLVM header.
   val plannedState = CodeGenState(
     callableTargetAnalysis = targets,
     closureEnvironments    = environments,
+    nativeTypes            = Map(ArrayHeader.name -> ArrayHeader.definition),
     nextAnonFnId           = targets.definitions.size,
     localCallableAnalysis  = locals,
     moduleName             = module.name,
@@ -107,8 +108,6 @@ private def emitPlannedModule(
     plannedState.copy(knownCallableEntries = KnownCallableEntry.allocate(plannedState))
 
   // Collect all TypeDef members with native type specifications
-  // Currently we emit LLVM type definitions for native types and struct declarations
-  // Future: Add handlers for enums and other MML type constructs
   val typeDefs = module.members.collect {
     case td: TypeDef if td.typeSpec.exists(_.isInstanceOf[NativeType]) =>
       td
@@ -118,10 +117,8 @@ private def emitPlannedModule(
     ts.id.flatMap(environments.get).fold(ts)(_.layout)
   }
 
-  // Generate LLVM type definitions for all native structs.
-  // Primitives and pointers do not require forward declarations.
-  // Also register TBAA struct nodes so types like IntArray and StringArray
-  // have distinct TBAA identities even though they share the same layout.
+  // Each named native struct gets its own LLVM definition and type-based alias analysis
+  // (TBAA) identity, even when another struct has the same layout.
   val stateWithTypes = typeDefs.foldLeft(initialState.asRight[CodeGenError]) { (stateE, typeDef) =>
     stateE.flatMap { state =>
       typeDef.typeSpec match {
@@ -231,17 +228,21 @@ private def emitPlannedModule(
 
     // 6. Global initializers
     if finalState.initializers.nonEmpty then
-      val initSize = finalState.initializers.size
+      // Optimization can reorder constructors that share a priority. An initializer can read an
+      // earlier global, so one constructor runs all of them in source order.
+      val calls = finalState.initializers.reverse.map(name => s"  call void @$name()")
       output.append(
-        s"\n@llvm.global_ctors = appending global [$initSize x { i32, void ()*, i8* }] [\n"
+        s"""
+           |define internal void @_init_globals() #0 {
+           |${calls.mkString("\n")}
+           |  ret void
+           |}
+           |
+           |@llvm.global_ctors = appending global [1 x { i32, void ()*, i8* }] [
+           |  { i32, void ()*, i8* } { i32 65535, void ()* @_init_globals, i8* null }
+           |]
+           |""".stripMargin
       )
-
-      val initStrings = finalState.initializers.reverse.map { fnName =>
-        s"  { i32, void ()*, i8* } { i32 65535, void ()* @$fnName, i8* null }"
-      }
-
-      output.append(initStrings.mkString(",\n"))
-      output.append("\n]\n")
 
     // 7. TBAA Metadata
     if finalState.aliasScopeOutput.nonEmpty then
@@ -417,24 +418,28 @@ private def emitValueBinding(bnd: Bnd, state: CodeGenState): Either[CodeGenError
           .emit("")
           .addInitializer(initFnName)
 
-/** Emits a synthesized C-style main function that wraps the user's entry point.
-  *
-  * The synthesized main:
-  *   1. Calls the user's entry point
-  *   2. Calls mml_sys_flush() to flush println buffers
-  *   3. Returns 0 for Unit-returning main, or propagates the return value for Int-returning main
+/** Emits the C entry point. If the source `main` takes arguments, the wrapper copies them into an
+  * `Array String` that `main` borrows. After the call, the wrapper flushes output and destroys any
+  * argument array. It returns zero for Unit or the integer result as a 32-bit exit status.
   */
 private def emitSynthesizedMain(
   entryPoint: String,
   module:     Module,
   state:      CodeGenState
 ): Either[CodeGenError, CodeGenState] =
-  val returnType     = mainReturnType(module, state)
-  val returnsInt     = returnType != "void"
-  val takesArgsArray = mainTakesStringArrayArg(module)
+  val returnType = mainReturnType(module, state)
+  val returnsInt = returnType != "void"
+  val arguments =
+    EntryPoint.find(module).flatMap((_, lambda) => EntryPoint.arguments(lambda, module))
   for
-    argsPlan <- NativeAbiPlan.classify("%struct.StringArray", List("i32", "ptr"), state)
-    freePlan <- NativeAbiPlan.classify("void", List("%struct.StringArray"), state)
+    conversion <- arguments.traverse { array =>
+      for
+        plan <- NativeAbiPlan.classify(ArrayHeader.llvmType, List("i32", "ptr"), state)
+        free <- MemoryFunctions
+          .free(array, module.resolvables)
+          .toRight(CodeGenError(CodeGenReason.MissingDestructionTarget, array.some))
+      yield (plan, state.mangleName(free.name))
+    }
     flushPlan <- NativeAbiPlan.classify("void", Nil, state)
   yield
     val entry = flushPlan
@@ -443,14 +448,15 @@ private def emitSynthesizedMain(
       .emit("define i32 @main(i32 %0, ptr %1) #0 {")
       .emit("entry:")
     val (userArgs, beforeCall) =
-      if takesArgsArray then
-        val (reg, emitted) = argsPlan.emitCall(
-          "mml_args_to_array",
-          List("%0", "%1"),
-          argsPlan.declare("mml_args_to_array", entry)
-        )
-        (List(("%struct.StringArray", s"%$reg")), emitted)
-      else (Nil, entry)
+      conversion match
+        case Some((plan, _)) =>
+          val (reg, emitted) = plan.emitCall(
+            "mml_args_to_array",
+            List("%0", "%1"),
+            plan.declare("mml_args_to_array", entry)
+          )
+          (List((plan.result.sourceType, s"%$reg")), emitted)
+        case None => (Nil, entry)
     val resultReg = beforeCall.nextRegister
     val called =
       if returnsInt then
@@ -459,16 +465,9 @@ private def emitSynthesizedMain(
           .emit(emitCall(resultReg.some, returnType.some, entryPoint, userArgs))
       else beforeCall.emit(emitCall(none, none, entryPoint, userArgs))
     val flushed = flushPlan.emitCall("mml_sys_flush", Nil, called)._2
-    val cleaned =
-      if takesArgsArray then
-        freePlan
-          .emitCall(
-            "__free_StringArray",
-            userArgs.map(_._2),
-            freePlan.declare("__free_StringArray", flushed)
-          )
-          ._2
-      else flushed
+    val cleaned = conversion.fold(flushed) { case (_, free) =>
+      flushed.emit(emitCall(none, none, free, userArgs))
+    }
     val exited =
       if returnType == "i64" then
         val exitReg = cleaned.nextRegister
@@ -493,17 +492,3 @@ private def mainReturnType(module: Module, state: CodeGenState): String =
       }
     }
     .getOrElse("void")
-
-private def mainTakesStringArrayArg(module: Module): Boolean =
-  EntryPoint.find(module) match
-    case Some((_, lambda)) =>
-      lambda.params match
-        case param :: Nil =>
-          !param.consuming && paramTypeIsStringArray(param)
-        case _ => false
-    case None => false
-
-private def paramTypeIsStringArray(param: FnParam): Boolean =
-  param.typeSpec.orElse(param.typeAsc) match
-    case Some(TypeRef(_, name, _, _)) => name == "StringArray"
-    case _ => false

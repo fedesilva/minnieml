@@ -1,6 +1,7 @@
 // Reference transcription of the compiler-injected standard library; this file is not loaded.
 // Sources in ../scala/mml/mmlclib/semantic/stdlib/:
 //   Types.scala and CommonFunctions.scala (types, runtime functions and wrapper operators)
+//   ArrayFunctions.scala (generic array operations and the array_new helper)
 //   Operators.scala (Num and free numeric and Boolean operators)
 //   NumericConverters.scala (conversions between numeric types)
 //   StringConverters.scala (named conversions, ToString and ToFixedString)
@@ -44,22 +45,6 @@ type StringPtr = @metal:repr[t=*%struct.String];
 type FloatPtr = @metal:repr[t=*float];
 type DoublePtr = @metal:repr[t=*double];
 
-type IntArray = @metal:repr[mem=heap] {
-  length: Int32,
-  data: Int32Ptr
-};
-type StringArray = @metal:repr[mem=heap] {
-  length: Int32,
-  data: StringPtr
-};
-type FloatArray = @metal:repr[mem=heap] {
-  length: Int32,
-  data: FloatPtr
-};
-type DoubleArray = @metal:repr[mem=heap] {
-  length: Int32,
-  data: DoublePtr
-};
 
 // Numeric operations share one protocol; instance members inherit its types and metadata.
 protocol Num 'T =
@@ -77,10 +62,10 @@ protocol Num 'T =
 ;
 
 instance Num Int =
-  op +(a, b) = @metal:tpl["add nsw %type %operand1, %operand2"];;
+  op +(a, b) = @metal:tpl["add %type %operand1, %operand2"];;
   op -(a, b) = @metal:tpl["sub %type %operand1, %operand2"];;
-  op *(a, b) = @metal:tpl["mul nsw %type %operand1, %operand2"];;
-  op /(a, b) = @metal:tpl["sdiv %type %operand1, %operand2"];;
+  op *(a, b) = @metal:tpl["mul %type %operand1, %operand2"];;
+  op /(a, b) = @metal:ffi[name="__mml_int_divide"];;
   op ==(a, b) = @metal:tpl["icmp eq %type %operand1, %operand2"];;
   op !=(a, b) = @metal:tpl["icmp ne %type %operand1, %operand2"];;
   op <(a, b) = @metal:tpl["icmp slt %type %operand1, %operand2"];;
@@ -118,9 +103,9 @@ instance Num Double =
   op -(a) = @metal:tpl["fsub %type 0.0, %operand"];;
 ;
 
-op %(a: Int, b: Int): Int 80 left = @metal:tpl["srem %type %operand1, %operand2"];;
-op <<(a: Int, b: Int): Int 55 left = @metal:tpl["shl %type %operand1, %operand2"];;
-op >>(a: Int, b: Int): Int 55 left = @metal:tpl["ashr %type %operand1, %operand2"];;
+op %(a: Int, b: Int): Int 80 left = @metal:ffi[name="__mml_int_remainder"];;
+op <<(a: Int, b: Int): Int 55 left = @metal:ffi[name="__mml_int_shift_left"];;
+op >>(a: Int, b: Int): Int 55 left = @metal:ffi[name="__mml_int_shift_right"];;
 op +(a: Int): Int 95 right = @metal:tpl["add %type 0, %operand"];;
 op and(a: Bool, => b: Bool): Bool 40 left = if a then b; else false;;;
 op or(a: Bool, => b: Bool): Bool 30 left = if a then true; else b;;;
@@ -269,49 +254,22 @@ fn __free_Buffer(~b: Buffer): Unit = @metal:ffi;;
 fn __free_Rng(~rng: Rng): Unit = @metal:ffi;;
 fn mml_free_raw(p: RawPtr): Unit = @metal:ffi;;
 
-// Arrays
-fn ar_int_new(size: Int): IntArray = @metal:ffi[mem=alloc];;
-// Fill every element; an empty array is unchanged. Borrows arr.
-fn ar_int_fill(arr: IntArray, value: Int): Unit = @metal:ffi;;
-fn ar_int_set(arr: IntArray, idx: Int, value: Int): Unit = @metal:ffi;;
-fn ar_int_get(arr: IntArray, idx: Int): Int = @metal:ffi;;
-fn unsafe_ar_int_set(arr: IntArray, idx: Int, value: Int): Unit = @metal:ffi;;
-fn unsafe_ar_int_get(arr: IntArray, idx: Int): Int = @metal:ffi;;
-fn ar_int_len(arr: IntArray): Int = @metal:ffi;;
-
-fn ar_str_new(size: Int): StringArray = @metal:ffi[mem=alloc];;
-fn ar_str_set(arr: StringArray, idx: Int, ~value: String): Unit = @metal:ffi;;
-fn ar_str_get(arr: StringArray, idx: Int): String = @metal:ffi;;
-fn ar_str_len(arr: StringArray): Int = @metal:ffi;;
-
-fn ar_float_new(size: Int): FloatArray = @metal:ffi[mem=alloc];;
-fn ar_float_set(arr: FloatArray, idx: Int, value: Float): Unit = @metal:ffi;;
-fn ar_float_get(arr: FloatArray, idx: Int): Float = @metal:ffi;;
-fn unsafe_ar_float_set(arr: FloatArray, idx: Int, value: Float): Unit = @metal:ffi;;
-fn unsafe_ar_float_get(arr: FloatArray, idx: Int): Float = @metal:ffi;;
-fn ar_float_len(arr: FloatArray): Int = @metal:ffi;;
-
-// Allocates uninitialized doubles. Nonpositive sizes give an empty array.
-fn ar_double_new(size: Int): DoubleArray = @metal:ffi[mem=alloc];;
-fn ar_double_set(arr: DoubleArray, idx: Int, value: Double): Unit = @metal:ffi;;
-fn ar_double_get(arr: DoubleArray, idx: Int): Double = @metal:ffi;;
-fn unsafe_ar_double_set(arr: DoubleArray, idx: Int, value: Double): Unit = @metal:ffi;;
-fn unsafe_ar_double_get(arr: DoubleArray, idx: Int): Double = @metal:ffi;;
-fn ar_double_len(arr: DoubleArray): Int = @metal:ffi;;
-
-fn __free_IntArray(~a: IntArray): Unit = @metal:ffi;;
-fn __free_StringArray(~a: StringArray): Unit = @metal:ffi;;
-fn __free_FloatArray(~a: FloatArray): Unit = @metal:ffi;;
-fn __free_DoubleArray(~a: DoubleArray): Unit = @metal:ffi;;
+// Array 'T is intrinsic and has no public representation constructor.
+// The compiler supplies these generic operations.
+// fn array_empty(): Array 'T
+// fn array_init(size: Int, init: Int -> 'T): Array 'T
+// fn array_new(size: Int, => ~value: 'T): Array 'T = array_init size { i -> value };;
+// fn array_get(xs: Array 'T, i: Int): 'T
+// fn array_unsafe_get(xs: Array 'T, i: Int): 'T
+// fn array_set(xs: Array 'T, i: Int, ~value: 'T): Unit
+// fn array_unsafe_set(xs: Array 'T, i: Int, ~value: 'T): Unit
+// fn length(xs: Array 'T): Int
+// An array supports Clone if its elements copy by value or implement Clone.
 
 // Native cloning helpers borrow their input and return independent, owned copies.
-fn clone_String(s: String): String = @metal:ffi[name="__clone_String", mem=alloc];;
-fn clone_Buffer(b: Buffer): Buffer = @metal:ffi[name="__clone_Buffer", mem=alloc];;
-fn clone_Rng(rng: Rng): Rng = @metal:ffi[name="__clone_Rng", mem=alloc];;
-fn clone_IntArray(a: IntArray): IntArray = @metal:ffi[name="__clone_IntArray", mem=alloc];;
-fn clone_StringArray(a: StringArray): StringArray = @metal:ffi[name="__clone_StringArray", mem=alloc];;
-fn clone_FloatArray(a: FloatArray): FloatArray = @metal:ffi[name="__clone_FloatArray", mem=alloc];;
-fn clone_DoubleArray(a: DoubleArray): DoubleArray = @metal:ffi[name="__clone_DoubleArray", mem=alloc];;
+fn clone_String(value: String): String = @metal:ffi[name="__clone_String", mem=alloc];;
+fn clone_Buffer(value: Buffer): Buffer = @metal:ffi[name="__clone_Buffer", mem=alloc];;
+fn clone_Rng(value: Rng): Rng = @metal:ffi[name="__clone_Rng", mem=alloc];;
 
 protocol Clone 'T =
   op ^(value: 'T): 'T 95 right;
@@ -327,22 +285,6 @@ instance Clone Buffer =
 
 instance Clone Rng =
   op ^(value) = clone_Rng value;;
-;
-
-instance Clone IntArray =
-  op ^(value) = clone_IntArray value;;
-;
-
-instance Clone StringArray =
-  op ^(value) = clone_StringArray value;;
-;
-
-instance Clone FloatArray =
-  op ^(value) = clone_FloatArray value;;
-;
-
-instance Clone DoubleArray =
-  op ^(value) = clone_DoubleArray value;;
 ;
 
 // Buffer-writing operators

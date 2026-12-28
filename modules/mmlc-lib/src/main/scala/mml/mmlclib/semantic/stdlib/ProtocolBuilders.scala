@@ -100,7 +100,7 @@ private[stdlib] def standardFunctionInstance(
   standardInstance(protocolName, typeName, instanceMembers)
 
 private[semantic] def stdlibProtocolId(name: String): String =
-  BindingIds.declaration("stdlib", name, "protocol")
+  DeclarationIds.declaration("stdlib", name, "protocol")
 
 private[stdlib] def stdlibInstanceId(protocolName: String, typeName: String): String =
   s"stdlib::instance::$protocolName::$typeName"

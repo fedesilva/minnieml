@@ -239,51 +239,54 @@ private[parser] def termMemberP(info: SourceInfo)(using P[Any]): P[ParsedTerm] =
       phP(info)
   )
 
-/** A nonempty field chain and the annotation attached to its final field. */
-private final case class SelectionSuffix(
-  fields:     List[(String, SrcSpan)],
-  annotation: Option[Type]
-):
+/** Postfix projections bind to the preceding term before ordinary application. */
+private enum Projection:
+  case Field(name: String, location: SrcSpan)
+  case Element(index: Expr, end: SrcPoint, replacement: Option[Expr], unchecked: Boolean)
 
-  /** Builds qualified references whose spans start at the original base. */
-  def attachTo(base: Term): Term =
-    val lastIndex = fields.size - 1
-    fields.zipWithIndex.foldLeft(base) { case (qualifier, ((fieldName, fieldSpan), idx)) =>
-      val qualifierLoc  = locSpan(qualifier)
-      val selectionSpan = span(qualifierLoc.start, fieldSpan.end)
-      Ref(
-        source    = SourceOrigin.Loc(selectionSpan),
-        name      = fieldName,
-        typeAsc   = if idx == lastIndex then annotation else None,
-        qualifier = Some(qualifier)
-      )
-    }
+  def attach(base: Term): Term = this match
+    case Field(name, location) =>
+      val source = SourceOrigin.Loc(span(locSpan(base).start, location.end))
+      Ref(source, name, qualifier = base.some)
 
-/** Parses groups and tuples with optional fields, or a reference with required fields. Plain
-  * references retain their ordinary term alternatives and annotation ownership. In particular,
-  * lowercase names also belong to the operator grammar. Nested cuts remain local so malformed
-  * parenthesized contents can reach expression recovery.
+    case Element(index, end, replacement, unchecked) =>
+      val source = SourceOrigin.Loc(span(locSpan(base).start, end))
+      Indexed(source, base, index, replacement, unchecked)
+
+/** Parses a chain of field and index selections. Array literals and parenthesized terms can stand
+  * alone. A name needs at least one selection here because a plain name can be an operator.
   */
 private def selectableTermP(info: SourceInfo, expressionP: => P[Expr])(using P[Any]): P[Term] =
-  NoCut(
-    P(parenthesizedTermP(info, expressionP) ~ selectionSuffixP(info).?).map { case (base, suffix) =>
-      suffix.fold(base)(_.attachTo(base))
-    } |
-      P((typeRefTermP(info) | refP(info)) ~ selectionSuffixP(info)).map { case (base, suffix) =>
-        suffix.attachTo(base)
-      }
-  )
 
-/** Field annotations belong to the final selection, independently of a base annotation. */
-private def selectionSuffixP(info: SourceInfo)(using P[Any]): P[SelectionSuffix] =
-  P(selectionFieldP(info).rep(1) ~ typeAscP(info)).map { case (fields, annotation) =>
-    SelectionSuffix(fields.toList, annotation)
-  }
+  def literalP: P[Term] =
+    P(pointP(info) ~ "[" ~ expressionP.rep(sep = ",") ~ tokenP(info)("]")).map {
+      case (start, elements, close) =>
+        Sequence(SourceOrigin.Loc(span(start, close.location.end)), elements.toList)
+    }
 
-/** Parses one `.field` step in a selection chain. */
-private def selectionFieldP(info: SourceInfo)(using P[Any]): P[(String, SrcSpan)] =
-  import fastparse.NoWhitespace.*
-  P("." ~ tokenP(info)(bindingIdP)).map(token => token.value -> token.location)
+  def fieldP: P[Projection] =
+    P("." ~~ tokenP(info)(bindingIdP)).map(token => Projection.Field(token.value, token.location))
+
+  def indexP: P[Projection] =
+    def assignment: P[Unit]    = P("=" ~~ !CharPred(isOperatorChar))
+    def open:       P[Boolean] = P((".![" | ".[").!).map(_ == ".![")
+    P(open ~ expressionP ~ tokenP(info)("]") ~ (assignment ~ exprNoSeqP(info)).?).map {
+      case (unchecked, index, close, replacement) =>
+        val end = replacement.fold(close.location.end)(locSpan(_).end)
+        Projection.Element(index, end, replacement, unchecked)
+    }
+
+  def suffixP: P[Projection] = P(fieldP | indexP)
+
+  def projectedP: P[Term] =
+    P(
+      ((literalP | parenthesizedTermP(info, expressionP)) ~ suffixP.rep) |
+        ((typeRefTermP(info) | refP(info)) ~ suffixP.rep(1))
+    ).map { case (base, suffix) =>
+      suffix.foldLeft(base)((term, projection) => projection.attach(term))
+    }
+
+  NoCut(projectedP)
 
 /** Parses comma-separated contents once and retains the enclosing parentheses in the span. One
   * expression forms a group; multiple expressions form a tuple. The exact `()` token is parsed as

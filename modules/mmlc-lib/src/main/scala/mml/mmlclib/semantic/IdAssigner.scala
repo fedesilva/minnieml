@@ -8,9 +8,8 @@ import mml.mmlclib.compiler.CompilerState
 
 import BindingIds.Allocation
 
-/** Assigns stable IDs to all definition nodes and builds the ResolvablesIndex.
-  *
-  * This phase runs before RefResolver to ensure all definitions have IDs that can be referenced.
+/** Assigns stable IDs to definitions and builds the ResolvablesIndex. Rewrites array literals,
+  * indexed reads and indexed writes as standard calls before type and reference resolution.
   */
 object IdAssigner:
 
@@ -24,10 +23,10 @@ object IdAssigner:
       case _ => None
 
   private def topLevelId(moduleName: String, member: Decl & Resolvable): Option[String] =
-    declSegment(member).map(segment => BindingIds.declaration(moduleName, member.name, segment))
+    declSegment(member).map(segment => DeclarationIds.declaration(moduleName, member.name, segment))
 
   private def fieldId(moduleName: String, structName: String, fieldName: String): Option[String] =
-    Some(s"${BindingIds.declaration(moduleName, structName, "typestruct")}::$fieldName")
+    Some(s"${DeclarationIds.declaration(moduleName, structName, "typestruct")}::$fieldName")
 
   /** Assign IDs to all definitions in the module and build the resolvables index. */
   def rewriteModule(state: CompilerState): CompilerState =
@@ -51,7 +50,7 @@ object IdAssigner:
     member match
       case protocol: Protocol =>
         val id =
-          protocol.id.getOrElse(BindingIds.declaration(moduleName, protocol.name, "protocol"))
+          protocol.id.getOrElse(DeclarationIds.declaration(moduleName, protocol.name, "protocol"))
         protocol.signatures
           .traverse { signature =>
             val signatureId =
@@ -113,6 +112,10 @@ object IdAssigner:
     yield lambda.copy(params = params, body = body)
 
   private def assignIdsToTerm(term: Term, owner: BindingOwner): Allocation[Term] = term match
+    case sequence: Sequence =>
+      assignIdsToTerm(stdlib.ArrayFunctions.literal(sequence), owner)
+    case projection: Indexed =>
+      assignIdsToTerm(stdlib.ArrayFunctions.indexed(projection), owner)
     case lambda: Lambda => assignLambda(lambda, owner).widen
     case expr:   Expr => assignIdsToExpr(expr, owner).widen
     case group:  TermGroup =>

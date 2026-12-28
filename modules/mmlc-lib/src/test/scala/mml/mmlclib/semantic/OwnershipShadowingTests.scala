@@ -57,11 +57,11 @@ class OwnershipShadowingTests extends BaseEffFunSuite:
     }
   }
 
-  List("direct" -> "length s", "captured" -> "let read = { length s; }; read ()").foreach {
-    (form, laterUse) =>
+  List("direct" -> "text_length s", "captured" -> "let read = { text_length s; }; read ()")
+    .foreach { (form, laterUse) =>
       test(s"$form use of the same moved binding retains ownership diagnostics") {
         val source = s"""
-          fn length(value: String): Int = value.length;;
+          fn text_length(value: String): Int = value.length;;
           fn consume(~value: String): Unit = println value;;
           fn example(): Int =
             let s = int_to_str 42;
@@ -78,7 +78,7 @@ class OwnershipShadowingTests extends BaseEffFunSuite:
         yield
           val visible   = result.visibleErrors.collect { case error: SemanticError => error }
           val moved     = refAt(parsed, source.indexOf("consume s;") + "consume ".length)
-          val used      = refAt(parsed, source.indexOf("length s") + "length ".length)
+          val used      = refAt(parsed, source.indexOf("text_length s") + "text_length ".length)
           val bindingId = resolvedBindingId(result.module, "example", "s")
           val lastUses = visible.collect { case error: SemanticError.ConsumingParamNotLastUse =>
             error
@@ -105,4 +105,4 @@ class OwnershipShadowingTests extends BaseEffFunSuite:
           assertEquals(directUses.head.ref.source, used.source)
           assert(moves.forall(_.movedAt == moved.source))
       }
-  }
+    }

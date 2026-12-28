@@ -34,11 +34,15 @@ object SemanticStage:
       |> CompilerState.timePhase("semantic", "ctor-gen")(
         ConstructorGenerator.rewriteModule
       )
+      // Generated struct destructors need indexed targets for their array fields.
+      |> CompilerState.timePhase("semantic", "array-destructors")(ArrayMemory.destructors)
       |> CompilerState.timePhase("semantic", "mem-fn-gen")(
         MemoryFunctionGenerator.rewriteModule
       )
       |> CompilerState.timePhase("semantic", "clone-instances")(StructCloneGenerator.register)
       |> CompilerState.timePhase("semantic", "protocol-checker")(ProtocolChecker.rewriteModule)
+      // Struct Clone bodies need the Clone targets of their array fields.
+      |> CompilerState.timePhase("semantic", "array-clones")(indexed(ArrayMemory.clones))
       |> CompilerState.timePhase("semantic", "ref-resolver")(indexed(RefResolver.rewriteModule))
       |> CompilerState.timePhase("semantic", "clone-bodies")(StructCloneGenerator.generateBodies)
       |> CompilerState.timePhase("semantic", "op-coherence")(OperatorCoherence.checkModule)
@@ -55,7 +59,12 @@ object SemanticStage:
     val specialized = CompilerState.timePhase("semantic", "fn-monomorphizer")(
       FnMonomorphizer.rewriteModule
     )(state)
-    val concrete = specialized.copy(checkedModule = Some(specialized.module))
+    // Inferred array types can select a Clone helper during specialization. Publish its
+    // binding alongside the checked references, before retaining the editor snapshot.
+    val registered = CompilerState.timePhase("semantic", "concrete-array-clones")(
+      indexed(ArrayMemory.clones)
+    )(specialized)
+    val concrete = registered.copy(checkedModule = Some(registered.module))
     if concrete.hasErrors && GenericSyntax.exists(concrete.module) then
       concrete.withCanEmitCode(false)
     else lowerConcrete(concrete)
@@ -74,6 +83,8 @@ object SemanticStage:
     state
       |> CompilerState.timePhase("semantic", "by-name")(indexed(ByNameElaborator.rewriteModule))
       |> indexed(CaptureAnalyzer.rewriteModule)
+      // Inference and specialization can reveal concrete arrays absent from declared fields.
+      |> CompilerState.timePhase("semantic", "concrete-array-destructors")(ArrayMemory.destructors)
       |> CompilerState.timePhase("semantic", "pap-elaborator")(
         PartialApplicationElaborator.rewriteModule
       )
@@ -83,8 +94,11 @@ object SemanticStage:
       |> CompilerState.timePhase("semantic", "struct-destructor-bodies")(
         indexed(StructDestructorBodyGenerator.rewriteModule)
       )
+      // Array destructors, array Clone members and the closure destructor must already be indexed.
+      // The borrow checks in OwnershipAnalyzer need the resolved targets to see cleanup effects.
+      |> CompilerState.timePhase("semantic", "element-helpers")(ArrayMemory.resolveElements)
       |> CompilerState.timePhase("semantic", "ownership-analyzer")(
-        indexed(OwnershipAnalyzer.rewriteModule)
+        OwnershipAnalyzer.rewriteModule
       )
       |> CompilerState.timePhase("semantic", "closure-destructor-bodies")(
         indexed(ClosureDestructorBodyGenerator.rewriteModule)

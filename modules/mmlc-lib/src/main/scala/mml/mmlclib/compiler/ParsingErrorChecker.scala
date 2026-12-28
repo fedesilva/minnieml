@@ -121,6 +121,8 @@ object ParsingErrorChecker:
     case function: TypeFn =>
       TypeTraversal.traverseFunction[Stamping](function)(stampType).widen
 
+    case array: TypeArray => stampType(array.element).map(t => array.copy(element = t))
+
     case application: TypeApplication =>
       for
         base <- stampType(application.base)
@@ -256,6 +258,28 @@ object ParsingErrorChecker:
         inner <- stampExpr(group.inner)
         ascription <- group.typeAsc.traverse(stampType)
       yield group.copy(inner = inner, typeAsc = ascription)
+
+    case projection: Indexed =>
+      for
+        receiver <- stampTerm(projection.receiver)
+        index <- stampExpr(projection.index)
+        replacement <- projection.replacement.traverse(stampExpr)
+        types <- stampTypes(projection)
+      yield projection.copy(
+        receiver    = receiver,
+        index       = index,
+        replacement = replacement,
+        typeAsc     = types.ascription,
+        typeSpec    = types.computed
+      )
+
+    case sequence: Sequence =>
+      for
+        values <- sequence.elements.traverse(stampExpr)
+        types <- stampTypes(sequence)
+      yield sequence.copy(elements = values, typeAsc = types.ascription, typeSpec = types.computed)
+
+    case intrinsic: IntrinsicImpl => intrinsic.pure[Stamping]
 
     case tuple: Tuple =>
       for

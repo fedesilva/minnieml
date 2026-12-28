@@ -9,8 +9,8 @@ fn make_adder(base: Int): Int -> Int =
   ~{ x: Int -> x + base; };
 ;
 
-pub fn main(args: StringArray): Unit =
-  let seed = (ar_str_len args) + 10;
+pub fn main(args: Array String): Unit =
+  let seed = length args + 10;
 
   let no_env = consume { x: Int -> x + 1; } seed;
 

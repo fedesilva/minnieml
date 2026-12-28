@@ -55,27 +55,27 @@ class CloneExecutionTests extends BaseEffFunSuite:
     test(s"native mutable clones retain independent storage at O$optimization"):
       runSanitizedProgram(
         """
-          fn copied_strings(): StringArray =
-            let original = ar_str_new 1;
-            ar_str_set original 0 (concat "old" " value");
+          fn copied_strings(): Array String =
+            let original = [""];
+            original.[0] = (concat "old" " value");
             ^original;
           ;
           pub fn main(): Unit =
-            let ints = ar_int_new 1;
-            ar_int_set ints 0 7;
+            let ints = [0];
+            ints.[0] = 7;
             let ints_copy = ^ints;
-            ar_int_set ints_copy 0 9;
-            println (to_str (ar_int_get ints 0));
+            ints_copy.[0] = 9;
+            println (to_str ints.[0]);
 
-            let floats = ar_float_new 1;
-            ar_float_set floats 0 3.5;
+            let floats = [0.0];
+            floats.[0] = 3.5;
             let floats_copy = ^floats;
-            println (to_str (ar_float_get floats_copy 0 == 3.5));
-            ar_float_set floats_copy 0 5.0;
-            println (to_str (float_to_int (ar_float_get floats 0)));
+            println (to_str (floats_copy.[0] == 3.5));
+            floats_copy.[0] = 5.0;
+            println (to_str (float_to_int floats.[0]));
 
             let strings_copy = copied_strings ();
-            println (ar_str_get strings_copy 0);
+            println strings_copy.[0];
 
             let rng = rng_new 17;
             let rng_copy = ^rng;
@@ -91,26 +91,28 @@ class CloneExecutionTests extends BaseEffFunSuite:
   }
 
   for optimization <- List(0, 3) do
-    test(s"DoubleArray Clone preserves length and values in independent storage at O$optimization"):
+    test(
+      s"Array Double Clone preserves length and values in independent storage at O$optimization"
+    ):
       runSanitizedProgram(
         """
           pub fn main(): Unit =
-            let values = ar_double_new 2;
-            ar_double_set values 0 3.5D;
-            ar_double_set values 1 16777217.0D;
+            let values = [0.0D, 0.0D];
+            values.[0] = 3.5D;
+            values.[1] = 16777217.0D;
             let copy = ^values;
-            println (to_str (ar_double_len copy));
-            println (to_str (ar_double_get copy 0));
-            println (to_str (ar_double_get copy 1));
+            println (to_str (length copy));
+            println (to_str copy.[0]);
+            println (to_str copy.[1]);
 
-            ar_double_set copy 1 5.0D;
-            println (to_str (ar_double_get copy 1));
-            println (to_str (ar_double_get values 1));
+            copy.[1] = 5.0D;
+            println (to_str copy.[1]);
+            println (to_str values.[1]);
 
-            let empty = ar_double_new 0;
+            let empty: Array Double = [];
             let empty_copy = ^empty;
-            println (to_str (ar_double_len empty_copy));
-            println (to_str (ar_double_len empty));
+            println (to_str (length empty_copy));
+            println (to_str (length empty));
           ;
         """,
         s"DoubleArrayCloneO$optimization",

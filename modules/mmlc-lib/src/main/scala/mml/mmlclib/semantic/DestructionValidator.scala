@@ -2,8 +2,16 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{DestructionTargets, TypeMemoryQueries}
+import mml.mmlclib.ast.queries.{
+  ApplicationQueries,
+  ConcreteTypeKey,
+  DestructionTargets,
+  IntrinsicBody,
+  TypeMemoryQueries,
+  TypeQueries
+}
 import mml.mmlclib.compiler.CompilerState
+import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 import scala.annotation.tailrec
 
@@ -11,21 +19,64 @@ import scala.annotation.tailrec
 object DestructionValidator:
 
   def rewriteModule(state: CompilerState): CompilerState =
-    val index = state.module.resolvables
-    val nodes = state.module.members
-      .collect { case b: Bnd => b }
-      .flatMap(b => TermTraversal.collect(b.value) { case d: Destruction => d })
-    state.addErrors(nodes.flatMap(validate(_, index)))
+    val index    = state.module.resolvables
+    val bindings = state.module.members.collect { case b: Bnd => b }
+    val nodes = bindings.flatMap(b => TermTraversal.collect(b.value) { case d: Destruction => d })
 
-  def validate(node: Destruction, index: ResolvablesIndex): List[SemanticError] =
+    // Checked writes, unchecked writes and final cleanup can share a single destructor.
+    val elements = bindings
+      .flatMap { binding =>
+        for
+          lambda <- ApplicationQueries.lambdaInitializer(binding.value)
+          body <- IntrinsicBody(lambda)
+          if body.operation == ArrayOp.Destroy || body.operation.writesElement
+          element <- ArrayMemory.receiverElement(lambda, index)
+          if TypeMemoryQueries.requiresDestruction(element, index)
+        yield (body, element)
+      }
+      .distinctBy { (body, element) =>
+        (body.elementHelper, ConcreteTypeKey.from(element, index))
+      }
+
+    val errors = elements.flatMap((body, element) => validateElement(body, element, index))
+    state.addErrors(nodes.flatMap(validate(_, index)) ++ errors)
+
+  /** An element destructor receives the stored value. For a closure, only its environment pointer
+    * is passed to the dispatcher. Report errors on the written target or element type.
+    */
+  private def validateElement(
+    body:    IntrinsicImpl,
+    element: Type,
+    index:   ResolvablesIndex
+  ): List[SemanticError] =
+    val source = body.elementHelper
+      .flatMap(index.lookup)
+      .map(_.nameNode.source)
+      .filter(_.isFromSource)
+      .orElse(TypeQueries.declaration(element, index).map(_.nameNode.source))
+      .getOrElse(element.source)
+    val checks = TargetChecks(Expr(source, List(body)), index)
+    body.elementHelper match
+      case Some(id) =>
+        val expected = checks.canonical(element) match
+          case Some(_: TypeFn) => checks.ptr
+          case _ => element
+        checks.target(id, expected.some)
+      case None => List(checks.error(DestructionError.MissingElementDestructor(element)))
+
+  /** Check a cleanup target against its operand, following aliases in both signatures. Ordinary
+    * destruction and implicit array cleanup have different source sites.
+    */
+  private final class TargetChecks(site: Expr, index: ResolvablesIndex):
+    val ptr: TypeRef =
+      TypeRef(site.source, "RawPtr", stdlibTypeId("RawPtr"))
+
     def error(reason: ExpressionError): SemanticError =
-      SemanticError.InvalidExpression(
-        Expr(node.source, List(node)),
-        reason,
-        "destruction-validation"
-      )
+      SemanticError.InvalidExpression(site, reason, "destruction-validation")
+
     def check(valid: Boolean, reason: ExpressionError): List[SemanticError] =
       Option.unless(valid)(error(reason)).toList
+
     @tailrec
     def canonical(tpe: Type, seen: Set[String] = Set.empty): Option[Type] = tpe match
       case TypeGroup(_, List(inner)) => canonical(inner, seen)
@@ -37,43 +88,61 @@ object DestructionValidator:
           case Some(_) => ref.some
           case None => none
       case other => other.some
+
     def nominal(tpe: Option[Type], name: String): Boolean =
       tpe.flatMap(canonical(_)).exists {
         case r: TypeRef =>
-          r.resolvedId.contains(s"stdlib::typedef::$name") &&
+          r.resolvedId == stdlibTypeId(name) &&
           r.resolvedId.flatMap(index.lookupType).isDefined
         case _ => false
       }
+
     def same(left: Type, right: Type): Boolean =
       canonical(left).zip(canonical(right)).exists {
         case (a: TypeRef, b: TypeRef) => a.resolvedId == b.resolvedId
+        case (a: TypeArray, b: TypeArray) => same(a.element, b.element)
         case (a: TypeFn, b: TypeFn) =>
           a.paramTypes.size == b.paramTypes.size &&
           a.paramTypes.toList.zip(b.paramTypes.toList).forall(same) &&
           same(a.returnType, b.returnType)
         case (a, b) => a == b
       }
+
     def target(id: String, expected: Option[Type]): List[SemanticError] =
+
+      def body(binding: Bnd, signature: TypeFn): List[SemanticError] =
+        ApplicationQueries.lambdaInitializer(binding.value) match
+
+          case Some(lambda) =>
+            val declared = signature.paramTypes.toList
+            val matches = lambda.params.size == declared.size &&
+              lambda.params.zip(declared).forall { (param, tpe) =>
+                param.typeSpec.orElse(param.typeAsc).exists(same(_, tpe))
+              }
+            check(matches, DestructionError.ParameterSignatureMismatch(id))
+
+          case None => List(error(DestructionError.MissingFunctionBody(id)))
+
       index.lookup(id) match
-        case Some(b: Bnd) =>
-          b.typeSpec.flatMap(canonical(_)) match
-            case Some(fn: TypeFn) =>
-              check(
-                fn.paramTypes.size == 1 && expected.exists(same(_, fn.paramTypes.head)) &&
-                  nominal(fn.returnType.some, "Unit"),
-                DestructionError.IncompatibleSignature(id)
-              ) ++ (b.value.terms match
-                case List(lambda: Lambda) =>
-                  check(
-                    lambda.params.size == 1 && lambda.params.headOption.exists(p =>
-                      p.typeSpec.orElse(p.typeAsc).exists(t => expected.exists(same(t, _)))
-                    ),
-                    DestructionError.ParameterSignatureMismatch(id)
-                  )
-                case _ => List(error(DestructionError.MissingFunctionBody(id))))
+
+        case Some(binding: Bnd) =>
+          binding.typeSpec.flatMap(canonical(_)) match
+
+            case Some(signature: TypeFn) =>
+              val compatible = signature.paramTypes.size == 1 &&
+                expected.exists(same(_, signature.paramTypes.head)) &&
+                nominal(signature.returnType.some, "Unit")
+              check(compatible, DestructionError.IncompatibleSignature(id)) ++
+                body(binding, signature)
+
             case _ => List(error(DestructionError.NonFunctionTarget(id)))
+
         case _ => List(error(DestructionError.MissingTarget(id)))
-    val ptr = TypeRef(node.source, "RawPtr", "stdlib::typedef::RawPtr".some)
+
+  def validate(node: Destruction, index: ResolvablesIndex): List[SemanticError] =
+    val checks = TargetChecks(Expr(node.source, List(node)), index)
+    import checks.*
+
     val common = check(nominal(node.typeSpec, "Unit"), DestructionError.NonUnitResult) ++
       check(node.operand.terms.nonEmpty, DestructionError.MissingOperand) ++
       node.operand.terms.lastOption.toList.flatMap(t =>

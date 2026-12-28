@@ -181,6 +181,9 @@ Expressions are built from terms:
 
 #### Expression structures
 - **`Expr`**: Sequence of terms that form an expression
+- **`Sequence`** holds the element expressions of an array literal in source order.
+- **`Indexed`** holds the receiver, index, optional replacement and the choice of
+  checked or unchecked access.
 - **`TermGroup`**: Parenthesized expression `(expr)`
 - **`Cond`**: Conditional expression `if cond then expr1 else expr2`
 - **`App`**: Function application (curried: `f x y` becomes `((f x) y)`)
@@ -237,14 +240,19 @@ enum Capture:
   - During reference resolution, `explicitTypeArgs` holds the longest viable prefix of written
     type arguments, or all supplied types if no prefix fits. When several lengths fit, `argumentPrefixes` records each one. The checked reference retains only the selected declaration's type arguments.
   - `typeArgs` records the checked substitution in the generic declaration's binder order.
-    `protocolType` records the rigid type variable justifying an abstract protocol operation;
-    its target remains the protocol signature's ID until concrete instantiation.
+    `protocolType` records the type that justifies a deferred protocol operation.
+    A rigid variable needs a constraint on its own binder. Array cloning can also
+    qualify through the element type before a concrete clone function exists.
+    The reference keeps the protocol signature ID until specialization selects the body.
 - **`LiteralInt`, `LiteralFloat`, `LiteralDouble`, `LiteralString`, `LiteralBool`, `LiteralUnit`**
 - **`Tuple`**: Tuple of expressions `(expr1, expr2, ...)`
 - **`Placeholder`**: Pattern matching placeholder `_`
 - **`Hole`**: Typed hole `???` (for incomplete code)
 
 #### Marker nodes
+- **`IntrinsicImpl`** is a compiler-supplied function body. Its `ArrayOp` identifies
+  the operation through specialization. The optional `elementHelper` identifies
+  the function that clones or destroys an element.
 - **`DataConstructor`**: Marker node for struct constructor bodies. It is not a callable
   function. It tells codegen to emit struct assembly in the enclosing function
   (alloca, store fields, load, return). The constructor's parameters become the field values.
@@ -284,6 +292,7 @@ ParameterType(tpe: Type, evaluation: Evaluation)
 TypeFn(parameters: NonEmptyList[ParameterType], returnType: Type)
 
 // Compound types
+TypeArray(source: SourceOrigin, element: Type)
 TypeTuple(elements: List[TypeSpec])
 TypeStruct(fields: List[(String, TypeSpec)])
 Union(types: List[TypeSpec])             // Int | String
@@ -327,7 +336,7 @@ For error recovery and LSP support:
 Binding IDs are readable allocation paths. Initial parameter IDs include the enclosing declaration,
 ordinal lambda-scope segments, and parameter name. Anonymous and parameterless lambdas introduce
 scopes as well. Generated locals add a `generated::<purpose>::<ordinal>` segment. Top-level
-declaration and field IDs retain their declaration-based naming conventions. `BindingIds.declaration`
+declaration and field IDs retain their declaration-based naming conventions. `DeclarationIds.declaration`
 provides the shared declaration format used by definitions, references, and allocation owners.
 
 `BindingIdSupply` carries allocation history immutably through `CompilerState` and allocating
@@ -720,15 +729,18 @@ The semantic stage injects the standard library and wires phases in this order:
 1. **DuplicateNameChecker**
 2. **IdAssigner**
 3. **TypeResolver**
-4. **ConstructorGenerator**
+4. **ConstructorGenerator**, followed by **ArrayMemory.destructors** for declared array types.
 5. **MemoryFunctionGenerator**, followed by **StructCloneGenerator.register**.
-6. **ProtocolChecker**
+6. **ProtocolChecker**, followed by **ArrayMemory.clones** for eligible array types.
 7. **RefResolver**, followed by **StructCloneGenerator.generateBodies**.
 8. **OperatorCoherence**
 9. **ExpressionRewriter**
 10. **Simplifier**
 11. **CaptureAnalyzer**
-12. **TypeChecker**, followed by **FnMonomorphizer**, **ByNameElaborator** and capture refresh.
+12. **TypeChecker**, followed by **FnMonomorphizer**. **ArrayMemory.clones**
+    registers Clone instances and members for eligible array types revealed by
+    inference and specialization before the compiler saves the checked module for the editor. **ByNameElaborator** and
+    capture refresh precede **ArrayMemory.destructors** for concrete array types.
 13. **PartialApplicationElaborator**: binds supplied expressions in source order and constructs
     a typed residual lambda with explicit borrowed and transferred capture identities. Refreshes
     captures and callable flow until ownership also agrees for chained PAPs. Remaining parameters
@@ -758,7 +770,8 @@ The semantic stage injects the standard library and wires phases in this order:
     functions and selected protocol members share their forwarding lambdas and ownership rules.
     Nullary references and references in callee position remain direct references.
 14. **ClosureMemoryFnGenerator**
-15. **StructDestructorBodyGenerator**
+15. **StructDestructorBodyGenerator**, followed by **ArrayMemory.resolveElements** to
+    associate element clone and destructor targets with array operations.
 16. **OwnershipAnalyzer**
 17. **ClosureDestructorBodyGenerator**
 18. **TailRecursionDetector**
@@ -871,6 +884,8 @@ parameterless lambdas each introduce an ordinal scope path for nested allocation
 - `SemanticError.UndefinedTypeVariable` for a variable outside its lexical scope
 - `SemanticError.DuplicateConstraintVariable` for a repeated variable entry in one `where` clause
 - `ProtocolError.UnknownProtocol` for an unknown constraint protocol
+- `TypeError.RecursiveArrayAlias` for an alias that contains itself through an array
+- `TypeError.ArrayInNativeStruct` for a native struct field that holds an array
 
 **AST rewrites**:
 - Populates `TypeRef.resolvedId` for one matching declaration.
@@ -1006,6 +1021,7 @@ its source origin for both CLI and editor diagnostics.
 - Sets `Ref.resolvedId` only for one ordinary declaration or parameter. Protocol signatures
   remain candidates even when only one matches; operand types select their concrete instance.
 - Repeated resolution replaces both candidate IDs and the selected ID, clearing stale selections.
+  A reference already bound to an array intrinsic by ID keeps its target.
 - Accumulates all failed references alongside their rewritten nodes in one traversal.
 - If no matches are found, preserves the reference in an `InvalidExpression` with the
   primary diagnostic ID. A failed callee stays inside the smallest enclosing application
@@ -1317,7 +1333,8 @@ types when possible. Generic definitions and uses are checked before concrete in
   and constructor references. Each candidate receives its own arguments during selection.
   Concrete instances do not justify undeclared operations on an abstract variable. At a generic
   call, every requirement must be justified by the caller's declarations and their implications,
-  or by an accepted concrete instance; rejected instance declarations supply no evidence. Local
+  or by an accepted concrete instance; rejected instance declarations supply no evidence. An array
+  satisfies Clone when its elements copy by value or satisfy Clone. Local
   functions retain requirements on enclosing variables even when they introduce no type variables
   of their own.
   Prerequisites give no preference to same-named members. Ambiguity diagnostics include both
@@ -1586,7 +1603,7 @@ immediate bodies.
 **Behavior**:
 
 1. **Allocation detection**: Identifies allocating results via:
-   - `NativeImpl.memEffect = Alloc`
+   - `NativeImpl.memEffect = Alloc` or `ArrayOp.returnsOwnedArray`
    - intramodule fixed-point `ReturnContract` analysis for user functions returning heap values
    - struct constructors, by resolving the callee and checking for a `DataConstructor` body
    - move-capturing closures with non-empty `captures`, because their env allocation is owned
@@ -1873,10 +1890,6 @@ CharPtr                        // i8*
 FloatPtr                       // float*
 DoublePtr                      // double*
 String                         // Struct: { length: Int32, data: CharPtr }
-IntArray                       // Struct: { length: Int32, data: Int32Ptr }
-StringArray                    // Struct: { length: Int32, data: StringPtr }
-FloatArray                     // Struct: { length: Int32, data: FloatPtr }
-DoubleArray                    // Struct: { length: Int32, data: DoublePtr }
 Buffer                         // Opaque pointer (i8*)
 Rng                            // Opaque pointer (i8*)
 
@@ -1885,6 +1898,10 @@ Int   -> Int32
 Byte  -> Int8
 Word  -> Int8
 ```
+
+The parser recognizes `Array` as a built-in type constructor with one element type.
+The compiler injects its operations. The private runtime representation holds an
+`Int32` length and a pointer to the slots.
 
 ### Injected operators
 
@@ -1909,15 +1926,22 @@ protocol Num 'T =
 ;
 ```
 
-Instance bodies are native LLVM templates. No runtime protocol dictionary is emitted.
+Instance bodies are native LLVM templates, except for Int division. No runtime protocol
+dictionary is emitted.
 The selected member ID determines an ordinary concrete callable.
 
-| Operation | Int template instruction | Float and Double template instruction |
+| Operation | Int implementation | Float and Double template instruction |
 |---|---|---|
-| Binary `+`, `-`, `*`, `/` | `add`, `sub`, `mul`, `sdiv` | `fadd`, `fsub`, `fmul`, `fdiv` |
+| Binary `+`, `-`, `*` | `add`, `sub`, `mul` | `fadd`, `fsub`, `fmul` |
+| `/` | runtime `__mml_int_divide` | `fdiv` |
 | `==`, `!=` | `icmp eq`, `icmp ne` | `fcmp oeq`, `fcmp une` |
 | `<`, `>`, `<=`, `>=` | `icmp slt`, `icmp sgt`, `icmp sle`, `icmp sge` | `fcmp olt`, `fcmp ogt`, `fcmp ole`, `fcmp oge` |
 | Unary `-` | `sub %type 0, %operand` | `fsub %type 0.0, %operand` |
+
+Every Int operation has a defined result or panics. LLVM can remove any check that depends on
+an undefined value, including an array bounds check. The Int templates therefore carry no
+no-wrap flags, and `/`, `%`, `<<` and `>>` call inline runtime functions that handle the
+operands on which the LLVM instruction is undefined.
 
 Integer division is signed and truncates toward zero. Float and Double share the floating-point
 templates; `%type` becomes `float` or `double`. Floating-point inequality is unordered, so NaN
@@ -1980,15 +2004,55 @@ fn buffer_write_int(b: Buffer, n: Int): Unit = @metal:ffi;
 fn buffer_writeln_int(b: Buffer, n: Int): Unit = @metal:ffi;
 fn buffer_write_float(b: Buffer, n: Float): Unit = @metal:ffi;
 fn buffer_writeln_float(b: Buffer, n: Float): Unit = @metal:ffi;
-
-// IntArray, StringArray, FloatArray, DoubleArray
-fn ar_int_new(size: Int): IntArray = @metal:ffi[mem=alloc];
-fn ar_int_fill(arr: IntArray, value: Int): Unit = @metal:ffi;
-fn ar_int_set(arr: IntArray, i: Int, value: Int): Unit = @metal:ffi;
-fn ar_int_get(arr: IntArray, i: Int): Int = @metal:ffi;
-// All four families provide new, set, get and len. Only IntArray provides fill.
-// IntArray, FloatArray and DoubleArray also provide unchecked get and set.
 ```
+
+The compiler injects generic [array operations](../language-reference.md#array-operations)
+with intrinsic bodies. The ordinary generic helper `array_new` supplies a callback
+to the intrinsic `array_init`. That callback evaluates the by-name argument once
+per slot.
+
+During ID assignment, `Sequence` and `Indexed` become applications of the
+corresponding array declarations. The generated references carry the bracket
+expression's location for diagnostics. The written operands keep their own
+locations for editor queries. The generic function `length` takes an array and
+reads the slot count from its header. Field selection on structs, including
+`String.length`, follows the usual field lookup rules.
+
+Specialization retains the operation identity. `ArrayMemory` resolves element cleanup
+and cloning by canonical type before emission. `ArrayEmitter` uses the target's slot
+stride and alignment. The runtime checks allocation size and bounds. It also copies
+command-line arguments into the same representation. The entry wrapper borrows the
+array to `main` and destroys it after the call.
+
+`ArrayBorrowAnalysis` tracks paths from binding IDs through declared fields and
+index-independent element projections. A write expires earlier loans below a slot.
+The analysis follows global aliases and runs after ownership inserts cleanup calls,
+so a user-defined element destructor can invalidate a borrow in its caller. Each call
+substitutes actual arguments and captures before checking effects in evaluation order.
+A partial application binds operands and runs its operation when invoked.
+
+A recursive call reuses the summary of an active call when its arguments and captures
+overlap in the same way, whatever their storage is called. Otherwise the body is checked
+again. Each summary holds the writes and returned paths, and evaluation repeats until it
+stops growing. Two approximations bound the number of summaries. When the inputs of a
+recursive call reach the same field twice relative to each other, each path is cut before
+its second entry to a field and covers everything below. When a closure captures earlier
+copies of itself, the copies are merged and share their captures. A call to a captured
+copy then counts as a recursive call.
+
+Native calls write every slot reachable from their array arguments and invoke every
+function that they receive. Those functions can receive the other arguments. Functions in
+a struct field or an array slot of an argument are found by type: the call applies the
+writes to module values of every function of that type that the module uses as a value.
+Results that native calls do not allocate share one native storage path and the paths of
+the arguments. A result also borrows the array elements that it could be part of. A raw
+pointer that a native call returns has no paths or borrows. One read from a field of a
+returned struct keeps the borrows of that struct. Releasing a closure applies the writes
+of its captures' destructors.
+
+A call through an array element requires a known receiver and compatible targets.
+Writers with the same concrete element type contribute possible targets. An unrelated
+writer cannot establish the contents of a public parameter or a native result.
 
 `float_to_int` and `double_to_int` share a runtime check in `mml_runtime.c`. A Float widens
 exactly to Double, which can represent both bounds of the open interval
@@ -2270,10 +2334,11 @@ annotations. Missing types produce diagnostics. Each emitter adds its own captur
 self bindings and environment parameters. Forwarding adapters use only the runtime projection.
 
 A failed local lookup can load global storage only when the reference resolves to a module
-binding. Unit globals have no storage. Their initializers run for effects and reads produce
-Unit without a load. Missing local bindings and unresolved references produce codegen errors. Argument
-evaluation remains separate from parameter projection: all argument expressions execute before
-Unit operands are omitted.
+binding. One module constructor runs the initializers in source order, because LLVM can
+reorder separate constructors that share a priority. Unit globals have no storage. Their
+initializers run for effects and reads produce Unit without a load. Missing local bindings and
+unresolved references produce codegen errors. Argument evaluation remains separate from parameter
+projection: all argument expressions execute before Unit operands are omitted.
 
 Closure environment layouts likewise omit Unit fields while capture scopes retain literal Unit
 bindings by resolved ID. Each evaluated operand stays paired with its capture in layout order.
@@ -2430,10 +2495,12 @@ flowchart TD
     DNC --> IDA[IdAssigner]
     IDA --> TR[TypeResolver]
     TR --> CG[ConstructorGenerator]
-    CG --> MFG[MemoryFunctionGenerator]
+    CG --> AD[Array destructors]
+    AD --> MFG[MemoryFunctionGenerator]
     MFG --> CR[Struct Clone registration]
     CR --> PC[ProtocolChecker]
-    PC --> RR[RefResolver]
+    PC --> AC[Array Clone registration]
+    AC --> RR[RefResolver]
     RR --> CB[Struct Clone bodies]
     CB --> OG[OperatorCoherence]
     OG --> ER[ExpressionRewriter]
@@ -2441,12 +2508,16 @@ flowchart TD
     S --> CA[CaptureAnalyzer]
     CA --> TC[TypeChecker]
     TC --> FM[FnMonomorphizer]
-    FM --> BN[ByNameElaborator]
+    FM --> ACC[Concrete array Clone registration]
+    ACC --> CHECKED[Save checked module]
+    CHECKED --> BN[ByNameElaborator]
     BN --> CAC[Concrete capture analysis]
-    CAC --> PAP[PartialApplicationElaborator]
+    CAC --> CAH[Concrete array destructors]
+    CAH --> PAP[PartialApplicationElaborator]
     PAP --> CMG[ClosureMemoryFnGenerator]
     CMG --> SD[Struct Destructor Bodies]
-    SD --> OA[OwnershipAnalyzer]
+    SD --> AE[Resolve array element helpers]
+    AE --> OA[OwnershipAnalyzer]
     OA --> DB[Closure Destructor Bodies]
     DB --> TRD[TailRecursionDetector]
     TRD --> DV[DestructionValidator]
@@ -2475,7 +2546,8 @@ flowchart TD
 - **semantic/stdlib/**: [Standard library injection](#9-standard-library-injection)
 - **ast/queries/**: Shared facts over AST nodes and indexes, independent of semantic phases and
   registry state. `DeclarationQueries` supplies callable metadata, source names, and recorded
-  instance implementation IDs; `ValueScope` constructs lexical value levels; `OperatorQueries`
+  instance implementation IDs; `IntrinsicBody` recognizes function bodies that consist of one
+  intrinsic; `ConcreteTypeKey` identifies a concrete type and its aliases; `ValueScope` constructs lexical value levels; `OperatorQueries`
   supplies operator candidates and grouping outcomes. `TypeQueries` supplies canonical types,
   nominal declarations, and display names; `NativeTypeQueries` supplies native representation
   and pointer facts; `TypeFailureQueries` finds explicit type failures; `TypeMemoryQueries`
@@ -2494,7 +2566,17 @@ flowchart TD
 The MML compiler flows through staged pipelines:
 
 1. **IngestStage**: Parse source, collect parser counters, lift parse errors.
-2. **SemanticStage**: Stdlib injection -> DuplicateNameChecker -> IdAssigner -> TypeResolver -> ConstructorGenerator -> MemoryFunctionGenerator -> Struct Clone registration -> ProtocolChecker -> RefResolver -> Struct Clone bodies -> OperatorCoherence -> ExpressionRewriter -> Simplifier -> CaptureAnalyzer -> TypeChecker -> FnMonomorphizer -> ByNameElaborator -> concrete CaptureAnalyzer -> PartialApplicationElaborator -> ClosureMemoryFnGenerator -> StructDestructorBodyGenerator -> OwnershipAnalyzer -> ClosureDestructorBodyGenerator -> TailRecursionDetector -> DestructionValidator.
+2. **SemanticStage** runs the following phases in order.
+   Stdlib injection -> DuplicateNameChecker -> IdAssigner -> TypeResolver ->
+   ConstructorGenerator -> array destructors -> MemoryFunctionGenerator ->
+   struct Clone registration -> ProtocolChecker -> array Clone registration ->
+   RefResolver -> struct Clone bodies -> OperatorCoherence -> ExpressionRewriter ->
+   Simplifier -> CaptureAnalyzer -> TypeChecker -> FnMonomorphizer ->
+   concrete array Clone registration -> save checked module -> ByNameElaborator ->
+   concrete CaptureAnalyzer -> concrete array destructors ->
+   PartialApplicationElaborator -> ClosureMemoryFnGenerator -> StructDestructorBodyGenerator ->
+   array element helpers -> OwnershipAnalyzer -> ClosureDestructorBodyGenerator ->
+   TailRecursionDetector -> DestructionValidator.
 3. **CodegenStage**: Pre-codegen validation -> resolve target triple -> gather LLVM tool info -> resolve cached Clang CPU/features -> emit LLVM IR -> write IR -> native compilation.
 
 Each phase takes a `CompilerState` and returns an updated one. Timings are recorded via `CompilerState.timePhase`/`timePhaseIO`. Errors accumulate without halting compilation, so partial results remain available for the LSP.

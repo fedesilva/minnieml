@@ -1,17 +1,17 @@
 // Quicksort benchmark with bounds-checked array access.
 
 // Helper to swap two elements
-fn swap(arr: IntArray, a: Int, b: Int): Unit =
-  let tmp = ar_int_get arr a;
-  ar_int_set arr a (ar_int_get arr b);
-  ar_int_set arr b tmp;
+fn swap(arr: Array Int, a: Int, b: Int): Unit =
+  let tmp = arr.[a];
+  arr.[a] = arr.[b];
+  arr.[b] = tmp;
 ;
 
 // The inner loop of partition: for (j = low; j < high; j++)
 // Returns the final value of 'i' (the pivot index)
-fn partition_loop(arr: IntArray, j: Int, high: Int, pivot: Int, i: Int): Int =
+fn partition_loop(arr: Array Int, j: Int, high: Int, pivot: Int, i: Int): Int =
   if j < high then
-    let val = ar_int_get arr j;
+    let val = arr.[j];
     if val < pivot then
       let new_i = i + 1;
       swap arr new_i j;
@@ -24,8 +24,8 @@ fn partition_loop(arr: IntArray, j: Int, high: Int, pivot: Int, i: Int): Int =
   ;
 ;
 
-fn partition(arr: IntArray, low: Int, high: Int): Int =
-  let pivot = ar_int_get arr high;
+fn partition(arr: Array Int, low: Int, high: Int): Int =
+  let pivot = arr.[high];
   let i_start = low - 1;
   // Run the loop to place elements smaller than pivot
   let final_i = partition_loop arr low high pivot i_start;
@@ -34,7 +34,7 @@ fn partition(arr: IntArray, low: Int, high: Int): Int =
   final_i + 1;
 ;
 
-fn quicksort(arr: IntArray, low: Int, high: Int): Unit =
+fn quicksort(arr: Array Int, low: Int, high: Int): Unit =
   if low < high then
     let p = partition arr low high;
     quicksort arr low (p - 1);
@@ -43,21 +43,21 @@ fn quicksort(arr: IntArray, low: Int, high: Int): Unit =
 ;
 
 // Standard Linear Congruential Generator for deterministic random numbers
-fn fill_random(arr: IntArray, seed: Int, i: Int, size: Int): Unit =
+fn fill_random(arr: Array Int, seed: Int, i: Int, size: Int): Unit =
   if i < size then
     // Use the same bounded recurrence as the unchecked benchmark.
     let next = (seed * 25173 + 13849) % 65536;
-    ar_int_set arr i next;
+    arr.[i] = next;
     fill_random arr next (i + 1) size;
   ;
 ;
 
 fn run_sort(size: Int): Int =
-  let arr = ar_int_new size;
+  let arr = array_new size 0;
   fill_random arr 42 0 size;
   quicksort arr 0 (size - 1);
   // Return middle element to verify
-  ar_int_get arr (size / 2);
+  arr.[size / 2];
 ;
 
 pub fn main(): Unit =

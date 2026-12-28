@@ -224,9 +224,9 @@ object ExpressionRewriter:
             rejectConflict(conflict)
 
           case _ =>
-            // Not a prefix operator - check for ref, atom, or error
+            // Not a prefix operator. A reference, lambda or lowered array operation can be called.
             head match
-              case callable @ (_: Ref | _: Lambda) =>
+              case callable @ (_: Ref | _: Lambda | _: App) =>
                 buildHeadAppChain(
                   callable,
                   rest,

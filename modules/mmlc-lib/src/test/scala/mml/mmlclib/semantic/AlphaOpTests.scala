@@ -21,7 +21,7 @@ class AlphaOpTests extends BaseEffFunSuite:
         case List(TXApp(outer, _, List(left, _))) =>
           left.terms match
             case List(TXApp(inner, _, List(_, _))) =>
-              val id = BindingIds.declaration("stdlib", OpMangling.mangleOp("and", 2))
+              val id = DeclarationIds.standardBinding(OpMangling.mangleOp("and", 2))
               assertEquals(inner.resolvedId, Some(id))
               assertEquals(outer.resolvedId, Some(id))
             case _ => fail("Expected the first and on the left")

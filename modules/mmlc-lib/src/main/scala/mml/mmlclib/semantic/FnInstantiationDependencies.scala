@@ -3,6 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.Ref
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 
 import scala.collection.immutable.Queue
 
@@ -11,8 +12,8 @@ import scala.collection.immutable.Queue
   */
 private[semantic] case class FnInstanceKey(
   functionId: String,
-  arguments:  List[ProtocolTypeKey],
-  enclosing:  Map[String, ProtocolTypeKey] = Map.empty
+  arguments:  List[ConcreteTypeKey],
+  enclosing:  Map[String, ConcreteTypeKey] = Map.empty
 ) derives CanEqual
 
 /** One concrete body requires another instance, either by calling it or taking its value. */

@@ -14,6 +14,7 @@ enum ProtocolError:
   case DuplicateSignature(signature: ProtocolSignature, first: ProtocolSignature)
   case InvalidSignature(signature: ProtocolSignature, detail: ProtocolSignatureError)
   case InvalidInstanceType(instance: ProtocolInstance)
+  case ReservedArrayClone(instance: ProtocolInstance)
   case DuplicateInstance(instance: ProtocolInstance, firstId: String)
   case MissingPrerequisiteInstance(instance: ProtocolInstance, required: ProtocolRef)
   case InvalidPrerequisiteInstance(instance: ProtocolInstance, required: ProtocolRef)
@@ -55,6 +56,7 @@ enum ProtocolError:
     case DuplicateSignature(signature, _) => signature.source
     case InvalidSignature(signature, _) => signature.source
     case InvalidInstanceType(instance) => instance.concreteType.source
+    case ReservedArrayClone(instance) => instance.concreteType.source
     case DuplicateInstance(instance, _) => instance.source
     case MissingPrerequisiteInstance(instance, _) => instance.protocol.source
     case InvalidPrerequisiteInstance(instance, _) => instance.protocol.source

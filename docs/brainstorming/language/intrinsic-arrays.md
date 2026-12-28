@@ -17,7 +17,7 @@ of operations.
 - `Array` takes one invariant element type parameter.
 - Arrays own their elements.
 - Array operations are ordinary generic functions with compiler-provided bodies.
-- Indexing, indexed assignment and length access are syntax for calls to those functions.
+- Indexing and indexed assignment are shorthand for calls. Use `length xs` for the slot count.
 - A non-scalar element read borrows from the array just as a field read borrows from a struct.
 - Initial backing storage is heap allocated. Storage placement optimization is a later subtask.
 
@@ -216,7 +216,7 @@ fn array_set(xs: Array 'T, i: Int, ~value: 'T): Unit;
 fn array_unsafe_get(xs: Array 'T, i: Int): 'T;
 fn array_unsafe_set(xs: Array 'T, i: Int, ~value: 'T): Unit;
 
-fn array_length(xs: Array 'T): Int;
+fn length(xs: Array 'T): Int;
 fn array_empty(): Array 'T;
 fn array_init(size: Int, init: Int -> 'T): Array 'T;
 ```
@@ -274,7 +274,7 @@ For `array_init n f`, the length determines whether the initializer runs.
 - If `n` is negative or the allocation size overflows, panic before allocating
   backing storage or invoking `f`.
 - If `n` is zero, return an empty array without invoking `f`.
-  This lets `array_init args.length f` produce one result per command-line argument
+  This lets `array_init (length args) f` produce one result per command-line argument
   even when the program receives no arguments.
 - For a valid positive length, invoke `f` exactly once per index in ascending
   order, from `0` through `n - 1`. If `f` prints its argument, `array_init 3 f`
@@ -322,8 +322,8 @@ by-name rules, use `array_new 3 (^"hi")` to produce an owned string on each read
 
 #### Native array failures to avoid
 
-Keep the backing pointer private. Callers can read [`xs.length`](#length), but
-only array construction sets it.
+Keep the backing pointer private. Callers can query the slot count with [`length xs`](#length).
+Only array construction sets the count.
 
 - **Incorrect length.** If `a` has one element, `IntArray 100 a.data` claims it has
   room for 100. A bounds check would accept index 50. A raw pointer carries no
@@ -369,11 +369,11 @@ Checked and unchecked operations have identical ownership and mutation rules.
 
 ### Length
 
-For an array, `xs.length` calls `array_length xs`. The result is a copy of the
-fixed length. Reading it leaves element borrows valid.
+`length xs` borrows the array and returns its fixed slot count as an `Int`.
+Reading the count leaves element borrows valid. Arrays expose no fields.
 
 ```mml
-let n = xs.length;
+let n = length xs;
 ```
 
 ---
@@ -433,8 +433,8 @@ including [pointer operations](../mem/ptr.md). Arrays do not depend on that exte
 
 ### Term AST
 
-- Lower `xs.[i]`, `xs.[i] = v` and array `xs.length` to ordinary applications of
-  the corresponding intrinsic declarations. Preserve source locations and evaluation
+- Lower `xs.[i]` and `xs.[i] = v` to ordinary applications of the corresponding
+  intrinsic declarations. Preserve source locations and evaluation
   order. Explicit calls and their shorthand share type checks, ownership analysis
   and code generation.
 - A `Sequence` node contains an ordered list of expressions, with an empty list for `[]`.
@@ -466,8 +466,7 @@ protocol, and sequence patterns remain separate work.
 - In term position, parse `[ e1, e2, ... ]` into `Sequence`.
 - Parse `.[i]` as a projection alongside `.field`. Projections bind more tightly
   than function application. Recognize indexed assignment after a final element
-  projection. Keep ordinary struct field selection available for `xs.length`
-  until the receiver type is known.
+  projection.
 - Do not add sequence patterns or alternative-container desugaring in this step.
 
 ### Type checking
@@ -901,7 +900,7 @@ invalid callee body reports both `TypeMismatch` and `UseAfterMove`.
 Start with `let row = rows.[0]` where `rows: Array (Array Int)`. Consider each
 write separately.
 
-| Write | Can the program then read `row.length`? | Reason |
+| Write | Can the program then call `length row`? | Reason |
 |---|---|---|
 | `row.[0] = 7` | Yes | The same row still owns its slots. |
 | `rows.[0] = replacement` | No | The outer write invalidates the borrowed row. |

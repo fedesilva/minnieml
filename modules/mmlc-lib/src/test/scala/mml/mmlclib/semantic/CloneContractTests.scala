@@ -150,7 +150,7 @@ class CloneContractTests extends BaseEffFunSuite:
 
   test("native Clone helpers explicitly name allocating FFI symbols"):
     semNotFailed("let value = 1;").map { module =>
-      List("String", "Buffer", "Rng", "IntArray", "StringArray", "FloatArray", "DoubleArray")
+      List("String", "Buffer", "Rng")
         .foreach { name =>
           val helper = module.members
             .collectFirst {

@@ -1,12 +1,14 @@
 // Each helper captures its enclosing indices and the caller's heap-backed array.
 // Entry storage is reused, but captures must be refreshed on every loop iteration.
-fn compute(data: IntArray, n: Int): Int =
+// `i % 100` changes the captured index on each iteration while the total fits Int:
+// 10000 iterations repeat 100 periods of 4471200.
+fn compute(data: Array Int, n: Int): Int =
   fn outer(i: Int, total: Int): Int =
     fn middle(j: Int, subtotal: Int): Int =
       fn inner(k: Int, acc: Int): Int =
         if k < 3 then
-          let value = unsafe_ar_int_get data 0;
-          inner (k + 1) (acc + i * 100 + j * 10 + k + value);
+          let value = data.![0];
+          inner (k + 1) (acc + (i % 100) * 100 + j * 10 + k + value);
         else
           acc;
         ;
@@ -62,14 +64,14 @@ fn forwarded(n: Int): Int =
 ;
 
 pub fn main(): Int =
-  let data = ar_int_new 1;
-  unsafe_ar_int_set data 0 7;
+  let data = [0];
+  data.![0] = 7;
   let empty = compute data 0;
   let one = compute data 1;
   let many = compute data 10000;
-  let mixed_result = mixed (unsafe_ar_int_get data 0);
+  let mixed_result = mixed data.![0];
   let forwarded_result = forwarded 10000;
-  if empty == 0 and one == 162 and many == (4499712 * 10000)
+  if empty == 0 and one == 162 and many == 100 * 4471200
     and mixed_result == 17 and forwarded_result == 50015000 then
     0;
   else

@@ -60,7 +60,7 @@ object ConstructorGenerator:
           typeAsc    = Some(returnType),
           docComment = None,
           meta       = Some(meta),
-          id         = BindingIds.declaration(moduleName, constructorName).some
+          id         = DeclarationIds.declaration(moduleName, constructorName).some
         )
       }
       .flatTap(BindingIds.reserveDeclaration)
@@ -112,7 +112,7 @@ object ConstructorGenerator:
           typeAsc    = Some(returnType),
           docComment = None,
           meta       = Some(meta),
-          id         = BindingIds.declaration(moduleName, constructorName).some
+          id         = DeclarationIds.declaration(moduleName, constructorName).some
         )
       }
       .flatTap(BindingIds.reserveDeclaration)

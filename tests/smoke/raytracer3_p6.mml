@@ -30,10 +30,10 @@ inline fn dot(u: Vec3, v: Vec3): Float =
 
 inline fn length_squared(v: Vec3): Float = dot v v;;
 
-inline fn length(v: Vec3): Float = sqrt (length_squared v);;
+inline fn vec_length(v: Vec3): Float = sqrt (length_squared v);;
 
 inline fn unit_vector(v: Vec3): Vec3 =
-  vec_scale v (1.0 / (length v));
+  vec_scale v (1.0 / (vec_length v));
 ;
 
 // --- Scene Geometry ---
@@ -160,9 +160,7 @@ pub fn main(): Unit =
       (0.0 - focal_length)
     ;
 
-  let r_arr = ar_float_new image_width;
-  let g_arr = ar_float_new image_width;
-  let b_arr = ar_float_new image_width;
+  let row = array_new image_width (Vec3 0.0 0.0 0.0);
 
   // Output Buffer
   let buf   = mkBufferWithSize (64 * 1024);
@@ -196,48 +194,40 @@ pub fn main(): Unit =
   ;
 
   fn compute_row(
-    r_arr: FloatArray,
-    g_arr: FloatArray,
-    b_arr: FloatArray,
+    row: Array Vec3,
     i: Int,
     j: Int
   ): Unit =
     if i < camera.width then
       let r = pixel_ray i j;
-      let color = ray_color r;
+      row.![i] = ray_color r;
 
-      unsafe_ar_float_set r_arr i color.x;
-      unsafe_ar_float_set g_arr i color.y;
-      unsafe_ar_float_set b_arr i color.z;
-
-      compute_row r_arr g_arr b_arr (i + 1) j;
+      compute_row row (i + 1) j;
     ;
   ;
 
   fn write_row(
     buf: Buffer,
-    r_arr: FloatArray,
-    g_arr: FloatArray,
-    b_arr: FloatArray,
+    row: Array Vec3,
     i: Int
   ): Unit =
     if i < camera.width then
-      let ir = 255.999 * (unsafe_ar_float_get r_arr i);
-      let ig = 255.999 * (unsafe_ar_float_get g_arr i);
-      let ib = 255.999 * (unsafe_ar_float_get b_arr i);
+      let ir = 255.999 * row.![i].x;
+      let ig = 255.999 * row.![i].y;
+      let ib = 255.999 * row.![i].z;
 
       buffer_write_byte buf (float_to_int ir);
       buffer_write_byte buf (float_to_int ig);
       buffer_write_byte buf (float_to_int ib);
 
-      write_row buf r_arr g_arr b_arr (i + 1);
+      write_row buf row (i + 1);
     ;
   ;
 
   fn render_rows(j: Int): Unit =
     if j >= 0 then
-      compute_row r_arr g_arr b_arr 0 j;
-      write_row buf r_arr g_arr b_arr 0;
+      compute_row row 0 j;
+      write_row buf row 0;
       render_rows (j - 1);
     ;
   ;

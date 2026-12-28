@@ -2,7 +2,7 @@
 // Fully local-helper inner-function variant with fused compute + byte output.
 //
 // This variant keeps the same scene and camera as raytracer3_p6, but it
-// removes the per-row FloatArray staging buffers. Each pixel is computed,
+// removes the `Array Vec3` row staging buffer. Each pixel is computed,
 // quantized, and appended to the output buffer in a single pass.
 
 pub fn main() = raytracer();;
@@ -235,10 +235,10 @@ inline fn dot(u: Vec3, v: Vec3): Float =
 
 inline fn length_squared(v: Vec3): Float = dot v v;;
 
-inline fn length(v: Vec3): Float = sqrt (length_squared v);;
+inline fn vec_length(v: Vec3): Float = sqrt (length_squared v);;
 
 inline fn unit_vector(v: Vec3): Vec3 =
-  vec_scale v (1.0 / (length v));
+  vec_scale v (1.0 / (vec_length v));
 ;
 
 

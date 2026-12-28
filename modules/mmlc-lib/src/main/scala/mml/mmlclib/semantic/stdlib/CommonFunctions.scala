@@ -2,7 +2,6 @@ package mml.mmlclib.semantic.stdlib
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.semantic.BindingIds
 
 /** Adds standard functions, wrapper operators and protocols to the module. Each protocol injector
   * prepends its declarations, so the Clone protocol comes first. Each native `clone_*` function
@@ -13,7 +12,7 @@ import mml.mmlclib.semantic.BindingIds
 def injectCommonFunctions(module: Module): Module =
   val functions = ioAndStrings ::: randomFunctions ::: bufferFunctions :::
     (int64ToString :: numericConverters) ::: fileFunctions ::: destructors :::
-    arrayFunctions ::: bufferOperators ::: stringOperators
+    ArrayFunctions.declarations(module) ::: bufferOperators ::: stringOperators
 
   val withFunctions = module.copy(
     members     = functions ::: module.members,
@@ -57,7 +56,7 @@ private def binaryWrapperOperator(
 ): Bnd =
   val source = SourceOrigin.Synth
   val params = List(typedParam("a", param1Type), typedParam("b", param2Type))
-  val callee = Ref(source, fnName, resolvedId = BindingIds.declaration("stdlib", fnName).some)
+  val callee = Ref(source, fnName, resolvedId = DeclarationIds.standardBinding(fnName).some)
   val meta = BindingMeta(
     kind         = BindingKind.Operator(prec, assoc),
     arity        = CallableArity.Binary,
@@ -67,7 +66,7 @@ private def binaryWrapperOperator(
   binding(meta, params, returnType, List(callee, Ref(source, "a"), Ref(source, "b")))
 
 /** A top-level standard library binding. The mangled name distinguishes operator arities. */
-private def binding(
+private[stdlib] def binding(
   meta:       BindingMeta,
   params:     List[FnParam],
   returnType: Type,
@@ -87,7 +86,7 @@ private def binding(
     value    = Expr(source, List(lambda)),
     typeAsc  = returnType.some,
     meta     = meta.some,
-    id       = BindingIds.declaration("stdlib", meta.mangledName).some
+    id       = DeclarationIds.standardBinding(meta.mangledName).some
   )
 
 private def stringType = standardType("String")
@@ -174,71 +173,6 @@ private def destructors: List[Bnd] =
     mkFn("__free_Rng", List(typedParam("rng", standardType("Rng"), consuming = true)), unitType),
     mkFn("mml_free_raw", List(typedParam("p", standardType("RawPtr"))), unitType)
   )
-
-private def arrayFunctions: List[Bnd] =
-  def intArrayType    = standardType("IntArray")
-  def stringArrayType = standardType("StringArray")
-  def floatArrayType  = standardType("FloatArray")
-  def doubleArrayType = standardType("DoubleArray")
-
-  /** Builds native bindings for one numeric array type. Creation returns an owned array. Length,
-    * fill and both checked and unchecked access borrow it. Only IntArray has fill.
-    */
-  def numericArrayFunctions(prefix: String, array: TypeRef, element: TypeRef): List[Bnd] =
-
-    def arr         = typedParam("arr", array)
-    def value       = typedParam("value", element)
-    def readParams  = List(arr, typedParam("idx", intType))
-    def writeParams = readParams :+ value
-
-    val create = mkFn(
-      s"${prefix}_new",
-      List(typedParam("size", intType)),
-      array,
-      allocating
-    )
-    val fill = Option.when(array.resolvedId == intArrayType.resolvedId)(
-      mkFn("ar_int_fill", List(arr, value), unitType)
-    )
-
-    create :: fill.toList ::: List(
-      mkFn(s"${prefix}_set", writeParams, unitType),
-      mkFn(s"${prefix}_get", readParams, element),
-      mkFn(s"unsafe_${prefix}_set", writeParams, unitType),
-      mkFn(s"unsafe_${prefix}_get", readParams, element),
-      mkFn(s"${prefix}_len", List(arr), intType)
-    )
-
-  // StringArray takes ownership of stored strings and provides only checked access.
-  val stringArrayFunctions = List(
-    mkFn("ar_str_new", List(typedParam("size", intType)), stringArrayType, allocating),
-    mkFn(
-      "ar_str_set",
-      List(
-        typedParam("arr", stringArrayType),
-        typedParam("idx", intType),
-        typedParam("value", stringType, consuming = true)
-      ),
-      unitType
-    ),
-    mkFn(
-      "ar_str_get",
-      List(typedParam("arr", stringArrayType), typedParam("idx", intType)),
-      stringType
-    ),
-    mkFn("ar_str_len", List(typedParam("arr", stringArrayType)), intType)
-  )
-
-  val arrayDestructors = List(intArrayType, stringArrayType, floatArrayType, doubleArrayType)
-    .map { array =>
-      mkFn(s"__free_${array.name}", List(typedParam("a", array, consuming = true)), unitType)
-    }
-
-  numericArrayFunctions("ar_int", intArrayType, intType) ++
-    stringArrayFunctions ++
-    numericArrayFunctions("ar_float", floatArrayType, standardType("Float")) ++
-    numericArrayFunctions("ar_double", doubleArrayType, standardType("Double")) ++
-    arrayDestructors
 
 private def bufferOperators: List[Bnd] =
   def write(name: String, valueType: TypeRef): Bnd =

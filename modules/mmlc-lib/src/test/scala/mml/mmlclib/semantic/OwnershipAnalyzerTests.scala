@@ -1689,28 +1689,37 @@ class OwnershipAnalyzerTests extends BaseEffFunSuite:
     }
   }
 
-  test("same string in two array slots rejected") {
-    val code =
-      """
-        fn main(): Unit =
-          let arr = ar_str_new 2;
-          let s = "hello" ++ " world";
-          ar_str_set arr 0 s;
-          ar_str_set arr 1 s;
-          println (ar_str_get arr 0);
-        ;
-      """
+  private def storeTwice(first: String): String =
+    s"""
+      fn main(): Unit =
+        let arr = ["", ""];
+        let s = "hello" ++ " world";
+        arr.[0] = $first;
+        arr.[1] = s;
+        println arr.[0];
+      ;
+    """
 
+  test("the first slot consumes the string and the second use reports that move") {
+    val code = storeTwice("s")
     semState(code).map { result =>
-      val consumeErrors = result.errors.collect { case e: SemanticError.ConsumingParamNotLastUse =>
-        e
+      val id = resolvedBindingId(result.module, "main", "s")
+      val moves = result.errors.collect {
+        case error: SemanticError.UseAfterMove if error.ref.resolvedId.contains(id) =>
+          (
+            error.ownerId,
+            error.movedAt.spanOpt.map(_.start.index),
+            error.ref.spanOpt.map(_.start.index)
+          )
       }
-      val moveErrors = result.errors.collect { case e: SemanticError.UseAfterMove => e }
-      assert(
-        consumeErrors.nonEmpty || moveErrors.nonEmpty,
-        s"Expected ownership error for double use of moved string, got: ${result.errors}"
-      )
+      val first  = code.indexOf("s;", code.indexOf("arr.[0] ="))
+      val second = code.indexOf("s;", code.indexOf("arr.[1] ="))
+      assertEquals(moves, List((Some(id), Some(first), Some(second))))
     }
+  }
+
+  test("a clone and the original string can occupy separate slots") {
+    semNotFailed(storeTwice("^s")).void
   }
 
   test("native struct constructor heap params marked consuming") {

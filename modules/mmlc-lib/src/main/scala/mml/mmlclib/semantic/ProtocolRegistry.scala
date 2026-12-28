@@ -2,9 +2,8 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{DeclarationQueries, ValueScope}
+import mml.mmlclib.ast.queries.{ConcreteTypeKey, DeclarationQueries, ValueScope}
 import mml.mmlclib.errors.DiagnosticId
-import mml.mmlclib.semantic.stdlib.stdlibTypeId
 
 /** Stores identities, associations, and declaration-failure causes. Lookups read current nodes from
   * the supplied index.
@@ -399,8 +398,6 @@ object ProtocolRegistry:
   def resolveDeclaration(ref: ProtocolRef, protocols: List[Protocol]): Option[Protocol] =
     protocols.find(_.name == ref.nameNode.value)
 
-  private val unitTypeId = stdlibTypeId("Unit")
-
   val empty: ProtocolRegistry =
     ProtocolRegistry(
       protocolSignatures = Map.empty,
@@ -415,80 +412,11 @@ object ProtocolRegistry:
       prerequisiteOrder  = Vector.empty
     )
 
-  /** Resolve aliases through declaration IDs; never use source spelling or native layout as
-    * identity. Grouping such as (Int) does not change the key, and the built-in Unit declaration
-    * shares its key with TypeUnit. A user-defined nominal type named Unit remains distinct.
-    *
-    * Function keys include the evaluation mode of each input. Alias expansion tracks visited
-    * aliases so a cycle fails instead of looping. Instance keys require resolved concrete types.
-    * Unresolved references, type variables, quantified type schemes, and unsupported type forms
-    * return InvalidConcreteType.
+  /** Returns the canonical key shared by a concrete type and its aliases. InvalidConcreteType
+    * identifies the type or nested component for which no concrete key exists.
     */
-  def typeKey(tpe: Type, index: ResolvablesIndex): Either[ProtocolLookupError, ProtocolTypeKey] =
-
-    def loop(current: Type, aliases: Set[String]): Either[ProtocolLookupError, ProtocolTypeKey] =
-      current match
-        case ref: TypeRef =>
-          ref.resolvedId.flatMap(index.lookupType) match
-            case Some(alias: TypeAlias)
-                if alias.id == ref.resolvedId && !alias.id.exists(aliases.contains) =>
-              loop(alias.typeSpec.getOrElse(alias.typeRef), aliases ++ alias.id)
-            case Some(declaration: TypeDef) if declaration.id == ref.resolvedId =>
-              declaration.id
-                .map(id =>
-                  if unitTypeId.contains(id) then ProtocolTypeKey.Unit
-                  else ProtocolTypeKey.Nominal(id)
-                )
-                .toRight(ProtocolLookupError.InvalidConcreteType(current))
-            case Some(struct: TypeStruct) if struct.id == ref.resolvedId =>
-              struct.id
-                .map(ProtocolTypeKey.Nominal(_))
-                .toRight(ProtocolLookupError.InvalidConcreteType(current))
-            case _ => ProtocolLookupError.InvalidConcreteType(current).asLeft
-        case struct: TypeStruct =>
-          struct.id
-            .filter(id =>
-              index.lookupType(id).exists {
-                case node: TypeStruct => node.id.contains(id)
-                case _ => false
-              }
-            )
-            .map(ProtocolTypeKey.Nominal(_))
-            .toRight(ProtocolLookupError.InvalidConcreteType(current))
-        case TypeGroup(_, List(inner)) => loop(inner, aliases)
-        case TypeScheme(_, Nil, body) => loop(body, aliases)
-        case _:        TypeUnit => ProtocolTypeKey.Unit.asRight
-        case function: TypeFn =>
-          for
-            params <- function.parameters.toList.traverse: input =>
-              loop(input.tpe, aliases).map: key =>
-                if input.evaluation == Evaluation.ByName then ProtocolTypeKey.ByName(key) else key
-            result <- loop(function.returnType, aliases)
-          yield ProtocolTypeKey.Function(params, result)
-        case tuple: TypeTuple =>
-          tuple.elements.traverse(loop(_, aliases)).map(ProtocolTypeKey.Tuple(_))
-        case _ => ProtocolLookupError.InvalidConcreteType(current).asLeft
-
-    loop(tpe, Set.empty)
-
-/** The comparable part of a type used to find a protocol instance in a map.
-  *
-  * Comparing AST nodes directly would include source positions and written names. Instead, a
-  * nominal type uses its resolved declaration ID, and an alias uses its target's key. For example,
-  * if Count aliases Int, Count and Int have the same key. Separate nominal types Metres and Seconds
-  * have different keys even if both have the LLVM representation i64.
-  *
-  * Function keys mark by-name inputs, distinguishing them from eager inputs of the same type.
-  * Function and tuple keys compare component types recursively. An alias of the function type Int
-  * -> Int has the same key as that function type written directly. These keys describe identity
-  * only; they do not select a protocol or prove that an instance exists.
-  */
-enum ProtocolTypeKey derives CanEqual:
-  case Nominal(id: String)
-  case Unit
-  case ByName(value: ProtocolTypeKey)
-  case Function(params: List[ProtocolTypeKey], result: ProtocolTypeKey)
-  case Tuple(elements: List[ProtocolTypeKey])
+  def typeKey(tpe: Type, index: ResolvablesIndex): Either[ProtocolLookupError, ConcreteTypeKey] =
+    ConcreteTypeKey.from(tpe, index).leftMap(ProtocolLookupError.InvalidConcreteType(_))
 
 /** Current nodes returned by a signature lookup; the registry itself retains only their IDs. */
 case class ProtocolSignatureCandidates(
@@ -498,12 +426,12 @@ case class ProtocolSignatureCandidates(
 )
 
 /** One concrete meaning of a signature, before arguments and expected types select it. */
-case class ProtocolImplementation(instanceId: String, typeKey: ProtocolTypeKey, binding: Bnd)
+case class ProtocolImplementation(instanceId: String, typeKey: ConcreteTypeKey, binding: Bnd)
 
 /** The pair that must be unique: one protocol and one concrete type. Num Int and Clone Int share a
   * type key but have different protocol IDs and instance keys.
   */
-case class ProtocolInstanceKey(protocolId: String, concreteType: ProtocolTypeKey)
+case class ProtocolInstanceKey(protocolId: String, concreteType: ConcreteTypeKey)
 
 enum ProtocolLookupError:
   case RejectedDeclaration(causes: Vector[DiagnosticId])

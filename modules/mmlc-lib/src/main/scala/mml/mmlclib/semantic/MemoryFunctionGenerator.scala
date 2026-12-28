@@ -131,7 +131,7 @@ object MemoryFunctionGenerator:
             typeAsc    = Some(unitTR),
             docComment = None,
             meta       = Some(meta),
-            id         = BindingIds.declaration(moduleName, fnName).some
+            id         = DeclarationIds.declaration(moduleName, fnName).some
           )
           (binding, errors)
         }

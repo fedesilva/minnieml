@@ -3,15 +3,15 @@ struct Holder { f: Int -> Int };
 
 fn take(~text: String, extra: Int): Int = text.length + extra;;
 fn keep(~text: String, extra: Int): String = text;;
-fn length(text: String): Int = text.length;;
+fn text_length(text: String): Int = text.length;;
 fn lengths(left: String, right: String): Int = left.length + right.length;;
 fn add_length(n: Int, text: String): Int = n + text.length;;
 fn apply(f: Int -> Int, text: String): Int = f 1 + text.length;;
 fn apply_owned(~f: Int -> Int, text: String): Int = f 1 + text.length;;
 
 // Record argument evaluation order and count in one decimal sequence.
-fn step(trace: IntArray, digit: Int): Int =
-  unsafe_ar_int_set trace 0 ((unsafe_ar_int_get trace 0) * 10 + digit);
+fn step(trace: Array Int, digit: Int): Int =
+  trace.![0] = trace.![0] * 10 + digit;
   digit;
 ;
 
@@ -20,24 +20,23 @@ fn loop(n: Int, total: Int): Int =
     total;
   else
     let scalar = take (to_str 123);
-    let a = length (to_str (scalar 0));
+    let a = text_length (to_str (scalar 0));
     let heap = keep (to_str 456);
-    let b = length (heap 0);
+    let b = text_length (heap 0);
 
     let left = take (to_str 123);
     let right = take (to_str 456);
     let c = lengths (to_str (left 0)) (to_str (right 0));
 
     let holder = Holder (take (to_str 789));
-    let d = length (to_str (holder.f 0));
+    let d = text_length (to_str (holder.f 0));
 
     let branch = take (to_str 123);
-    let e = length (to_str (if n % 2 == 0 then branch 0; else branch 1;));
+    let e = text_length (to_str (if n % 2 == 0 then branch 0; else branch 1;));
 
-    let trace = ar_int_new 1;
-    unsafe_ar_int_set trace 0 0;
+    let trace = [0];
     let f = add_length (step trace 1) (to_str (step trace 2));
-    let order = unsafe_ar_int_get trace 0;
+    let order = trace.![0];
 
     // A borrowed inline move closure owns its capture until the call's temp cleanup.
     let borrowed_closure_text = to_str 123;

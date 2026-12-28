@@ -122,7 +122,7 @@ fn check_reduction(allocated: Bool): Int =
   check (caption allocated) expected;
 ;
 
-pub fn main(args: StringArray): Int =
+pub fn main(args: Array String): Int =
   let ordinary = "g = 10    h = 10    f = g + h = 20    (g: cost so far, h: estimate to goal)";
   let proposed = "Proposed g = 10    h = 10    f = g + h = 20    Best known g: unreached";
 
@@ -174,7 +174,7 @@ pub fn main(args: StringArray): Int =
   let closed = check_rejection rejection_closed "Reject (25, 3): already processed.";
   let cost = check_rejection rejection_cost "Reject (25, 3): this route is no cheaper.";
 
-  let allocated = ar_str_len args > 0;
+  let allocated = length args > 0;
   let first_reduction = check_reduction allocated;
   let second_reduction = check_reduction (not allocated);
 

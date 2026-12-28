@@ -7,6 +7,7 @@ import mml.mmlclib.ast.queries.{
   ApplicationQueries,
   DeclarationQueries,
   DestructionTargets,
+  IntrinsicBody,
   NativeTypeQueries,
   TypeMemoryQueries,
   TypeQueries
@@ -57,12 +58,6 @@ case class OwnedBinding(
   witness:            Option[Ref],
   destructorTargetId: Option[String]
 )
-
-/** An aggregate projection is identified by its owner and resolved field identities. */
-case class OwnershipPath(ownerId: String, fields: List[String]):
-  def overlaps(other: OwnershipPath): Boolean =
-    ownerId == other.ownerId &&
-      (fields.startsWith(other.fields) || other.fields.startsWith(fields))
 
 /** Tracks ownership by resolved binding ID. Names are retained for diagnostics and cleanup refs. */
 case class OwnershipScope(
@@ -198,13 +193,15 @@ case class TermResult[+T <: Term](
   ownership: ResultOwnership           = ResultOwnership()
 )
 
-/** Ownership analyzer phase. Tracks ownership of heap-allocated values and inserts __free_* calls.
+/** Tracks ownership and inserts cleanup calls. Checks array element borrows and transfers of
+  * aggregates into slots, including aggregates that need no cleanup.
   *
   * Key responsibilities:
   *   - Track ownership state for each binding
-  *   - At App nodes: check callee's memEffect and consuming params
+  *   - At App nodes: check the callee's return contract and consuming params
   *   - Validate last-use constraints for ~ parameters
-  *   - Insert App(Ref("__free_T"), Ref(binding)) at scope end
+  *   - Insert cleanup at scope end: destructor calls for heap values and DestroyClosure for
+  *     closures
   *   - Transport conditional ownership and reconcile branch-local transfers
   */
 object OwnershipAnalyzer:
@@ -293,6 +290,16 @@ object OwnershipAnalyzer:
       returningOwned: Map[CallableIdentity, ReturnContract]
     ): Option[Type] =
       term match
+        case yielded: YieldOwnership =>
+          exprReturnsOwned(yielded.value, env, resolvables, values, returningOwned)
+        case binding: BindOwnership =>
+          // A conditional cleanup binds the value and a flag. Only the value can carry ownership
+          // into the result of the scoped body.
+          val param = binding.valueParam
+          val owned =
+            exprReturnsOwned(binding.initializer, env, resolvables, values, returningOwned)
+          val nested = env.updated(resultBindingKey(param.name, param.id), owned)
+          exprReturnsOwned(binding.body, nested, resolvables, values, returningOwned)
         case ref: Ref => env.get(resultBindingKey(ref.name, ref.resolvedId)).flatten
         case app: App =>
           values.stages(app).lastOption.filter(_.complete).flatMap { stage =>
@@ -401,13 +408,14 @@ object OwnershipAnalyzer:
                   currentReturningOwned
                 )
                   .orElse:
-                    val nativeAllocates = lambda.body.terms.exists {
-                      case native: NativeImpl => native.memEffect.contains(MemEffect.Alloc)
-                      case _ => false
-                    }
-                    Option
-                      .when(nativeAllocates)(lambdaReturnType(lambda))
-                      .flatten
+                    val returnsOwned = lambda.body.terms match
+                      case IntrinsicBody(body) => body.operation.returnsOwnedArray
+                      case terms =>
+                        terms.exists {
+                          case native: NativeImpl => native.memEffect.contains(MemEffect.Alloc)
+                          case _ => false
+                        }
+                    Option.when(returnsOwned)(lambdaReturnType(lambda)).flatten
                   .filter(t => isOwnedType(t, resolvables))
 
               resultOwned match
@@ -699,7 +707,7 @@ object OwnershipAnalyzer:
         case Some(term) if resourceFree(term, scope) =>
           ResultOwnership(nonOwning = Set(NonOwningOrigin.ResourceFree))
 
-        case Some(ref: Ref) if ownershipPath(ref, scope).exists(_.fields.nonEmpty) =>
+        case Some(ref: Ref) if ownershipPath(ref, scope).exists(_.projections.nonEmpty) =>
           val origins = ownershipPath(ref, scope)
             .flatMap(pathOwner(_, scope))
             .fold(
@@ -1158,7 +1166,9 @@ object OwnershipAnalyzer:
   private def ownershipPath(ref: Ref, scope: OwnershipScope): Option[OwnershipPath] =
     ref.qualifier match
       case Some(owner: Ref) =>
-        ownershipPath(owner, scope).map(path => path.copy(fields = path.fields ++ ref.resolvedId))
+        ownershipPath(owner, scope).map(path =>
+          ref.resolvedId.fold(path)(id => path.project(Projection.Field(id)))
+        )
       case None =>
         ref.resolvedId.map { id =>
           scope.fieldAliases.getOrElse(id, OwnershipPath(id, Nil))
@@ -1246,6 +1256,17 @@ object OwnershipAnalyzer:
     references.flatMap { ref =>
       movedOwners(ref, scope).map(_.at(useRef.getOrElse(ref), use.source))
     }
+
+  /** Identify an error for a call that requires ownership by its callee binding and use. This
+    * analysis and ArrayBorrowAnalysis both find such calls, but the spans of their errors differ:
+    * one covers the application and the other the reference inside it.
+    */
+  private def borrowedCallSite(error: SemanticError): Option[(String, SrcSpan)] = error match
+    case SemanticError.InvalidExpression(expr, OwnershipError.CallRequiresOwnership, _) =>
+      expr.terms match
+        case List(ref: Ref) => ref.resolvedId.zip(ref.spanOpt)
+        case _ => None
+    case _ => None
 
   private case class MoveSite(ownerId: String, source: SrcSpan, movedAt: SourceOrigin)
 
@@ -1478,6 +1499,7 @@ object OwnershipAnalyzer:
                 case origins =>
                   val captures = origins.toList.flatten
                     .flatMap(StorageOnlyDestruction.ownedCaptures)
+                    .map(_.ref)
                   aliases ++ captures.flatMap(ownedStorage(_, seen ++ aliases))
 
             case _ => dependencies(aliases.toList, Set.empty)
@@ -1698,7 +1720,7 @@ object OwnershipAnalyzer:
       id <- param.id
       ref <- singleTerm(app.arg).map(unwrapTerm).collect { case ref: Ref => ref }
       if heap
-      path <- ownershipPath(ref, scope).filter(_.fields.nonEmpty)
+      path <- ownershipPath(ref, scope).filter(_.projections.nonEmpty)
     yield id -> path
 
     val bodyScope = enterScope(
@@ -2064,7 +2086,7 @@ object OwnershipAnalyzer:
     // Partial application transfers its captured callee during PAP creation.
     baseFn match
       case ref: Ref if fullyApplied && scope.callableValues.consumesOnCall(ref) =>
-        val fieldPath = ownershipPath(ref, result.scope).filter(_.fields.nonEmpty)
+        val fieldPath = ownershipPath(ref, result.scope).filter(_.projections.nonEmpty)
         fieldPath match
           case Some(path) =>
             if pathOwner(path, result.scope).exists(info => info.state == OwnershipState.Owned)
@@ -2338,7 +2360,7 @@ object OwnershipAnalyzer:
       scope.callableValues.recovery.isAvailable(lambda)
 
     // Consuming params are Owned so they get freed at body end,
-    // unless skipConsumingOwnership is set (for destructor/constructor functions)
+    // unless skipConsumingOwnership is set (destructors, constructors, native and intrinsic bodies)
     val paramScope = lambda.params.foldLeft(enterScope(lambda.params, scope)): (s, p) =>
       if p.consuming && !scope.skipConsumingOwnership then
         s.withOwned(p.name, p.typeSpec.orElse(p.typeAsc), p.id)
@@ -2350,7 +2372,7 @@ object OwnershipAnalyzer:
     // Capturing a field alias borrows its aggregate; the lambda cannot consume that owner.
     val captureScope = lambda.captures.foldLeft(paramScope): (s, cap) =>
       val ref = cap.ref
-      val borrowedOwner = ownershipPath(ref, s).filter(_.fields.nonEmpty).fold(s) { path =>
+      val borrowedOwner = ownershipPath(ref, s).filter(_.projections.nonEmpty).fold(s) { path =>
         s.copy(bindings =
           s.bindings.updatedWith(path.ownerId)(
             _.map(_.copy(state = OwnershipState.Borrowed))
@@ -2767,13 +2789,13 @@ object OwnershipAnalyzer:
   ): (Member, List[OwnershipDiagnostic], BindingIdSupply) =
     member match
       case bnd @ Bnd(_, _, _, value, _, _, _, meta, _) =>
-        val hasNativeBody = value.terms.exists:
-          case l: Lambda => l.body.terms.exists(_.isInstanceOf[NativeImpl])
-          case _ => false
+        val hasNativeOrIntrinsicBody = ApplicationQueries
+          .lambdaInitializer(value)
+          .exists(lambda => DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body))
         val origin        = meta.map(_.origin)
         val isDestructor  = origin.contains(BindingOrigin.Destructor)
         val isConstructor = origin.contains(BindingOrigin.Constructor)
-        val skipConsuming = isDestructor || isConstructor || hasNativeBody
+        val skipConsuming = isDestructor || isConstructor || hasNativeOrIntrinsicBody
         val scope = OwnershipScope(
           bindings               = globals,
           bindingOwner           = BindingOwner.binding(moduleName, bnd.name),
@@ -2809,7 +2831,9 @@ object OwnershipAnalyzer:
       case other =>
         (other, Nil, bindingIds)
 
-  /** Main entry point - rewrite module with ownership tracking */
+  /** Inserts cleanup calls and refreshes the resulting declarations before checking element
+    * borrows. User-defined destructors can write to arrays seen by a caller.
+    */
   def rewriteModule(state: CompilerState): CompilerState =
     val module         = state.module
     val callableValues = CallableValues.fromModule(module)
@@ -2857,9 +2881,16 @@ object OwnershipAnalyzer:
             )
           (newMember :: membersAcc, errors.reverse_:::(errorsAcc), nextIds)
 
-    val newModule   = module.copy(members = newMembersRev.reverse)
-    val diagnostics = recordErrors(allErrorsRev.reverse, state.diagnostics, callableValues, module)
+    val newModule   = ResolvablesIndexer.refresh(module.copy(members = newMembersRev.reverse))
+    val errors      = allErrorsRev.reverse
+    val diagnostics = recordErrors(errors, state.diagnostics, callableValues, module)
+    // ArrayBorrowAnalysis repeats these errors for callees that it also tracks. Keep the first.
+    val reported = errors.flatMap(e => borrowedCallSite(OwnershipDiagnostic.error(e))).toSet
+    val arrayErrors = ArrayBorrowAnalysis
+      .check(newModule, ReturnOwnershipAnalysis.discover)
+      .filterNot(error => borrowedCallSite(error).exists(reported))
     state
       .copy(bindingIds = finalIds, diagnostics = diagnostics)
       .withModule(newModule)
       .addErrors(cloneErrors)
+      .addErrors(arrayErrors)

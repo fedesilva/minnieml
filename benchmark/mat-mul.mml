@@ -2,30 +2,30 @@
 // Matrices are N x N, flattened into 1D arrays of size N*N
 // Access: index = row * N + col
 
-fn fill_matrix_loop(arr: IntArray, i: Int, size: Int, current_seed: Int): Unit =
+fn fill_matrix_loop(arr: Array Int, i: Int, size: Int, current_seed: Int): Unit =
   if i < size then
     let next_seed = (current_seed * 25173 + 13849) % 65536;
     // Values in [-50, 49] keep the 500x500 products and trace within Int32.
-    unsafe_ar_int_set arr i ((next_seed % 100) - 50);
+    arr.![i] = (next_seed % 100) - 50;
     fill_matrix_loop arr (i + 1) size next_seed;
   ;
 ;
-fn fill_matrix(arr: IntArray, n: Int, seed: Int): Unit =
+fn fill_matrix(arr: Array Int, n: Int, seed: Int): Unit =
   let size = n * n;
   fill_matrix_loop arr 0 size seed;
 ;
 
 // Inner loop: k from 0 to n
 // Calculates sum(A[i][k] * B[k][j])
-fn mat_mul_k(a: IntArray, b: IntArray, i: Int, j: Int, k: Int, n: Int, acc: Int): Int =
+fn mat_mul_k(a: Array Int, b: Array Int, i: Int, j: Int, k: Int, n: Int, acc: Int): Int =
   if k < n then
     // A[i][k] -> A[i*n + k] (Sequential access)
     let idx_a = (i * n) + k;
     // B[k][j] -> B[k*n + j] (Strided access - jumps N elements)
     let idx_b = (k * n) + j;
     
-    let val_a = unsafe_ar_int_get a idx_a;
-    let val_b = unsafe_ar_int_get b idx_b;
+    let val_a = a.![idx_a];
+    let val_b = b.![idx_b];
     
     mat_mul_k a b i j (k + 1) n (acc + (val_a * val_b));
   else
@@ -33,45 +33,45 @@ fn mat_mul_k(a: IntArray, b: IntArray, i: Int, j: Int, k: Int, n: Int, acc: Int)
   ;
 ;
 // Middle loop: j from 0 to n
-fn mat_mul_j(a: IntArray, b: IntArray, c: IntArray, i: Int, j: Int, n: Int): Unit =
+fn mat_mul_j(a: Array Int, b: Array Int, c: Array Int, i: Int, j: Int, n: Int): Unit =
   if j < n then
     let val = mat_mul_k a b i j 0 n 0;
     let idx_c = (i * n) + j;
-    unsafe_ar_int_set c idx_c val;
+    c.![idx_c] = val;
     mat_mul_j a b c i (j + 1) n;
   ;
 ;
 // Outer loop: i from 0 to n
-fn mat_mul_i(a: IntArray, b: IntArray, c: IntArray, i: Int, n: Int): Unit =
+fn mat_mul_i(a: Array Int, b: Array Int, c: Array Int, i: Int, n: Int): Unit =
   if i < n then
     mat_mul_j a b c i 0 n;
     mat_mul_i a b c (i + 1) n;
   ;
 ;
-fn mat_mul(a: IntArray, b: IntArray, c: IntArray, n: Int): Unit =
+fn mat_mul(a: Array Int, b: Array Int, c: Array Int, n: Int): Unit =
   mat_mul_i a b c 0 n;
 ;
 
 // Verify result (Trace)
-fn trace_loop(arr: IntArray, i: Int, n: Int, acc: Int): Int =
+fn trace_loop(arr: Array Int, i: Int, n: Int, acc: Int): Int =
   if i < n then
     let idx = (i * n) + i;
-    let val = unsafe_ar_int_get arr idx;
+    let val = arr.![idx];
     trace_loop arr (i + 1) n (acc + val);
   else
     acc;
   ;
 ;
-fn trace(arr: IntArray, n: Int): Int =
+fn trace(arr: Array Int, n: Int): Int =
   trace_loop arr 0 n 0;
 ;
 
 pub fn main(): Unit =
   // 500x500 matrix = 250,000 elements.
   let n = 500; 
-  let a = ar_int_new (n * n);
-  let b = ar_int_new (n * n);
-  let c = ar_int_new (n * n);
+  let a = array_new (n * n) 0;
+  let b = array_new (n * n) 0;
+  let c = array_new (n * n) 0;
 
   fill_matrix a n 42;
   fill_matrix b n 1337;

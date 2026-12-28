@@ -34,7 +34,7 @@ object LlvmIrEmitter:
     sanitizeAddress:  Boolean = false
   ): Either[CodeGenError, EmitResult] =
     emitModule(
-      module.copy(members = module.members.filterNot(DeclarationQueries.isGenericFunction)),
+      DeclarationQueries.executableModule(module),
       entryPoint,
       targetTriple,
       targetAbi,

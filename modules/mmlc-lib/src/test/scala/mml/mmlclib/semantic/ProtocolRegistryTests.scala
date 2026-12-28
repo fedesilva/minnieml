@@ -3,7 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.NonEmptyList
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{OperatorQueries, ValueScope}
+import mml.mmlclib.ast.queries.{ConcreteTypeKey, OperatorQueries, ValueScope}
 import mml.mmlclib.errors.DiagnosticId
 import mml.mmlclib.test.BaseEffFunSuite
 
@@ -132,7 +132,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
         ProtocolSignatureCandidates(
           num,
           plus,
-          List(ProtocolImplementation(numIntId, ProtocolTypeKey.Nominal(intId), replacement))
+          List(ProtocolImplementation(numIntId, ConcreteTypeKey.Nominal(intId), replacement))
         )
       )
     )
@@ -172,7 +172,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
         ProtocolLookupError.DuplicateInstance(
           ProtocolInstanceKey(
             numId,
-            ProtocolTypeKey.Nominal(intId)
+            ConcreteTypeKey.Nominal(intId)
           )
         )
       )
@@ -247,10 +247,10 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
           List(
             ProtocolImplementation(
               "num-float-instance",
-              ProtocolTypeKey.Nominal("float-type"),
+              ConcreteTypeKey.Nominal("float-type"),
               addFloats
             ),
-            ProtocolImplementation(numIntId, ProtocolTypeKey.Nominal(intId), addInts)
+            ProtocolImplementation(numIntId, ConcreteTypeKey.Nominal(intId), addInts)
           )
         )
       )
@@ -537,7 +537,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
     )
     val pointType = TypeRef(source, "Point", "point-type".some)
     val index     = numberIndex.updatedType(point)
-    val expected  = ProtocolTypeKey.Nominal("point-type")
+    val expected  = ConcreteTypeKey.Nominal("point-type")
 
     assertEquals(ProtocolRegistry.typeKey(point, index), Right(expected))
     assertEquals(ProtocolRegistry.typeKey(pointType, index), Right(expected))
@@ -547,9 +547,9 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
     val resultType    = TypeTuple(source, List(intType, TypeUnit(source)))
     val functionType  = TypeFn(source, NonEmptyList.one(intType), resultType)
     val parenthesized = TypeGroup(source, List(functionType))
-    val expected = ProtocolTypeKey.Function(
-      List(ProtocolTypeKey.Nominal(intId)),
-      ProtocolTypeKey.Tuple(List(ProtocolTypeKey.Nominal(intId), ProtocolTypeKey.Unit))
+    val expected = ConcreteTypeKey.Function(
+      List(ConcreteTypeKey.Nominal(intId)),
+      ConcreteTypeKey.Tuple(List(ConcreteTypeKey.Nominal(intId), ConcreteTypeKey.Unit))
     )
 
     assertEquals(ProtocolRegistry.typeKey(functionType, numberIndex), Right(expected))
@@ -751,7 +751,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
   }
 
   test("Unit syntax and the built-in Unit declaration have the same identity") {
-    val unitId = BindingIds.declaration("stdlib", "Unit", "typedef")
+    val unitId = DeclarationIds.declaration("stdlib", "Unit", "typedef")
     val unit = TypeDef(
       source   = source,
       nameNode = Name.synth("Unit"),
@@ -761,8 +761,8 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
     val unitType = TypeRef(source, "Unit", unitId.some)
     val index    = numberIndex.updatedType(unit)
 
-    assertEquals(ProtocolRegistry.typeKey(TypeUnit(source), index), Right(ProtocolTypeKey.Unit))
-    assertEquals(ProtocolRegistry.typeKey(unitType, index), Right(ProtocolTypeKey.Unit))
+    assertEquals(ProtocolRegistry.typeKey(TypeUnit(source), index), Right(ConcreteTypeKey.Unit))
+    assertEquals(ProtocolRegistry.typeKey(unitType, index), Right(ConcreteTypeKey.Unit))
   }
 
   test("a user type named Unit does not become the built-in Unit type") {
@@ -777,7 +777,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
 
     val result = ProtocolRegistry.typeKey(userUnitType, index)
 
-    assertEquals(result, Right(ProtocolTypeKey.Nominal("user-unit")))
+    assertEquals(result, Right(ConcreteTypeKey.Nominal("user-unit")))
   }
 
   private def success[A](result: Either[ProtocolLookupError, A]): A =
@@ -847,7 +847,7 @@ class ProtocolRegistryTests extends BaseEffFunSuite:
       List(ProtocolInstanceMember(addInts, BindingOrigin.Operator)),
       id = numIntId.some
     )
-    val numIntKey: ProtocolInstanceKey = ProtocolInstanceKey(numId, ProtocolTypeKey.Nominal(intId))
+    val numIntKey: ProtocolInstanceKey = ProtocolInstanceKey(numId, ConcreteTypeKey.Nominal(intId))
     val numberIndex: ResolvablesIndex = ResolvablesIndex()
       .updatedType(intDeclaration)
       .updated(num)

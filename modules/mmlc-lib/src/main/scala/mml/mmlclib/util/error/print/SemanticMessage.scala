@@ -10,12 +10,24 @@ private[print] def showType(t: Type): String = t match
     val inputs = params.toList.map(p => p.evaluation.prefix + showType(p.tpe))
     s"(${inputs.mkString(", ")}) -> ${showType(ret)}"
   case TypeUnit(_) => "Unit"
+  case TypeArray(_, element) =>
+    element match
+      case _: TypeFn | _: TypeArray => s"Array (${showType(element)})"
+      case _ => s"Array ${showType(element)}"
   case TypeGroup(_, types) => s"(${types.map(showType).mkString(", ")})"
   case TypeTuple(_, elems) => s"(${elems.map(showType).mkString(", ")})"
   case NativePrimitive(_, llvm, _, _) => llvm
   case NativePointer(_, llvm, _, _) => s"*$llvm"
   case variable: TypeVariable => variable.name
   case _ => t.getClass.getSimpleName
+
+@scala.annotation.tailrec
+private def innermostElement(tpe: Type): Type = tpe match
+  case TypeArray(_, element) => innermostElement(element)
+  case other => other
+
+private val emptyArrayMessage =
+  "An empty array needs an array type annotation or an explicit element type."
 
 /** Shared wording for type-system failures. */
 def typeErrorMessage(error: TypeError): String =
@@ -37,6 +49,15 @@ def typeErrorMessage(error: TypeError): String =
       s"Missing type annotation for operator parameter '${param.name}'"
     case MissingOperatorReturnType(decl, _) =>
       s"Missing return type for operator '${decl.name}'"
+    case ArrayInferenceFailed(_, operation, failure, _) =>
+      failure match
+        case GenericInference.Failure.ConflictingArgument(_, first, second) =>
+          s"Conflicting array element types ${showType(first)} and ${showType(second)}."
+        case GenericInference.Failure.IncompatibleTypes(expected, actual) =>
+          s"Array operation expected ${showType(expected)}, got ${showType(actual)}."
+        case GenericInference.Failure.NotCallable(tpe) => s"${showType(tpe)} is not callable."
+        case _ if operation == ArrayOp.Empty => emptyArrayMessage
+        case _ => "Cannot infer the array element type. Add an array type annotation."
     case GenericInferenceFailed(ref, failure, _) =>
       val detail = failure match
         case GenericInference.Failure.TypeArgumentCount(expected, actual) =>
@@ -52,6 +73,11 @@ def typeErrorMessage(error: TypeError): String =
         case GenericInference.Failure.UnresolvedParameter(parameter) =>
           s"unresolved type parameter ${parameter.name}"
       s"Generic function '${ref.name}': $detail"
+    // The compiler supplies Clone for arrays, so only the element type can add support.
+    case MissingGenericRequirement(_, protocol, array: TypeArray, _)
+        if protocol.resolvedId.contains(CloneTargets.protocolId) =>
+      s"Type ${showType(array)} requires Clone: " +
+        s"its element type ${showType(innermostElement(array))} must support Clone"
     case MissingGenericRequirement(_, protocol, tpe, _) =>
       s"Type ${showType(tpe)} requires ${protocol.nameNode.value}: " +
         "declare the constraint for a type variable or provide a concrete instance"
@@ -89,6 +115,11 @@ def typeErrorMessage(error: TypeError): String =
         s"${showType(firstType)} vs ${showType(nextType)}. Add a type annotation."
     case UninferrableLambdaParam(param, _) =>
       s"Cannot infer type for lambda parameter '${param.name}'. Add a type annotation."
+    case RecursiveArrayAlias(ref, _) =>
+      s"Array element type through '${ref.name}' expands recursively. Use a finite element type."
+    case ArrayInNativeStruct(struct, field, _, _) =>
+      s"Field '$field' of native struct '${struct.name}' holds an array. " +
+        "Use a struct declaration, or pass the array to the native function as its own argument."
     case UntypedHoleInBinding(name, _, _) =>
       s"Typed hole in '$name' requires type annotation"
 

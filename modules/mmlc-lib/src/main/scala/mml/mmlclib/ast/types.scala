@@ -44,6 +44,9 @@ case class NativeStruct(
   freeFn:    Option[String]    = None
 ) extends NativeType
 
+/** A fixed-length, mutable array with invariant element type. */
+final case class TypeArray(source: SourceOrigin, element: Type) extends Type
+
 /** A type application, ie:  `List Int, Map String Int` */
 case class TypeApplication(
   source: SourceOrigin,
@@ -258,6 +261,13 @@ case class UndefinedTypeError(
   source:       SourceOrigin,
   originalType: TypeRef,
   causes:       Vector[DiagnosticId] = Vector.empty
+) extends TypeResolutionError
+
+/** An alias refers to itself through an array element type. */
+case class RecursiveArrayAliasError(
+  source:       SourceOrigin,
+  originalType: TypeRef,
+  causes:       Vector[DiagnosticId]
 ) extends TypeResolutionError
 
 /** More than one declaration matches the written reference. */

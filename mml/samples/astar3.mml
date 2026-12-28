@@ -3,7 +3,7 @@
 // ---------------------------------------------------------
 // This file demonstrates A* on a rectangular grid.
 //
-// The grid is stored as one flat IntArray instead of a 2D array:
+// The grid is stored as one flat Array Int instead of a 2D array:
 // - index = y * width + x
 // - x moves left/right
 // - y moves up/down
@@ -28,14 +28,14 @@
 // 1. Demo and Main
 // ---------------------------------------------------------
 
-pub fn main(args: StringArray) =
+pub fn main(args: Array String) =
   // Number of command-line arguments.
-  let argc = ar_str_len args;
+  let argc = length args;
 
   // Special help mode if the first argument is "help".
   let show_help =
     if argc > 0 then
-      str_eq (ar_str_get args 0) "help";
+      str_eq args.[0] "help";
     else
       false;
     ;
@@ -63,13 +63,13 @@ pub fn main(args: StringArray) =
 ;
 
 fn parse_wall_arg(
-  args: StringArray,
+  args: Array String,
   argc: Int,
   idx: Int,
   default_value: Int
 ): Int =
   if argc > idx then
-    str_to_int (ar_str_get args idx);
+    str_to_int args.[idx];
   else
     default_value;
   ;
@@ -100,9 +100,9 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int) =
   let grid = Grid
     width
     height
-    (ar_int_new size)
+    (array_new size 0)
   ;
-  let came_from = ar_int_new size;
+  let came_from = array_new size 0;
 
   // Print the grid row by row.
   //
@@ -113,7 +113,7 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int) =
   fn print_grid(i: Int): Unit =
     if i < size then
       // Read the stored cell value.
-      let cell = unsafe_ar_int_get grid.walls i;
+      let cell = grid.walls.![i];
 
       // Convert the stored integer into a printable character.
       let char =
@@ -149,7 +149,7 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int) =
 
       if wx >= 0 and wx < grid.width and wy >= 0 and wy < grid.height then
         // Convert (wx, wy) into a flat index and store 1 for "wall".
-        unsafe_ar_int_set grid.walls (wy * grid.width + wx) 1;
+        grid.walls.![wy * grid.width + wx] = 1;
       ;
 
       // Continue with the next cell farther down the wall.
@@ -163,16 +163,15 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int) =
       if current != (0 - 1) then
         // Store 2 only for printing later. It means:
         // "this cell belongs to the final route".
-        unsafe_ar_int_set grid.walls current 2;
+        grid.walls.![current] = 2;
 
         // Move to this cell's parent and continue walking backward.
-        mark_path (unsafe_ar_int_get came_from current);
+        mark_path came_from.![current];
       ;
     ;
   ;
 
-  // Initialize open cells, then place one obstacle before running the search.
-  ar_int_fill grid.walls 0;
+  // Place one obstacle before running the search.
   build_vertical_wall 0;
 
   // Run A* from start to goal.
@@ -183,7 +182,7 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int) =
     mark_path goal;
 
     // Keep the start cell visually open so the printed grid stays simple.
-    unsafe_ar_int_set grid.walls start 0;
+    grid.walls.![start] = 0;
 
     // Show the final map.
     print_grid 0;
@@ -219,7 +218,7 @@ fn astar(
   grid: Grid,
   start_idx: Int,
   goal_idx: Int,
-  came_from: IntArray
+  came_from: Array Int
 ): Int =
   // Total number of cells in the grid.
   let size = grid.width * grid.height;
@@ -229,10 +228,10 @@ fn astar(
   let inf = 999999999;
 
   // g_score[cell] = best known real cost from start to cell.
-  let g_score = ar_int_new size;
+  let g_score = array_new size 0;
 
   // closed[cell] = 1 after the cell has been fully processed.
-  let closed = ar_int_new size;
+  let closed = array_new size 0;
 
   // Queue of cells that may be explored next.
   let open_set = heap_new size;
@@ -246,7 +245,7 @@ fn astar(
   init_array closed 0 size 0;
 
   // The start cell costs 0 to reach from itself.
-  unsafe_ar_int_set g_score start_idx 0;
+  g_score.![start_idx] = 0;
 
   // Examine all 8 neighbors of the current cell.
   //
@@ -275,7 +274,7 @@ fn astar(
 
         // Inspect whether the neighbor is blocked or already finished.
         let neighbor_open = is_open grid neighbor_idx;
-        let neighbor_closed = (unsafe_ar_int_get closed neighbor_idx) == 1;
+        let neighbor_closed = closed.![neighbor_idx] == 1;
 
         // Straight moves are always allowed.
         // Diagonal moves must also pass the corner-cutting check.
@@ -288,16 +287,16 @@ fn astar(
 
         if neighbor_open and diagonal_ok and not neighbor_closed then
           // Cost of a route that reaches the neighbor through the current cell.
-          let tentative_g = (unsafe_ar_int_get g_score current) + (move_cost dir);
+          let tentative_g = g_score.![current] + (move_cost dir);
 
           // Only update the neighbor if this route is better than the best one
           // we had found for it earlier.
-          if tentative_g < (unsafe_ar_int_get g_score neighbor_idx) then
+          if tentative_g < g_score.![neighbor_idx] then
             // Record the better real cost from the start to this neighbor.
-            unsafe_ar_int_set g_score neighbor_idx tentative_g;
+            g_score.![neighbor_idx] = tentative_g;
 
             // Record that the best route into this neighbor comes from current.
-            unsafe_ar_int_set came_from neighbor_idx current;
+            came_from.![neighbor_idx] = current;
 
             // f = real cost so far + estimated cost still remaining.
             let f = tentative_g + (heuristic neighbor_idx goal_idx grid.width);
@@ -342,13 +341,13 @@ fn astar(
       if current == goal_idx then
         // Reaching the goal ends the search immediately.
         current;
-      elif (unsafe_ar_int_get closed current) == 1 then
+      elif closed.![current] == 1 then
         // The same cell may appear in the queue more than once.
         // If it is already closed, this popped copy is stale and should be ignored.
         solve (pop_res.size);
       else
         // Mark current as closed before exploring outward from it.
-        unsafe_ar_int_set closed current 1;
+        closed.![current] = 1;
 
         // Start checking current's 8 neighbors, beginning with direction 0.
         let next_size = visit_neighbors current 0 (pop_res.size);
@@ -381,7 +380,7 @@ fn astar(
 struct Grid {
   width:  Int,
   height: Int,
-  walls:  IntArray
+  walls:  Array Int
 };
 
 // Return the absolute value of x.
@@ -484,7 +483,7 @@ inline fn move_cost(dir: Int): Int =
 
 // Return true when a cell is not a wall.
 inline fn is_open(grid: Grid, idx: Int): Bool =
-  (unsafe_ar_int_get grid.walls idx) != 1;
+  grid.walls.![idx] != 1;
 ;
 
 // Decide whether a diagonal move is allowed.
@@ -528,10 +527,10 @@ fn heuristic(idx_a: Int, idx_b: Int, width: Int): Int =
 ;
 
 // Fill arr with the same value in every position from i up to total - 1.
-fn init_array(arr: IntArray, value: Int, total: Int, i: Int): Unit =
+fn init_array(arr: Array Int, value: Int, total: Int, i: Int): Unit =
   if i < total then
     // Write the default value at this position.
-    unsafe_ar_int_set arr i value;
+    arr.![i] = value;
 
     // Continue with the next position.
     init_array arr value total (i + 1);
@@ -554,11 +553,15 @@ fn init_array(arr: IntArray, value: Int, total: Int, i: Int): Unit =
 // - a grid cell index
 // - that cell's A* priority score
 
+struct HeapEntry {
+  // Flattened grid index of the queued cell.
+  cell:  Int,
+  // Priority of that cell.
+  score: Int
+};
+
 struct MinHeap {
-  // Flattened grid index for each queued entry.
-  indices:  IntArray,
-  // Priority score for the entry at the same position in indices.
-  scores:   IntArray,
+  entries:  Array HeapEntry,
   // Maximum number of entries this heap can store.
   capacity: Int
 };
@@ -573,29 +576,19 @@ struct PopResult {
 // Create the priority queue used for cells that may be explored next.
 fn heap_new(cap: Int): MinHeap =
   MinHeap
-    (ar_int_new cap)
-    (ar_int_new cap)
+    (array_new cap (HeapEntry 0 0))
     cap
   ;
 ;
 
 // Swap two positions inside the heap.
 fn heap_swap(h: MinHeap, i: Int, j: Int): Unit =
-  // Read the entry currently stored at position i.
-  let idx_i = unsafe_ar_int_get (h.indices) i;
-  let scr_i = unsafe_ar_int_get (h.scores) i;
+  // Writing a slot ends the borrows read from the array, so copy both entries first.
+  let entry_i = ^h.entries.![i];
+  let entry_j = ^h.entries.![j];
 
-  // Read the entry currently stored at position j.
-  let idx_j = unsafe_ar_int_get (h.indices) j;
-  let scr_j = unsafe_ar_int_get (h.scores) j;
-
-  // Write j's entry into position i.
-  unsafe_ar_int_set (h.indices) i idx_j;
-  unsafe_ar_int_set (h.scores) i scr_j;
-
-  // Write i's old entry into position j.
-  unsafe_ar_int_set (h.indices) j idx_i;
-  unsafe_ar_int_set (h.scores) j scr_i;
+  h.entries.![i] = entry_j;
+  h.entries.![j] = entry_i;
 ;
 
 // Move a newly inserted heap entry upward until heap order is restored.
@@ -605,8 +598,8 @@ fn sift_up(h: MinHeap, idx: Int): Unit =
     let parent = (idx - 1) / 2;
 
     // Compare the score at the parent with the score at idx.
-    let p_score = unsafe_ar_int_get (h.scores) parent;
-    let c_score = unsafe_ar_int_get (h.scores) idx;
+    let p_score = h.entries.![parent].score;
+    let c_score = h.entries.![idx].score;
 
     if c_score < p_score then
       // Smaller score means "should be explored sooner".
@@ -630,7 +623,7 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
     if left < size then
       // If the left child exists and is smaller, it becomes the best candidate.
       if
-        (unsafe_ar_int_get (h.scores) left) < (unsafe_ar_int_get (h.scores) smallest_initial)
+        h.entries.![left].score < h.entries.![smallest_initial].score
       then
         left;
       else
@@ -644,8 +637,8 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
     if right < size then
       // Compare the right child against the best candidate so far.
       if
-        (unsafe_ar_int_get (h.scores) right) <
-          (unsafe_ar_int_get (h.scores) smallest_after_left)
+        h.entries.![right].score <
+          h.entries.![smallest_after_left].score
       then
         right;
       else
@@ -665,8 +658,7 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
 // Insert one grid cell into the priority queue.
 fn heap_push(h: MinHeap, size: Int, grid_idx: Int, f_score: Int): Int =
   // Put the new entry into the first unused slot at the end.
-  unsafe_ar_int_set (h.indices) size grid_idx;
-  unsafe_ar_int_set (h.scores) size f_score;
+  h.entries.![size] = HeapEntry grid_idx f_score;
 
   // Move it upward if its score is smaller than its parent's score.
   sift_up h size;
@@ -681,16 +673,13 @@ fn heap_pop(h: MinHeap, size: Int): PopResult =
     PopResult 0 (0 - 1);
   else
     // Position 0 always holds the smallest score in a min-heap.
-    let root = unsafe_ar_int_get (h.indices) 0;
+    let root = h.entries.![0].cell;
 
     // The last live entry will be moved into the root to fill the gap.
     let last = size - 1;
-    let last_idx = unsafe_ar_int_get (h.indices) last;
-    let last_scr = unsafe_ar_int_get (h.scores) last;
 
     // Move the last entry to the root.
-    unsafe_ar_int_set (h.indices) 0 last_idx;
-    unsafe_ar_int_set (h.scores) 0 last_scr;
+    h.entries.![0] = ^h.entries.![last];
 
     // Restore heap order over the remaining entries.
     sift_down h last 0;

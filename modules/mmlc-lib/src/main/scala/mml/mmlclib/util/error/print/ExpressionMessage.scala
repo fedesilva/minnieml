@@ -71,10 +71,20 @@ def expressionMessage(error: ExpressionError): String = error match
   case ExpressionProblem.ClosureLayout(error) => closureEnvironmentMessage(error)
   case OwnershipError.StoredArgumentRequiresOwnership =>
     "A stored consuming argument requires ownership on every path; implicit cloning is not allowed"
+  case OwnershipError.MovedIntoArray =>
+    "This aggregate has already moved into an array. Clone it before the move to keep a copy."
+  case OwnershipError.InvalidatedElement =>
+    "This array element borrow expired. Read it again or clone it before the write or move."
+  case OwnershipError.ElementEscape =>
+    "A borrowed array element cannot escape or supply ownership. Clone the element first."
+  case OwnershipError.InvalidArrayInitializer =>
+    "An array initializer must be reusable and supply an independent owned value for each slot."
   case OwnershipError.CloneReturnsBorrowed =>
     "Clone must return an independently owned value; returning its borrowed input is invalid"
   case DestructionError.MissingFieldDestructor(field) =>
     s"Missing destructor for field '${field.name}'"
+  case DestructionError.MissingElementDestructor(element) =>
+    s"No destructor is registered for array element type ${showType(element)}"
   case DestructionError.IncompatibleSignature(id) => s"Incompatible destructor signature: $id"
   case DestructionError.ParameterSignatureMismatch(id) =>
     s"Destructor parameter disagrees with its signature: $id"

@@ -104,7 +104,7 @@ private[parser] def functionTypeAppP(info: SourceInfo)(using P[Any]): P[Term] =
   // A marked result replaces the whole arrow type with a parse error. Keep that
   // diagnostic even when the group is the only explicit type argument.
   def certain(tpe: Type): Boolean = TypeTraversal.exists(tpe) {
-    case _: TypeVariable | _: TypeFn | _: ParseTypeError => true
+    case _: TypeVariable | _: TypeFn | _: TypeArray | _: ParseTypeError => true
     case _ => false
   }
 

@@ -814,6 +814,7 @@ def getLlvmType(
 ): Either[CodeGenError, String] =
 
   typeSpec match
+    case _: TypeArray => Right(ArrayHeader.llvmType)
     case TypeGroup(_, List(inner)) => getLlvmType(inner, state)
     case TypeRef(_, name, resolvedId, _) =>
       resolvedId.flatMap(state.resolvables.lookupType) match

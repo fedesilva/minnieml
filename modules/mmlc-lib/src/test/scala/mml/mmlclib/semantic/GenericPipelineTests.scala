@@ -10,13 +10,12 @@ class GenericPipelineTests extends BaseEffFunSuite:
       .map { state =>
         assert(state.timings.exists(_.name == "fn-monomorphizer"))
         assert(GenericSyntax.exists(state.module))
-        val templates = DeclarationQueries.genericFunctions(state.module.resolvables)
+        val templates = sourceTemplates(state.module)
         assertEquals(templates.map(_.name), List("identity"))
         assert(state.module.members.contains(templates.head))
-        val executable = state.module.copy(members =
-          state.module.members.filterNot(DeclarationQueries.isGenericFunction)
-        )
+        val executable = DeclarationQueries.executableModule(state.module)
         assert(!GenericSyntax.exists(executable))
+        assertEquals(sourceTemplates(executable), templates)
       }
 
   test("unused local generic templates remain indexed outside executable bodies"):
@@ -24,7 +23,7 @@ class GenericPipelineTests extends BaseEffFunSuite:
       .map { state =>
         assert(!GenericSyntax.exists(state.module))
         assertEquals(
-          DeclarationQueries.genericFunctions(state.module.resolvables).map(_.name),
+          sourceTemplates(state.module).map(_.name),
           List("identity")
         )
       }
@@ -72,7 +71,7 @@ class GenericPipelineTests extends BaseEffFunSuite:
     }
 
   test("specializing a generic main does not create a source entry point"):
-    semStateNotFailed("pub fn main(args: 'T): Int = 0;; let selected = main StringArray;")
+    semStateNotFailed("pub fn main(args: 'T): Int = 0;; let selected = main (Array String);")
       .map { state =>
         assertEquals(mml.mmlclib.codegen.EntryPoint.find(state.module), None)
       }

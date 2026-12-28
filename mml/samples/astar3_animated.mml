@@ -7,10 +7,11 @@
 // 1. Demo and Main
 // ---------------------------------------------------------
 
-pub fn main(args: StringArray): Unit =
-  let argc = ar_str_len args;
+pub fn main(args: Array String): Unit =
+  let argc = length args;
   let show_help =
-    if argc > 0 then str_eq (ar_str_get args 0) "help";
+    if argc > 0
+    then str_eq args.[0] "help";
     else false;
     ;
 
@@ -19,24 +20,24 @@ pub fn main(args: StringArray): Unit =
       (
         str_strip_margin
           "|A* animated search: [wall_x wall_y wall_length events_per_second]
-       |Defaults: 25 3 4 30
-       | - x is horizontal, valid grid range 0..29
-       | - y is vertical from the top, valid grid range 0..9
-       | - wall_length extends downward from (x, y)
-       | - only in-bounds wall cells are written; length <= 0 builds no wall
-       | - events_per_second must be a positive integer (default: 30)
-       | - high speeds may show several decisions in one frame
-       |Controls: Space pauses/resumes; Up adds 1 FPS; Down subtracts 1 FPS (minimum: 1).
-       |Playback FPS counts search decisions per second.
-       |Requires raylib in the target linker's library search path.
-       |Playback starts automatically and holds the result until you close the window."
+           |Defaults: 25 3 4 30
+           | - x is horizontal, valid grid range 0..29
+           | - y is vertical from the top, valid grid range 0..9
+           | - wall_length extends downward from (x, y)
+           | - only in-bounds wall cells are written; length <= 0 builds no wall
+           | - events_per_second must be a positive integer (default: 30)
+           | - high speeds may show several decisions in one frame
+           |Controls: Space pauses/resumes; Up adds 1 FPS; Down subtracts 1 FPS (minimum: 1).
+           |Playback FPS counts search decisions per second.
+           |Requires raylib in the target linker's library search path.
+           |Playback starts automatically and holds the result until you close the window."
       )
     ;
   else
-    let wall_x = parse_arg args argc 0 25;
-    let wall_y = parse_arg args argc 1 3;
+    let wall_x      = parse_arg args argc 0 25;
+    let wall_y      = parse_arg args argc 1 3;
     let wall_length = parse_arg args argc 2 4;
-    let speed = parse_arg args argc 3 30;
+    let speed       = parse_arg args argc 3 30;
 
     if speed <= 0 then
       println "events_per_second must be a positive integer. Use help for usage.";
@@ -46,9 +47,9 @@ pub fn main(args: StringArray): Unit =
   ;
 ;
 
-fn parse_arg(args: StringArray, argc: Int, idx: Int, fallback: Int): Int =
+fn parse_arg(args: (Array String), argc: Int, idx: Int, fallback: Int): Int =
   if argc > idx
-  then str_to_int (ar_str_get args idx);
+  then str_to_int args.[idx];
   else fallback;
   ;
 ;
@@ -71,10 +72,10 @@ fn demo(wall_x: Int, wall_y: Int, wall_length: Int, speed: Int): Unit =
 fn make_grid(wall_x: Int, wall_y: Int, wall_length: Int): Grid =
   let width = 30;
   let height = 10;
-  let walls = ar_int_new (width * height);
+  let walls = array_new (width * height) 0;
 
-  // Visit every cell so even open cells are initialized. Comparing y - length
-  // avoids overflowing wall_y + length when clipping extreme CLI arguments.
+  // Clip the wall to the grid as we mark its cells. Comparing y - wall_length
+  // avoids overflowing wall_y + wall_length for extreme command-line arguments.
   fn fill(i: Int): Unit =
     if i < width * height then
       let x = i % width;
@@ -84,7 +85,7 @@ fn make_grid(wall_x: Int, wall_y: Int, wall_length: Int): Grid =
           x == wall_x and y >= wall_y and wall_y > y - wall_length;
         else false;
         ;
-      ar_int_set walls i (if wall then 1; else 0;);
+      walls.[i] = (if wall then 1; else 0;);
       fill (i + 1);
     ;
   ;
@@ -98,9 +99,9 @@ fn make_grid(wall_x: Int, wall_y: Int, wall_length: Int): Grid =
 // ---------------------------------------------------------
 
 struct SearchResult {
-  events: IntArray,
+  events: Array Event,
   event_count: Int,
-  path: IntArray,
+  path: Array Int,
   path_length: Int,
   found: Bool
 };
@@ -110,21 +111,21 @@ struct SearchProgress { heap_size: Int, event_count: Int };
 
 fn astar(grid: Grid, start: Int, goal: Int): SearchResult =
   let size = grid.width * grid.height;
-  let g_score = ar_int_new size;
-  let came_from = ar_int_new size;
-  let closed = ar_int_new size;
+  let g_score = array_new size 0;
+  let came_from = array_new size 0;
+  let closed = array_new size 0;
 
   // Each cell expands once, with at most eight insertions. Every pop records
   // one selected/skipped event; every neighbor records consideration + decision.
   // Including finished cells, seed and termination needs at most 25*size + 3
   // events. Both buffers use checked writes, including heap swaps.
   let open_set = heap_new (8 * size + 1);
-  let events = ar_int_new ((32 * size + 4) * event_width);
+  let events = array_new (32 * size + 4) (Event 0 0 0 0 0 0 0 0);
 
   init_array g_score infinity size 0;
   init_array came_from (0 - 1) size 0;
   init_array closed 0 size 0;
-  ar_int_set g_score start 0;
+  g_score.[start] = 0;
 
   fn visit_neighbors(current: Int, dir: Int, progress: SearchProgress): SearchProgress =
     if dir == 8 then
@@ -132,27 +133,22 @@ fn astar(grid: Grid, start: Int, goal: Int): SearchResult =
     else
       let nx = current % grid.width + (dir_dx dir);
       let ny = current / grid.width + (dir_dy dir);
-      let tentative_g = (ar_int_get g_score current) + (move_cost dir);
+      let tentative_g = g_score.[current] + (move_cost dir);
       let f = tentative_g + (distance nx ny (goal % grid.width) (goal / grid.width));
       let previous_g =
-        if in_bounds grid nx ny then ar_int_get g_score (ny * grid.width + nx);
+        if in_bounds grid nx ny then g_score.[ny * grid.width + nx];
         else infinity;
         ;
-      let considered =
-        append_event
-          events
-          progress.event_count
-          (
-            Event
-              event_kind_consider
-              current
-              nx
-              ny
-              tentative_g
-              f
-              rejection_none
-              previous_g
-          )
+      events.[progress.event_count] =
+        Event
+          event_kind_consider
+          current
+          nx
+          ny
+          tentative_g
+          f
+          rejection_none
+          previous_g
         ;
       let reason =
         rejection_reason
@@ -169,175 +165,135 @@ fn astar(grid: Grid, start: Int, goal: Int): SearchResult =
       let next_heap =
         if reason == rejection_none then
           let neighbor = ny * grid.width + nx;
-          ar_int_set g_score neighbor tentative_g;
-          ar_int_set came_from neighbor current;
+          g_score.[neighbor] = tentative_g;
+          came_from.[neighbor] = current;
           heap_push open_set progress.heap_size neighbor f;
         else progress.heap_size;
         ;
       let kind = if reason == rejection_none then event_kind_accept; else event_kind_reject;;
-      let decided =
-        append_event
-          events
-          considered
-          (
-            Event
-              kind
-              current
-              nx
-              ny
-              tentative_g
-              f
-              reason
-              previous_g
-          )
+      events.[progress.event_count + 1] =
+        Event
+          kind
+          current
+          nx
+          ny
+          tentative_g
+          f
+          reason
+          previous_g
         ;
 
-      visit_neighbors current (dir + 1) (SearchProgress next_heap decided);
+      visit_neighbors current (dir + 1) (SearchProgress next_heap (progress.event_count + 2));
     ;
   ;
 
   fn solve(heap_size: Int, count: Int): SearchOutcome =
     if heap_size == 0 then
-      let done =
-        append_event
-          events
-          count
-          (
-            Event
-              event_kind_exhausted
-              (0 - 1)
-              (0 - 1)
-              (0 - 1)
-              0
-              0
-              rejection_none
-              infinity
-          )
+      events.[count] =
+        Event
+          event_kind_exhausted
+          (0 - 1)
+          (0 - 1)
+          (0 - 1)
+          0
+          0
+          rejection_none
+          infinity
         ;
-      SearchOutcome false done;
+      SearchOutcome false (count + 1);
     else
       let popped = heap_pop open_set heap_size;
       let current = popped.idx;
       let x = current % grid.width;
       let y = current / grid.width;
-      let g = ar_int_get g_score current;
+      let g = g_score.[current];
 
       if current == goal then
-        let selected =
-          append_event
-            events
-            count
-            (
-              Event
-                event_kind_select
-                current
-                x
-                y
-                g
-                popped.score
-                rejection_none
-                g
-            )
+        events.[count] =
+          Event
+            event_kind_select
+            current
+            x
+            y
+            g
+            popped.score
+            rejection_none
+            g
           ;
-        let done =
-          append_event
-            events
-            selected
-            (
-              Event
-                event_kind_found
-                current
-                x
-                y
-                g
-                popped.score
-                rejection_none
-                g
-            )
+        events.[count + 1] =
+          Event
+            event_kind_found
+            current
+            x
+            y
+            g
+            popped.score
+            rejection_none
+            g
           ;
-        SearchOutcome true done;
-      elif (ar_int_get closed current) == 1 then
-        let skipped =
-          append_event
-            events
-            count
-            (
-              Event
-                event_kind_skip
-                current
-                x
-                y
-                g
-                popped.score
-                rejection_closed
-                g
-            )
+        SearchOutcome true (count + 2);
+      elif closed.[current] == 1 then
+        events.[count] =
+          Event
+            event_kind_skip
+            current
+            x
+            y
+            g
+            popped.score
+            rejection_closed
+            g
           ;
-        solve popped.size skipped;
+        solve popped.size (count + 1);
       else
-        let selected =
-          append_event
-            events
-            count
-            (
-              Event
-                event_kind_select
-                current
-                x
-                y
-                g
-                popped.score
-                rejection_none
-                g
-            )
+        events.[count] =
+          Event
+            event_kind_select
+            current
+            x
+            y
+            g
+            popped.score
+            rejection_none
+            g
           ;
-        ar_int_set closed current 1;
-        let next = visit_neighbors current 0 (SearchProgress popped.size selected);
-        let finished =
-          append_event
-            events
-            next.event_count
-            (
-              Event
-                event_kind_finish
-                current
-                x
-                y
-                g
-                popped.score
-                rejection_none
-                g
-            )
+        closed.[current] = 1;
+        let next = visit_neighbors current 0 (SearchProgress popped.size (count + 1));
+        events.[next.event_count] =
+          Event
+            event_kind_finish
+            current
+            x
+            y
+            g
+            popped.score
+            rejection_none
+            g
           ;
-        solve next.heap_size finished;
+        solve next.heap_size (next.event_count + 1);
       ;
     ;
   ;
 
   let start_f = heuristic start goal grid.width;
   let heap_size = heap_push open_set 0 start start_f;
-  let seeded =
-    append_event
-      events
+  events.[0] =
+    Event
+      event_kind_seed
+      start
+      (start % grid.width)
+      (start / grid.width)
       0
-      (
-        Event
-          event_kind_seed
-          start
-          (start % grid.width)
-          (start / grid.width)
-          0
-          start_f
-          rejection_none
-          infinity
-      )
+      start_f
+      rejection_none
+      infinity
     ;
-  let outcome = solve heap_size seeded;
+  let outcome = solve heap_size 1;
   let path_length =
     if outcome.found then count_path came_from goal 0;
     else 0;
     ;
-  let path = ar_int_new path_length;
+  let path = array_new path_length 0;
   fill_path came_from path goal (path_length - 1);
 
   SearchResult
@@ -351,7 +307,7 @@ fn astar(grid: Grid, start: Int, goal: Int): SearchResult =
 
 fn rejection_reason(
   grid: Grid,
-  closed: IntArray,
+  closed: Array Int,
   current: Int,
   dir: Int,
   nx: Int,
@@ -370,27 +326,27 @@ fn rejection_reason(
       (dir_dy dir)
   )
   then rejection_corner;
-  elif (ar_int_get closed (ny * grid.width + nx)) == 1 then rejection_closed;
+  elif closed.[ny * grid.width + nx] == 1 then rejection_closed;
   elif tentative_g >= previous_g then rejection_cost;
   else rejection_none;
   ;
 ;
 
-fn count_path(parents: IntArray, current: Int, count: Int): Int =
+fn count_path(parents: Array Int, current: Int, count: Int): Int =
   if current == (0 - 1) then count;
-  else count_path parents (ar_int_get parents current) (count + 1);
+  else count_path parents parents.[current] (count + 1);
   ;
 ;
 
-fn fill_path(parents: IntArray, path: IntArray, current: Int, i: Int): Unit =
+fn fill_path(parents: Array Int, path: Array Int, current: Int, i: Int): Unit =
   if i >= 0 then
-    ar_int_set path i current;
-    fill_path parents path (ar_int_get parents current) (i - 1);
+    path.[i] = current;
+    fill_path parents path parents.[current] (i - 1);
   ;
 ;
 
 // ---------------------------------------------------------
-// 3. Event Storage
+// 3. Events
 // ---------------------------------------------------------
 
 let infinity = 999999999;
@@ -428,35 +384,6 @@ struct Event {
   previous_g: Int
 };
 
-let event_width = 8;
-
-fn append_event(events: IntArray, count: Int, event: Event): Int =
-  let base = count * event_width;
-  ar_int_set events base event.kind;
-  ar_int_set events (base + 1) event.current;
-  ar_int_set events (base + 2) event.x;
-  ar_int_set events (base + 3) event.y;
-  ar_int_set events (base + 4) event.g;
-  ar_int_set events (base + 5) event.f;
-  ar_int_set events (base + 6) event.reason;
-  ar_int_set events (base + 7) event.previous_g;
-  count + 1;
-;
-
-fn read_event(events: IntArray, i: Int): Event =
-  let base = i * event_width;
-  Event
-    (ar_int_get events base)
-    (ar_int_get events (base + 1))
-    (ar_int_get events (base + 2))
-    (ar_int_get events (base + 3))
-    (ar_int_get events (base + 4))
-    (ar_int_get events (base + 5))
-    (ar_int_get events (base + 6))
-    (ar_int_get events (base + 7))
-  ;
-;
-
 // ---------------------------------------------------------
 // 4. Timed Playback and Drawing
 // ---------------------------------------------------------
@@ -474,26 +401,32 @@ struct Playback { step: Int, elapsed: Float };
 struct PlaybackControls { speed: Int, paused: Bool };
 
 let key_space = 32;
-let key_down = 264;
-let key_up = 265;
+let key_down  = 264;
+let key_up    = 265;
 
 fn read_playback_controls(controls: PlaybackControls): PlaybackControls =
-  let toggle_pause = is_key_pressed key_space;
-  let speed_up = is_key_pressed key_up;
-  let speed_down = is_key_pressed key_down;
-  let paused = if toggle_pause then not controls.paused; else controls.paused;;
+  let toggle_pause  = is_key_pressed key_space;
+  let speed_up      = is_key_pressed key_up;
+  let speed_down    = is_key_pressed key_down;
+  let paused =
+    if toggle_pause then
+      not controls.paused;
+    else
+      controls.paused;
+    ;
   let speed =
     if speed_up and not speed_down and controls.speed < 2147483647 then
       controls.speed + 1;
     elif speed_down and not speed_up and controls.speed > 1 then
       controls.speed - 1;
-    else controls.speed;
+    else
+      controls.speed;
     ;
   PlaybackControls speed paused;
 ;
 
 fn animate(grid: Grid, start: Int, goal: Int, result: SearchResult, speed: Int): Unit =
-  let cells = ar_int_new (grid.width * grid.height);
+  let cells = array_new (grid.width * grid.height) 0;
   init_array cells cell_state_open (grid.width * grid.height) 0;
   let title = to_cstr "MML - A* search decisions";
   init_window
@@ -546,16 +479,16 @@ fn animate(grid: Grid, start: Int, goal: Int, result: SearchResult, speed: Int):
 // Every elapsed event is applied, even when rendering cannot show each one.
 // The end state stays in the draw loop until the user closes the window.
 fn advance_playback(
-  grid: Grid, cells: IntArray, result: SearchResult, interval: Float, playback: Playback
+  grid: Grid, cells: Array Int, result: SearchResult, interval: Float, playback: Playback
 ): Playback =
   if playback.step >= result.event_count + result.path_length then
     Playback playback.step 0.0;
   elif playback.elapsed >= interval then
     if playback.step < result.event_count then
-      apply_event grid cells (read_event result.events playback.step);
+      apply_event grid cells result.events.[playback.step];
     else
-      let cell = ar_int_get result.path (playback.step - result.event_count);
-      ar_int_set cells cell cell_state_path;
+      let cell = result.path.[playback.step - result.event_count];
+      cells.[cell] = cell_state_path;
     ;
     advance_playback
       grid
@@ -568,17 +501,22 @@ fn advance_playback(
   ;
 ;
 
-fn apply_event(grid: Grid, cells: IntArray, event: Event): Unit =
+fn apply_event(grid: Grid, cells: Array Int, event: Event): Unit =
   if event.kind == event_kind_seed or event.kind == event_kind_accept then
-    ar_int_set cells (event.y * grid.width + event.x) cell_state_queued;
+    cells.[event.y * grid.width + event.x] = cell_state_queued;
   elif event.kind == event_kind_finish or event.kind == event_kind_found then
-    ar_int_set cells event.current cell_state_processed;
+    cells.[event.current] = cell_state_processed;
   ;
 ;
 
 fn draw_scene(
-  grid: Grid, cells: IntArray, start: Int, goal: Int,
-  result: SearchResult, step: Int, controls: PlaybackControls
+  grid: Grid,
+  cells: Array Int,
+  start: Int,
+  goal: Int,
+  result: SearchResult,
+  step: Int,
+  controls: PlaybackControls
 ): Unit =
   draw_label
     "A* / search decisions"
@@ -624,7 +562,7 @@ fn draw_scene(
       ink_color
     ;
   elif step <= result.event_count then
-    let event = read_event result.events (step - 1);
+    let event = result.events.[step - 1];
     draw_event grid event;
     draw_label
       (event_caption event)
@@ -642,7 +580,7 @@ fn draw_scene(
     ;
   else
     let revealed = step - result.event_count;
-    let current = ar_int_get result.path (revealed - 1);
+    let current = result.path.[revealed - 1];
     outline_cell (current % grid.width) (current / grid.width) current_color;
     let caption =
       if revealed == result.path_length then "Path found! Close the window when done.";
@@ -683,12 +621,12 @@ fn draw_scene(
   ;
 ;
 
-fn draw_grid(grid: Grid, cells: IntArray, start: Int, goal: Int, i: Int): Unit =
+fn draw_grid(grid: Grid, cells: Array Int, start: Int, goal: Int, i: Int): Unit =
   if i < grid.width * grid.height then
     let x = layout_grid_left + (i % grid.width) * layout_cell_size;
     let y = layout_grid_top + (i / grid.width) * layout_cell_size;
-    let state = ar_int_get cells i;
-    let wall = (ar_int_get grid.walls i) == 1;
+    let state = cells.[i];
+    let wall = grid.walls.[i] == 1;
     let color =
       if state == cell_state_path then path_color;
       elif wall then wall_color;
@@ -938,7 +876,7 @@ let reject_color =
 struct Grid {
   width:  Int,
   height: Int,
-  walls:  IntArray
+  walls:  Array Int
 };
 
 fn in_bounds(grid: Grid, x: Int, y: Int): Bool =
@@ -1030,7 +968,7 @@ inline fn move_cost(dir: Int): Int =
 ;
 
 inline fn is_open(grid: Grid, idx: Int): Bool =
-  (ar_int_get grid.walls idx) != 1;
+  grid.walls.[idx] != 1;
 ;
 
 fn diagonal_clear(
@@ -1058,17 +996,21 @@ fn heuristic(idx_a: Int, idx_b: Int, width: Int): Int =
   diagonal_steps * 14 + straight_steps * 10;
 ;
 
-fn init_array(arr: IntArray, value: Int, total: Int, i: Int): Unit =
+fn init_array(arr: Array Int, value: Int, total: Int, i: Int): Unit =
   if i < total then
-    ar_int_set arr i value;
+    arr.[i] = value;
 
     init_array arr value total (i + 1);
   ;
 ;
 
+struct HeapEntry {
+  cell:  Int,
+  score: Int
+};
+
 struct MinHeap {
-  indices:  IntArray,
-  scores:   IntArray,
+  entries:  Array HeapEntry,
   capacity: Int
 };
 
@@ -1080,32 +1022,25 @@ struct PopResult {
 
 fn heap_new(cap: Int): MinHeap =
   MinHeap
-    (ar_int_new cap)
-    (ar_int_new cap)
+    (array_new cap (HeapEntry 0 0))
     cap
   ;
 ;
 
 fn heap_swap(h: MinHeap, i: Int, j: Int): Unit =
-  let idx_i = ar_int_get (h.indices) i;
-  let scr_i = ar_int_get (h.scores) i;
+  let entry_i = ^h.entries.[i];
+  let entry_j = ^h.entries.[j];
 
-  let idx_j = ar_int_get (h.indices) j;
-  let scr_j = ar_int_get (h.scores) j;
-
-  ar_int_set (h.indices) i idx_j;
-  ar_int_set (h.scores) i scr_j;
-
-  ar_int_set (h.indices) j idx_i;
-  ar_int_set (h.scores) j scr_i;
+  h.entries.[i] = entry_j;
+  h.entries.[j] = entry_i;
 ;
 
 fn sift_up(h: MinHeap, idx: Int): Unit =
   if idx > 0 then
     let parent = (idx - 1) / 2;
 
-    let p_score = ar_int_get (h.scores) parent;
-    let c_score = ar_int_get (h.scores) idx;
+    let p_score = h.entries.[parent].score;
+    let c_score = h.entries.[idx].score;
 
     if c_score < p_score then
       heap_swap h idx parent;
@@ -1123,7 +1058,7 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
   let smallest_after_left =
     if left < size then
       if
-        (ar_int_get (h.scores) left) < (ar_int_get (h.scores) smallest_initial)
+        h.entries.[left].score < h.entries.[smallest_initial].score
       then
         left;
       else
@@ -1136,8 +1071,8 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
   let smallest_after_right =
     if right < size then
       if
-        (ar_int_get (h.scores) right) <
-          (ar_int_get (h.scores) smallest_after_left)
+        h.entries.[right].score <
+          h.entries.[smallest_after_left].score
       then
         right;
       else
@@ -1154,8 +1089,7 @@ fn sift_down(h: MinHeap, size: Int, idx: Int): Unit =
 ;
 
 fn heap_push(h: MinHeap, size: Int, grid_idx: Int, f_score: Int): Int =
-  ar_int_set (h.indices) size grid_idx;
-  ar_int_set (h.scores) size f_score;
+  h.entries.[size] = HeapEntry grid_idx f_score;
 
   sift_up h size;
 
@@ -1166,15 +1100,12 @@ fn heap_pop(h: MinHeap, size: Int): PopResult =
   if size == 0 then
     PopResult 0 (0 - 1) 0;
   else
-    let root = ar_int_get (h.indices) 0;
-    let score = ar_int_get (h.scores) 0;
+    let root = h.entries.[0].cell;
+    let score = h.entries.[0].score;
 
     let last = size - 1;
-    let last_idx = ar_int_get (h.indices) last;
-    let last_scr = ar_int_get (h.scores) last;
 
-    ar_int_set (h.indices) 0 last_idx;
-    ar_int_set (h.scores) 0 last_scr;
+    h.entries.[0] = ^h.entries.[last];
 
     sift_down h last 0;
 

@@ -108,11 +108,11 @@ class CallExitBlockTests extends BaseEffFunSuite:
   }
 
   private val loop = """
-    fn fill(values: IntArray, count: Int): Unit =
+    fn fill(values: Array Int, count: Int): Unit =
       fn loop(i: Int): Unit =
         if i < count then
           let selected = if i == 0 then true; else false;;
-          ar_int_set values i (if selected then 1; else 0;);
+          values.[i] = (if selected then 1; else 0;);
           loop (i + 1);
         ;
       ;

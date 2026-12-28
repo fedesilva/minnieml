@@ -1,6 +1,7 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.errors.DiagnosticRelation
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.{
@@ -144,6 +145,68 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(computedType(ref, result.module), computedType(expected, initial.module))
     }
 
+  test("array arguments and expected results select the instance for the element type"):
+    val source = """
+      protocol Collection 'T =
+        fn count(xs: Array 'T): Int;
+        fn blank(): Array 'T;
+      ;
+      instance Collection Bool =
+        fn count(xs) = length xs;;
+        fn blank() = [false];;
+      ;
+      instance Collection Int =
+        fn count(xs) = length xs;;
+        fn blank() = [1];;
+      ;
+      let input = count [1];
+      let output: Array Int = blank ();
+    """
+    parseNotFailed(source).map { parsed =>
+      val initial = prepareForTypeChecking(source, parsed)
+      val checked = TypeChecker.rewriteModule(initial)
+      assertEquals(checked.errors, Vector.empty)
+      List("input" -> "count", "output" -> "blank").foreach { (name, member) =>
+        val expected = protocolImplementation(initial, "Collection", "Int", member)
+        val call     = rootReference(binding(checked.module, name).value)
+        assertEquals(call.resolvedId, expected.id)
+        assertEquals(call.candidateIds, expected.id.toList)
+      }
+    }
+
+  test("the result selects the member and the element type of an empty array argument"):
+    val source = """
+      protocol Count 'T =
+        fn count(xs: Array 'T): 'T;
+      ;
+      instance Count Int =
+        fn count(xs) = length xs;;
+      ;
+      instance Count Bool =
+        fn count(xs) = length xs == 0;;
+      ;
+      let n: Int = count [];
+      let size: Int = count (array_empty ());
+      let b: Bool = count [];
+      let empty: Bool = count (array_empty ());
+    """
+    parseNotFailed(source).map { parsed =>
+      val initial = prepareForTypeChecking(source, parsed)
+      val checked = TypeChecker.rewriteModule(initial)
+      val module  = checked.module
+      assertEquals(checked.errors, Vector.empty)
+      val results = List("n" -> "Int", "size" -> "Int", "b" -> "Bool", "empty" -> "Bool")
+      results.foreach { (name, element) =>
+        val expected = protocolImplementation(initial, "Count", element, "count")
+        val call     = application(binding(module, name).value)
+        assertEquals(rootReference(call).resolvedId, expected.id)
+        assertEquals(
+          computedType(call.arg, module),
+          ConcreteTypeKey.ArrayOf(namedType(element, module))
+        )
+      }
+    }
+
   test("a user-defined operator selects the concrete member after grouping"):
     val source = """
       protocol Combine 'T = op <+>(left: 'T, right: 'T): 'T 60 left; ;
@@ -190,7 +253,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(ref.resolvedId, expected.id)
-      assertEquals(computedType(ref, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(ref, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(TermTraversal.collect(value.value) { case body: Lambda => body }, Nil)
     }
 
@@ -220,7 +283,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(value.value).resolvedId, expected.id)
-      assertEquals(computedType(value, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(value, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(TermTraversal.collect(value.value) { case body: Lambda => body }, Nil)
     }
 
@@ -241,7 +304,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(call.calleeAscriptions, original.calleeAscriptions)
       assertEquals(
         call.calleeAscriptions.map(typeKey(_, result.module)),
-        List(ProtocolTypeKey.Function(List(unit), bool))
+        List(ConcreteTypeKey.Function(List(unit), bool))
       )
       assertEquals(computedType(call, result.module), bool)
     }
@@ -258,7 +321,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(application(value.value).fn).resolvedId, expected.id)
-      assertEquals(computedType(value, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(value, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(TermTraversal.collect(value.value) { case body: Lambda => body }, Nil)
     }
 
@@ -273,7 +336,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       val outer     = application(binding(result.module, "result").value)
       val inner     = application(outer.fn)
       val bool      = namedType("Bool", result.module)
-      val remaining = ProtocolTypeKey.Function(List(bool), bool)
+      val remaining = ConcreteTypeKey.Function(List(bool), bool)
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(inner.fn).resolvedId, expected.id)
@@ -295,7 +358,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       val call      = application(binding(result.module, "result").value)
       val bool      = namedType("Bool", result.module)
       val unit      = namedType("Unit", result.module)
-      val signature = ProtocolTypeKey.Function(List(unit), bool)
+      val signature = ConcreteTypeKey.Function(List(unit), bool)
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(call.fn).resolvedId, expected.id)
@@ -330,11 +393,11 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(result.visibleErrors.size, 1)
       assertEquals(
         typeKey(mismatches.head.expected, result.module),
-        ProtocolTypeKey.Function(List(unit), integer)
+        ConcreteTypeKey.Function(List(unit), integer)
       )
       assertEquals(
         typeKey(mismatches.head.actual, result.module),
-        ProtocolTypeKey.Function(List(unit), bool)
+        ConcreteTypeKey.Function(List(unit), bool)
       )
     }
 
@@ -355,13 +418,13 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(body.typeAsc.map(typeKey(_, result.module)), Some(integer))
       assertEquals(
         original.calleeAscriptions.map(typeKey(_, result.module)),
-        List(ProtocolTypeKey.Function(List(integer), integer))
+        List(ConcreteTypeKey.Function(List(integer), integer))
       )
       assertEquals(body.params.map(_.id), originalLambda.params.map(_.id))
       assertEquals(computedType(call, result.module), integer)
       assertEquals(
         computedType(body, result.module),
-        ProtocolTypeKey.Function(List(integer), integer)
+        ConcreteTypeKey.Function(List(integer), integer)
       )
     }
 
@@ -383,11 +446,11 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(result.visibleErrors.size, 1)
       assertEquals(
         typeKey(mismatches.head.expected, result.module),
-        ProtocolTypeKey.Function(List(integer), bool)
+        ConcreteTypeKey.Function(List(integer), bool)
       )
       assertEquals(
         typeKey(mismatches.head.actual, result.module),
-        ProtocolTypeKey.Function(List(integer), integer)
+        ConcreteTypeKey.Function(List(integer), integer)
       )
     }
 
@@ -427,7 +490,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       )
       assertEquals(
         original.calleeAscriptions.map(typeKey(_, result.module)),
-        List(ProtocolTypeKey.Function(List(integer, integer), integer))
+        List(ConcreteTypeKey.Function(List(integer, integer), integer))
       )
       assertEquals(computedType(value, result.module), integer)
     }
@@ -468,7 +531,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       )
       assertEquals(
         computedType(value, result.module),
-        ProtocolTypeKey.Function(List(integer), integer)
+        ConcreteTypeKey.Function(List(integer), integer)
       )
       assertEquals(computedType(residual, result.module), computedType(value, result.module))
       assertEquals(
@@ -495,7 +558,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(inner.fn).resolvedId, expected.id)
-      assertEquals(computedType(inner, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(inner, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(computedType(outer, result.module), bool)
     }
 
@@ -586,7 +649,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(rootReference(value.value).resolvedId, expected.id)
-      assertEquals(computedType(inner, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(inner, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(computedType(value, result.module), bool)
     }
 
@@ -603,7 +666,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(call.fn).resolvedId, expected.id)
-      assertEquals(computedType(call, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(call, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(TermTraversal.collect(value.value) { case body: Lambda => body }, Nil)
     }
 
@@ -682,7 +745,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
 
       assertEquals(result.errors, Vector.empty)
       assertEquals(reference(inner.fn).resolvedId, expected.id)
-      assertEquals(computedType(inner, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(inner, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(computedType(outer, result.module), bool)
       assertEquals(lambda(expected.value).params.size, 1)
     }
@@ -1395,7 +1458,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(reference(body.body).resolvedId, original.params.head.id)
       assertEquals(computedType(body.params.head, result.module), bool)
       assertEquals(computedType(body.body, result.module), bool)
-      assertEquals(computedType(body, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(body, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(computedType(outer, result.module), bool)
       assertEquals(result.diagnostics.records, Vector.empty)
     }
@@ -1499,7 +1562,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       assertEquals(reference(body.body).resolvedId, original.params.head.id)
       assertEquals(computedType(body.params.head, result.module), bool)
       assertEquals(computedType(body.body, result.module), bool)
-      assertEquals(computedType(body, result.module), ProtocolTypeKey.Function(List(bool), bool))
+      assertEquals(computedType(body, result.module), ConcreteTypeKey.Function(List(bool), bool))
       assertEquals(computedType(outer, result.module), bool)
       assertEquals(result.diagnostics.records, Vector.empty)
     }
@@ -1561,7 +1624,7 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
         }
 
         assertEquals(body.params.head.id, original.params.head.id)
-        assertEquals(computedType(body, result.module), ProtocolTypeKey.Function(List(bool), float))
+        assertEquals(computedType(body, result.module), ConcreteTypeKey.Function(List(bool), float))
         assertEquals(selected.size, 1)
       }
     }
@@ -1596,15 +1659,15 @@ class ProtocolSelectionTests extends BaseEffFunSuite:
       .collectFirst { case value: Bnd if value.name == name => value }
       .getOrElse(fail(s"Expected fixture binding $name"))
 
-  private def typeKey(tpe: Type, module: Module): ProtocolTypeKey =
+  private def typeKey(tpe: Type, module: Module): ConcreteTypeKey =
     ProtocolRegistry
       .typeKey(tpe, module.resolvables)
       .fold(error => fail(s"Expected concrete type: $error"), identity)
 
-  private def namedType(name: String, module: Module): ProtocolTypeKey =
+  private def namedType(name: String, module: Module): ConcreteTypeKey =
     typeKey(typeReference(name, module.resolvables), module)
 
-  private def computedType(node: Typeable, module: Module): ProtocolTypeKey =
+  private def computedType(node: Typeable, module: Module): ConcreteTypeKey =
     typeKey(node.typeSpec.getOrElse(fail(s"Expected computed type on $node")), module)
 
   private def reference(term: Term): Ref =

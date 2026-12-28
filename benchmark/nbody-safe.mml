@@ -6,16 +6,16 @@
 // Body layout and initial conditions from Christoph Bauer's C implementation
 // https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/nbody-gcc-1.html
 
-pub fn main(args: StringArray): Int =
+pub fn main(args: Array String): Int =
   let steps =
-    if ar_str_len args == 1 then str_to_int (ar_str_get args 0);
+    if length args == 1 then str_to_int args.[0];
     else -1;
     ;
   if steps < 0 then
     println "Usage: nbody-safe <nonnegative iteration count>";
     1;
   else
-    let bodies = ar_double_new size;
+    let bodies = array_new size 0.0D;
     initialize bodies;
     offset_momentum bodies 0 0.0D 0.0D 0.0D;
 
@@ -37,7 +37,7 @@ let size = 5 * stride;
 
 // Update both velocities once per pair. Move the bodies only after all pairs
 // have used the positions from the start of the step.
-fn simulate(bodies: DoubleArray, steps: Int): Unit =
+fn simulate(bodies: Array Double, steps: Int): Unit =
   if steps > 0 then
     advance_velocities bodies 0;
     advance_positions bodies 0;
@@ -45,12 +45,12 @@ fn simulate(bodies: DoubleArray, steps: Int): Unit =
   ;
 ;
 
-fn energy(bodies: DoubleArray, i: Int, total: Double): Double =
+fn energy(bodies: Array Double, i: Int, total: Double): Double =
   if i < size then
-    let vx = ar_double_get bodies (i + 3);
-    let vy = ar_double_get bodies (i + 4);
-    let vz = ar_double_get bodies (i + 5);
-    let mass = ar_double_get bodies (i + 6);
+    let vx = bodies.[i + 3];
+    let vy = bodies.[i + 4];
+    let vz = bodies.[i + 5];
+    let mass = bodies.[i + 6];
     let kinetic = 0.5D * mass * length_squared vx vy vz;
     let next = pair_energy bodies i (i + stride) (total + kinetic);
     energy bodies (i + stride) next;
@@ -61,24 +61,24 @@ fn energy(bodies: DoubleArray, i: Int, total: Double): Double =
 
 // Set the Sun's velocity to cancel the planets' momentum. The Sun starts
 // at rest at index zero, so it contributes nothing to the initial sum.
-fn offset_momentum(bodies: DoubleArray, i: Int, px: Double, py: Double, pz: Double): Unit =
+fn offset_momentum(bodies: Array Double, i: Int, px: Double, py: Double, pz: Double): Unit =
   if i < size then
-    let mass = ar_double_get bodies (i + 6);
+    let mass = bodies.[i + 6];
     offset_momentum
       bodies
       (i + stride)
-      (px + ar_double_get bodies (i + 3) * mass)
-      (py + ar_double_get bodies (i + 4) * mass)
-      (pz + ar_double_get bodies (i + 5) * mass)
+      (px + bodies.[i + 3] * mass)
+      (py + bodies.[i + 4] * mass)
+      (pz + bodies.[i + 5] * mass)
     ;
   else
-    ar_double_set bodies 3 (-px / solar_mass);
-    ar_double_set bodies 4 (-py / solar_mass);
-    ar_double_set bodies 5 (-pz / solar_mass);
+    bodies.[3] = -px / solar_mass;
+    bodies.[4] = -py / solar_mass;
+    bodies.[5] = -pz / solar_mass;
   ;
 ;
 
-fn initialize(bodies: DoubleArray): Unit =
+fn initialize(bodies: Array Double): Unit =
   // Sun
   set_body bodies 0 0.0D 0.0D 0.0D 0.0D 0.0D 0.0D solar_mass;
 
@@ -135,44 +135,44 @@ fn initialize(bodies: DoubleArray): Unit =
   ;
 ;
 
-fn advance_velocities(bodies: DoubleArray, i: Int): Unit =
+fn advance_velocities(bodies: Array Double, i: Int): Unit =
   if i < size then
     advance_pairs bodies i (i + stride);
     advance_velocities bodies (i + stride);
   ;
 ;
 
-fn advance_positions(bodies: DoubleArray, i: Int): Unit =
+fn advance_positions(bodies: Array Double, i: Int): Unit =
   if i < size then
-    let vx = ar_double_get bodies (i + 3);
-    let vy = ar_double_get bodies (i + 4);
-    let vz = ar_double_get bodies (i + 5);
-    ar_double_set bodies i (ar_double_get bodies i + dt * vx);
-    ar_double_set bodies (i + 1) (ar_double_get bodies (i + 1) + dt * vy);
-    ar_double_set bodies (i + 2) (ar_double_get bodies (i + 2) + dt * vz);
+    let vx = bodies.[i + 3];
+    let vy = bodies.[i + 4];
+    let vz = bodies.[i + 5];
+    bodies.[i] = bodies.[i] + dt * vx;
+    bodies.[i + 1] = bodies.[i + 1] + dt * vy;
+    bodies.[i + 2] = bodies.[i + 2] + dt * vz;
     advance_positions bodies (i + stride);
   ;
 ;
 
 // Update the velocities of the bodies at offsets i and j. Keep i fixed
 // and advance j by one stride to visit each later body once.
-fn advance_pairs(bodies: DoubleArray, i: Int, j: Int): Unit =
+fn advance_pairs(bodies: Array Double, i: Int, j: Int): Unit =
   if j < size then
-    let dx = ar_double_get bodies i - ar_double_get bodies j;
-    let dy = ar_double_get bodies (i + 1) - ar_double_get bodies (j + 1);
-    let dz = ar_double_get bodies (i + 2) - ar_double_get bodies (j + 2);
+    let dx = bodies.[i] - bodies.[j];
+    let dy = bodies.[i + 1] - bodies.[j + 1];
+    let dz = bodies.[i + 2] - bodies.[j + 2];
     let d2 = length_squared dx dy dz;
     let mag = dt / (d2 * sqrt d2);
-    let mi = ar_double_get bodies (i + 6);
-    let mj = ar_double_get bodies (j + 6);
+    let mi = bodies.[i + 6];
+    let mj = bodies.[j + 6];
 
-    ar_double_set bodies (i + 3) (ar_double_get bodies (i + 3) - dx * mj * mag);
-    ar_double_set bodies (i + 4) (ar_double_get bodies (i + 4) - dy * mj * mag);
-    ar_double_set bodies (i + 5) (ar_double_get bodies (i + 5) - dz * mj * mag);
+    bodies.[i + 3] = bodies.[i + 3] - dx * mj * mag;
+    bodies.[i + 4] = bodies.[i + 4] - dy * mj * mag;
+    bodies.[i + 5] = bodies.[i + 5] - dz * mj * mag;
 
-    ar_double_set bodies (j + 3) (ar_double_get bodies (j + 3) + dx * mi * mag);
-    ar_double_set bodies (j + 4) (ar_double_get bodies (j + 4) + dy * mi * mag);
-    ar_double_set bodies (j + 5) (ar_double_get bodies (j + 5) + dz * mi * mag);
+    bodies.[j + 3] = bodies.[j + 3] + dx * mi * mag;
+    bodies.[j + 4] = bodies.[j + 4] + dy * mi * mag;
+    bodies.[j + 5] = bodies.[j + 5] + dz * mi * mag;
 
     advance_pairs bodies i (j + stride);
   ;
@@ -180,14 +180,14 @@ fn advance_pairs(bodies: DoubleArray, i: Int, j: Int): Unit =
 
 // For the body at offset i, subtract each pair's potential energy from the
 // running total in body order, starting with the body at offset j.
-fn pair_energy(bodies: DoubleArray, i: Int, j: Int, total: Double): Double =
+fn pair_energy(bodies: Array Double, i: Int, j: Int, total: Double): Double =
   if j < size then
-    let dx = ar_double_get bodies i - ar_double_get bodies j;
-    let dy = ar_double_get bodies (i + 1) - ar_double_get bodies (j + 1);
-    let dz = ar_double_get bodies (i + 2) - ar_double_get bodies (j + 2);
+    let dx = bodies.[i] - bodies.[j];
+    let dy = bodies.[i + 1] - bodies.[j + 1];
+    let dz = bodies.[i + 2] - bodies.[j + 2];
     let distance = sqrt (length_squared dx dy dz);
-    let mi = ar_double_get bodies (i + 6);
-    let mj = ar_double_get bodies (j + 6);
+    let mi = bodies.[i + 6];
+    let mj = bodies.[j + 6];
     pair_energy bodies i (j + stride) (total - mi * mj / distance);
   else
     total;
@@ -197,18 +197,17 @@ fn pair_energy(bodies: DoubleArray, i: Int, j: Int, total: Double): Double =
 fn length_squared(x: Double, y: Double, z: Double): Double = x * x + y * y + z * z;;
 
 fn set_body(
-  bodies: DoubleArray, i: Int,
+  bodies: Array Double, i: Int,
   x: Double, y: Double, z: Double,
   vx: Double, vy: Double, vz: Double,
   mass: Double
 ): Unit =
   // This mimics an array of structs using field offsets.
-  // We desperately need generic array!
-  ar_double_set bodies i x;
-  ar_double_set bodies (i + 1) y;
-  ar_double_set bodies (i + 2) z;
-  ar_double_set bodies (i + 3) vx;
-  ar_double_set bodies (i + 4) vy;
-  ar_double_set bodies (i + 5) vz;
-  ar_double_set bodies (i + 6) mass;
+  bodies.[i] = x;
+  bodies.[i + 1] = y;
+  bodies.[i + 2] = z;
+  bodies.[i + 3] = vx;
+  bodies.[i + 4] = vy;
+  bodies.[i + 5] = vz;
+  bodies.[i + 6] = mass;
 ;

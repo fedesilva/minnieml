@@ -125,19 +125,7 @@ object PreCodegenValidator:
       case _ => state
 
   private def isValidMainParams(lambda: Lambda, module: Module): Boolean =
-    lambda.params match
-      case Nil => true
-      case param :: Nil =>
-        !param.consuming && paramType(param).exists(isStringArrayType(_, module))
-      case _ => false
-
-  private def paramType(param: FnParam): Option[Type] =
-    param.typeSpec.orElse(param.typeAsc)
-
-  private def isStringArrayType(typeSpec: Type, module: Module): Boolean =
-    resolveAliasChain(typeSpec, module) match
-      case TypeRef(_, name, _, _) => name == "StringArray"
-      case _ => false
+    lambda.params.isEmpty || EntryPoint.arguments(lambda, module).nonEmpty
 
   private def extractReturnType(typeSpec: Type, module: Module): Option[Type] =
     resolveAliasChain(typeSpec, module) match

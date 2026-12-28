@@ -17,6 +17,9 @@ def prettyPrintTypeSpec(
         case Some(id) => s" => $id"
       s"TypeRef $name$spanStr$resolvedStr"
 
+    case Some(TypeArray(_, element)) =>
+      "Array " + formatTypeSpecInline(element, showSourceSpans, showTypes)
+
     case Some(TypeApplication(sp, base, args)) =>
       val spanStr = if showSourceSpans then s" ${printSourceOrigin(sp)}" else ""
       s"TypeApplication$spanStr\n" +
@@ -94,6 +97,7 @@ def prettyPrintTypeSpec(
     case Some(inv: TypeResolutionError) =>
       val spanStr = if showSourceSpans then s" ${printSourceOrigin(inv.source)}" else ""
       val label = inv match
+        case _: RecursiveArrayAliasError => "RecursiveArrayAliasError"
         case _: UndefinedTypeError => "UndefinedTypeError"
         case _: AmbiguousTypeError => "AmbiguousTypeError"
       s"$label$spanStr\n" +

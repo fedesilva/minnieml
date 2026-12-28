@@ -27,8 +27,8 @@ class GenericCallableOwnershipTests extends BaseEffFunSuite:
 
   test("a generic higher-order call accepts a consuming concrete callback"):
     semNotFailed(applyDefinition + """
-      fn length(~text: String): Int = text.length;;
-      fn main(): Int = apply length (int_to_str 42);;
+      fn text_length(~text: String): Int = text.length;;
+      fn main(): Int = apply text_length (int_to_str 42);;
     """)
 
   test("a generic higher-order call rejects conflicting callback ownership"):
@@ -118,10 +118,10 @@ class GenericCallableOwnershipTests extends BaseEffFunSuite:
     test(s"generic transfers and callbacks execute with sanitizers at O$optimization"):
       runSanitizedProgram(
         identityDefinition + applyDefinition + """
-        fn length(~text: String): Int = text.length;;
+        fn text_length(~text: String): Int = text.length;;
         pub fn main(): Unit =
           let text = identity ("hello" ++ " world");
-          println (to_str (apply length text));
+          println (to_str (apply text_length text));
           let keep: String -> String = identity;
           println (keep ("generic" ++ " value"));
         ;

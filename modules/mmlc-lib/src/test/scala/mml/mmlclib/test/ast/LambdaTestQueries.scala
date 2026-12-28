@@ -34,7 +34,8 @@ def collectUserLambdas(expr: Expr): List[Lambda] =
 def collectUserLambdas(term: Term): List[Lambda] =
   term match
     case lambda: Lambda =>
-      lambda :: collectUserLambdas(lambda.body)
+      val nested = collectUserLambdas(lambda.body)
+      if lambda.source.isFromSource then lambda :: nested else nested
     case TXScopedBinding(bindingLambda, boundValue) =>
       collectUserLambdas(bindingLambda.body) ++ collectUserLambdas(boundValue)
     case app: App =>

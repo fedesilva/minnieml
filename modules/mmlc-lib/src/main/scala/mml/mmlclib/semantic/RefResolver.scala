@@ -3,7 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{ApplicationQueries, OperatorQueries, ValueScope}
+import mml.mmlclib.ast.queries.{ApplicationQueries, IntrinsicBody, OperatorQueries, ValueScope}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticId, DiagnosticStore}
 
@@ -258,6 +258,14 @@ object RefResolver:
       case Some(qualifier) =>
         resolveTerm(qualifier, context)
           .map(updated => ResolvedCallee(ref.copy(qualifier = updated.some)))
+
+      // Brackets and generated array functions refer to an intrinsic by ID. A lookup by name could
+      // select a local binding with the same name.
+      case None if ref.resolvedId.flatMap(context.module.resolvables.lookup).exists {
+            case binding: Bnd => IntrinsicBody.operation(binding).isDefined
+            case _ => false
+          } =>
+        ResolvedCallee(ref).pure[Resolution]
 
       case None =>
         val candidates = context.protocols

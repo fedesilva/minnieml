@@ -97,10 +97,10 @@ class ByNameRuntimeTests extends BaseEffFunSuite:
         else ();;
       ;
       fn test(n: Int) =
-        let counter = ar_int_new 1;
-        ar_int_set counter 0 n;
-        fn predicate() = println "predicate"; (ar_int_get counter 0) > 0;;
-        fn step() = println "body"; ar_int_set counter 0 ((ar_int_get counter 0) - 1);;
+        let counter = [0];
+        counter.[0] = n;
+        fn predicate() = println "predicate"; counter.[0] > 0;;
+        fn step() = println "body"; counter.[0] = (counter.[0] - 1);;
         loop 5 (predicate ()) (step ());
       ;
       pub fn main() = test 0; test 2;;

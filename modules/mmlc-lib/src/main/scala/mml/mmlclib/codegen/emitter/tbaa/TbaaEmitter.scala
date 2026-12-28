@@ -72,16 +72,8 @@ object TbaaEmitter:
       case other =>
         Left(CodeGenError(CodeGenReason.ExpectedStructType(other)))
 
-  /** Ensure a TBAA struct node exists for a TypeDef with NativeStruct. This is called during module
-    * initialization to register all struct types, ensuring types like IntArray and StringArray have
-    * distinct TBAA identities even though they share the same layout as String.
-    *
-    * @param typeDef
-    *   The TypeDef to register (must have NativeStruct typeSpec)
-    * @param state
-    *   The current code generation state
-    * @return
-    *   Either an error or updated state with TBAA struct node registered
+  /** Register a native struct's alias-analysis metadata by name so types with identical layouts
+    * remain distinct. Other definitions leave the state unchanged.
     */
   def ensureTbaaStructForTypeDef(
     typeDef: TypeDef,

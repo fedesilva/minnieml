@@ -80,6 +80,8 @@ object SemanticTokens:
           signature.nameNode.spanOpt.flatMap(s => tokenAt(s, tokenType)).toList ++
           collectFromParams(signature.params, module) ++ collectFromType(signature.returnType) ++
           collectFromConstraints(signature.constraints)
+      // A generated instance can reuse a written type from its declaration site.
+      case instance: ProtocolInstance if !instance.source.isFromSource => Nil
       case instance: ProtocolInstance =>
         // "instance"
         instance.spanOpt.flatMap(s => keywordAt(s.start, 8)).toList ++
@@ -130,9 +132,13 @@ object SemanticTokens:
       )
     }
 
+    // A function keeps its written result type on its lambda, which the body tokens cover.
+    val annotationTokens =
+      if origin.isEmpty then bnd.typeAsc.toList.flatMap(collectFromType) else Nil
+
     val bodyTokens = collectFromExpr(bnd.value, module)
 
-    keywordToken.toList ++ nameToken.toList ++ bodyTokens
+    keywordToken.toList ++ nameToken.toList ++ annotationTokens ++ bodyTokens
 
   /** Collect tokens from a type definition. */
   private def collectFromTypeDef(td: TypeDef): List[RawToken] =
@@ -173,11 +179,14 @@ object SemanticTokens:
 
   /** Collect tokens from an expression. */
   private def collectFromExpr(expr: Expr, module: Module): List[RawToken] =
-    expr.terms.flatMap(collectFromTerm(_, module))
+    expr.terms.flatMap(collectFromTerm(_, module)) ++ expr.typeAsc.toList.flatMap(collectFromType)
 
   /** Collect tokens from a term. */
   private def collectFromTerm(term: Term, module: Module): List[RawToken] =
     term match
+      case _: Sequence | _: Indexed =>
+        TermTraversal.children(term).flatMap(collectFromTerm(_, module))
+      case _:   IntrinsicImpl => Nil
       case ref: Ref =>
         collectFromRef(ref, module)
 
@@ -258,7 +267,7 @@ object SemanticTokens:
       case ref:    Ref => collectFromRef(ref, module)
       case nested: App => collectFromApp(nested, module)
       case lambda: Lambda => collectFromLambda(lambda, module)
-    val typeTokens = app.calleeAscriptions.flatMap(collectFromType)
+    val typeTokens = app.writtenAscriptions.flatMap(collectFromType)
     fnTokens ++ collectFromExpr(app.arg, module) ++ typeTokens
 
   /** Collect tokens from a lambda. */
@@ -333,7 +342,9 @@ object SemanticTokens:
       condSpan.start.col == condExprSpan.start.col &&
       condSpan.start.index == condExprSpan.start.index).getOrElse(false)
 
-  /** Collect tokens from a type reference. */
+  /** Collect tokens for the names, variables and Array keywords written in a type. Synthetic types
+    * have none.
+    */
   private def collectFromType(typ: Type): List[RawToken] =
     typ match
       case tpe if !tpe.source.isFromSource => Nil
@@ -346,7 +357,11 @@ object SemanticTokens:
       case tt: TypeTuple =>
         tt.elements.flatMap(collectFromType)
       case group: TypeGroup => group.types.flatMap(collectFromType)
-      case ta:    TypeApplication =>
+      case array: TypeArray =>
+        array.spanOpt
+          .flatMap(tokenAt(_, TokenType.Type, lengthOverride = Some("Array".length)))
+          .toList ++ collectFromType(array.element)
+      case ta: TypeApplication =>
         collectFromType(ta.base) ++ ta.args.flatMap(collectFromType)
       case tv: TypeVariable =>
         tv.spanOpt
@@ -356,9 +371,10 @@ object SemanticTokens:
         collectFromType(ts.bodyType)
       case tor: TypeOpenRecord =>
         tor.fields.flatMap((_, t) => collectFromType(t))
-      case _: NativePrimitive | _: NativePointer | _: NativeStruct | _: TypeUnit | _: Union |
-          _: Intersection | _: TypeRefinement | _: TypeStruct | _: TypeResolutionError |
-          _: ParseTypeError =>
+      case native: NativeStruct =>
+        native.fields.flatMap((_, t) => collectFromType(t))
+      case _: NativePrimitive | _: NativePointer | _: TypeUnit | _: Union | _: Intersection |
+          _: TypeRefinement | _: TypeStruct | _: TypeResolutionError | _: ParseTypeError =>
         Nil
 
   private def refTokenType(ref: Ref, resolved: Resolvable, module: Module): TokenType =

@@ -125,11 +125,11 @@ class LambdaLiteralBorrowingTests extends BaseEffFunSuite:
   ).foreach { (form, invocation) =>
     test(s"$form consuming literal moves the original argument at its source reference") {
       val source = s"""
-        fn length(value: String): Int = value.length;;
+        fn text_length(value: String): Int = value.length;;
         fn example(): Int =
           let text = int_to_str 42;
           let first = $invocation;
-          first + length text;
+          first + text_length text;
         ;
       """
       semChecked(source).map { (parsed, result) =>
@@ -147,11 +147,11 @@ class LambdaLiteralBorrowingTests extends BaseEffFunSuite:
 
   test("ordinary local binding still transfers ownership") {
     val source = """
-      fn length(value: String): Int = value.length;;
+      fn text_length(value: String): Int = value.length;;
       fn example(): Int =
         let text = int_to_str 42;
         let alias = text;
-        alias.length + length text;
+        alias.length + text_length text;
       ;
     """
     semChecked(source).map { (parsed, result) =>
@@ -298,12 +298,12 @@ class LambdaLiteralBorrowingTests extends BaseEffFunSuite:
 
   test("a consuming partial prefix still moves the supplied source binding") {
     val source = """
-      fn length(value: String): Int = value.length;;
+      fn text_length(value: String): Int = value.length;;
       fn example(): Int =
         let text = int_to_str 42;
         let partial = { ~value: String, n: Int -> value.length + n; } text;
         let first = partial 1;
-        first + length text;
+        first + text_length text;
       ;
     """
     semChecked(source).map { (parsed, result) =>

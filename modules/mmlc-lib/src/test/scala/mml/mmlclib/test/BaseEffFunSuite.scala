@@ -3,11 +3,12 @@ package mml.mmlclib.test
 import cats.effect.IO
 import cats.syntax.all.*
 import mml.mmlclib.api.{CompilerApi, FrontEndApi, ParserApi}
-import mml.mmlclib.ast.queries.TypeQueries
+import mml.mmlclib.ast.queries.{DeclarationQueries, TypeQueries}
 import mml.mmlclib.ast.{
   BindOwnership,
   Bnd,
   CallableArity,
+  DeclarationIds,
   Error,
   Lambda,
   Member,
@@ -84,7 +85,7 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
       .collect {
         case instance: mml.mmlclib.ast.ProtocolInstance
             if instance.protocol.resolvedId.contains(
-              BindingIds.declaration("stdlib", "Clone", "protocol")
+              DeclarationIds.declaration("stdlib", "Clone", "protocol")
             ) && key.nonEmpty && ProtocolRegistry
               .typeKey(instance.concreteType, index)
               .toOption == key =>
@@ -373,6 +374,10 @@ trait BaseEffFunSuite extends CatsEffectSuite with LlvmAssertions:
     }
 
   final case class SemanticResult(module: Module, errors: List[SemanticError])
+
+  /** Source templates include indexed local functions and exclude compiler-supplied generics. */
+  protected def sourceTemplates(module: Module): List[Bnd] =
+    DeclarationQueries.genericFunctions(module.resolvables).filter(_.source.isFromSource)
 
   /** Returns the unique resolved binding named within a module member. */
   protected def resolvedBindingId(module: Module, owner: String, name: String): String =

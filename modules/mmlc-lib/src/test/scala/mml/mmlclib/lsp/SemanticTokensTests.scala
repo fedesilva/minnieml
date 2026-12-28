@@ -1,11 +1,200 @@
 package mml.mmlclib.lsp
 
+import mml.mmlclib.api.FrontEndApi
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.IntrinsicBody
 import mml.mmlclib.test.BaseEffFunSuite
 
 import scala.collection.mutable.ListBuffer
 
 class SemanticTokensTests extends BaseEffFunSuite:
+
+  test("inferred array clones resolve in both indexes and retain the written operator"):
+    val source = "fn probe(): Int = let xs = [1]; let ys = ^xs; length ys;;"
+    val offset = source.indexOf('^')
+    semStateNotFailed(source).map: state =>
+      val checked = state.sourceModule
+      val refs = TermTraversal.collect(bindingBody(checked, "probe")) {
+        case ref: Ref if ref.spanOpt.exists(_.start.index == offset) => ref
+      }
+      assertEquals(refs.map(_.name), List("^"))
+      val id = refs.head.resolvedId.getOrElse(fail("Unresolved clone operator"))
+      List(checked, state.module).foreach: module =>
+        val op = module.resolvables
+          .lookup(id)
+          .collect { case binding: Bnd =>
+            IntrinsicBody.operation(binding)
+          }
+          .flatten
+        assertEquals(op, Some(ArrayOp.Clone))
+
+      val hover = AstLookup.findAt(checked, 1, offset + 1)
+      assertEquals(hover.flatMap(_.name), Some("^"))
+      val tokens = decodeTokens(SemanticTokens.compute(checked))
+      assertEquals(
+        tokens.filter(_.col == offset + 1),
+        List(DecodedToken(1, offset + 1, 1, TokenType.Operator))
+      )
+
+  test("array syntax preserves the tokens and definitions of written operands"):
+    val source = """fn update(xs: Array Int, i: Int, value: Int): Array Int =
+  xs.![i] = value;
+  [xs.[i], length xs];
+;"""
+    semStateNotFailed(source).map: compiled =>
+      val state    = compiled.withModule(compiled.sourceModule)
+      val module   = state.module
+      val params   = bindingLambda(module, "update").params
+      val tokens   = decodeTokens(SemanticTokens.compute(module))
+      val operands = List(2 -> List("xs", "i", "value"), 3 -> List("xs", "i", "length", "xs"))
+
+      operands.foreach: (line, names) =>
+        val text = source.linesIterator.drop(line - 1).next()
+        val uses = tokens.filter(_.line == line)
+        assertEquals(uses.map(t => text.slice(t.col - 1, t.col - 1 + t.length)), names)
+
+        uses
+          .zip(names)
+          .foreach: (token, name) =>
+            if name == "length" then assertEquals(token.tokenType, TokenType.Function)
+            else
+              val param = params.find(_.name == name).getOrElse(fail(s"Missing parameter $name"))
+              assertEquals(token.tokenType, TokenType.Parameter)
+              assertEquals(
+                AstLookup.findDefinitionAt(state, line, token.col),
+                List(spanOrFail(param, name))
+              )
+
+  for declaration <- List(
+      "struct Array { n: Int };",
+      "type Array = Int;",
+      "type Array = @metal:repr[t=i32];"
+    )
+  do
+    test(s"definition lookup after a rejected $declaration on the same line"):
+      val source = s"$declaration fn go(x: Int): Array Int = [x];;"
+      FrontEndApi
+        .compile(source, "Recovery")
+        .value
+        .map: compiled =>
+          val state = compiled.fold(error => fail(error.toString), identity)
+          assert(state.errors.nonEmpty)
+          val module = state.sourceModule
+          val param  = bindingLambda(module, "go").params.head
+          val col    = source.lastIndexOf('x') + 1
+          assertEquals(
+            AstLookup.findDefinitionAt(state.withModule(module), 1, col),
+            List(spanOrFail(param, "x"))
+          )
+          val tokens = decodeTokens(SemanticTokens.compute(module))
+          assertEquals(tokens.filter(_.col == col).map(_.tokenType), List(TokenType.Parameter))
+
+  test("the empty literal hides its generated unit but keeps the written unit visible"):
+    val source = "fn empty(): Array Int = [];; fn written(): Array Int = array_empty ();;"
+    semStateNotFailed(source).map: state =>
+      def hover(at: Int): LookupResult =
+        AstLookup.findAt(state.sourceModule, 1, at + 1).getOrElse(fail(s"No hover at $at"))
+      val start = source.indexOf("[]")
+      List(start, start + 1).foreach: at =>
+        val info = hover(at)
+        assert(info.typeSpec.exists(_.isInstanceOf[TypeArray]))
+        assertEquals(info.span.map(s => (s.start.index, s.end.index)), Some(start -> (start + 2)))
+      assertEquals(AstLookup.formatType(hover(source.lastIndexOf("()")).typeSpec), "Unit")
+
+  test("array result annotations retain definitions, references and type tokens"):
+    val source = "type Number = Int; fn go(x: Array Number): Array Number = " +
+      "let a = x.[0]: Number; let b = x.![0]: Number; let n = (length x): Number; " +
+      "[1]: Array Number;; fn empty(): Array Number = []: Array Number;;"
+    semStateNotFailed(source).map: compiled =>
+      val state = compiled.withModule(compiled.sourceModule)
+      val declaration = state.module.members
+        .collectFirst {
+          case t: TypeAlias if t.name == "Number" => spanOrFail(t, t.name)
+        }
+        .getOrElse(fail("Missing type declaration"))
+      val offsets = "Number".r.findAllMatchIn(source).map(_.start).toList
+      val uses    = offsets.tail.map(start => start -> (start + "Number".length))
+      val count   = source.indexOf("Number", source.indexOf("(length x)"))
+      val hover   = AstLookup.findAt(state.module, 1, count + 2)
+      assertEquals(hover.flatMap(_.span).map(_.start.index), Some(count))
+      val tokens = decodeTokens(SemanticTokens.compute(state.module))
+      offsets.foreach: start =>
+        val col = start + 2
+        assertEquals(AstLookup.findDefinitionAt(state, 1, col), List(declaration))
+        for include <- List(false, true) do
+          val refs = AstLookup.findReferencesAt(state, 1, col, include)
+          val decl = List(declaration.start.index -> declaration.end.index).filter(_ => include)
+          assertEquals(refs.map(s => s.start.index -> s.end.index), decl ++ uses)
+        assertEquals(
+          tokens.filter(_.col == start + 1),
+          List(DecodedToken(1, start + 1, 6, TokenType.Type))
+        )
+
+  test("each written array constructor and element supplies one token"):
+    val source = """type A = Array Int;
+type B = Array (Array Int);
+struct C { xs: Array Bool };
+let top: Array Int = [1];
+fn use(xs: Array (Array Int)): Array Int = [length xs];;"""
+    semStateNotFailed(source).map: state =>
+      val tokens = decodeTokens(SemanticTokens.compute(state.sourceModule))
+      source.linesIterator.zipWithIndex.foreach: (line, index) =>
+        "Array|Int|Bool".r
+          .findAllMatchIn(line)
+          .foreach: written =>
+            val token =
+              DecodedToken(index + 1, written.start + 1, written.matched.length, TokenType.Type)
+            assertEquals(
+              tokens.filter(t => t.line == token.line && t.col == token.col),
+              List(token)
+            )
+
+  test("the Array constructor in a field does not select the enclosing struct"):
+    val source = "struct Box { xs: Array Int }; fn n(b: Box): Int = length b.xs;;"
+    semStateNotFailed(source).map: compiled =>
+      val state = compiled.withModule(compiled.sourceModule)
+      def references(name: String): List[String] =
+        AstLookup
+          .findReferencesAt(state, 1, source.indexOf(name) + 1, false)
+          .map(span => source.slice(span.start.index, span.end.index))
+      assertEquals(references("Array"), Nil)
+      assertEquals(references("xs"), List("b.xs"))
+      assertEquals(references("Int"), List("Int", "Int"))
+
+  for (kind, name, source) <- List(
+      ("struct", "Point", "struct Point { x: Int }; fn n(p: Point): Int = p.x;;"),
+      ("type alias", "Count", "type Count = Int; fn n(c: Count): Int = c;;"),
+      ("value", "origin", "let origin = 7; fn n(): Int = origin;;"),
+      ("function", "shift", "fn shift(): Int = 7;; fn n(): Int = shift ();;")
+    )
+  do
+    test(s"navigation accepts the caret at the end of a $kind name"):
+      semStateNotFailed(source).map: compiled =>
+        val state = compiled.withModule(compiled.sourceModule)
+        val start = source.indexOf(name) + 1
+        val end   = start + name.length
+        val found = AstLookup.findDefinitionAt(state, 1, start)
+        assertEquals(found.size, 1)
+        assert(found.forall(_.end.index <= source.indexOf("fn n(")), found.toString)
+        assertEquals(AstLookup.findDefinitionAt(state, 1, end), found)
+        val references = AstLookup.findReferencesAt(state, 1, start, false)
+        assert(references.nonEmpty)
+        assertEquals(AstLookup.findReferencesAt(state, 1, end, false), references)
+
+  for operand <- List("xs.[0]", "xs.![0]", "(length xs)") do
+    test(s"navigation finds the annotation of the operand $operand"):
+      val alias = "type Num = Int; "
+      val source =
+        alias + s"fn g(n: Int): Int = n;; fn f(xs: Array Int, n: Int): Int = g $operand: Num;;"
+      semStateNotFailed(source).map: compiled =>
+        val state = compiled.withModule(compiled.sourceModule)
+        val col   = source.lastIndexOf("Num") + 1
+        val hover = AstLookup.findAt(state.module, 1, col).getOrElse(fail("Missing hover"))
+        assertEquals(AstLookup.formatType(hover.typeSpec), "Num")
+        val definition = AstLookup.findDefinitionAt(state, 1, col)
+        assertEquals(definition.map(_.start.index), List(0))
+        val uses = AstLookup.findReferencesAt(state, 1, col, includeDeclaration = false)
+        assertEquals(uses.map(_.start.col), List(col))
 
   test("by-name parameter declaration and use expose the source type and mode"):
     val source = "fn run(=> pred: Bool) = pred;;"

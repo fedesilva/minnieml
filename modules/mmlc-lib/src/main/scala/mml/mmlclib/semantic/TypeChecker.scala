@@ -3,7 +3,7 @@ package mml.mmlclib.semantic
 import cats.data.{NonEmptyList, State}
 import cats.implicits.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{ApplicationQueries, DeclarationQueries, TypeQueries}
+import mml.mmlclib.ast.queries.{ApplicationQueries, DeclarationQueries, IntrinsicBody, TypeQueries}
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{CompilationError, DiagnosticId, DiagnosticRelation, DiagnosticStore}
 import mml.mmlclib.semantic.stdlib.{standardIntNegationId, stdlibTypeId}
@@ -15,7 +15,7 @@ object TypeChecker:
   /** Check definitions in dependency order while retaining diagnostics in emission order. */
   def rewriteModule(state: CompilerState): CompilerState =
     val checking = for
-      _ <- nativeParameterErrors(state.module).traverse_(error => report(error))
+      _ <- nativeOrIntrinsicParameterErrors(state.module).traverse_(error => report(error))
       signatures <- state.module.members.traverse(lowerSignature)
       members           = signatures.map(_._1)
       parameterFailures = signatures.flatMap(_._2).toMap
@@ -178,11 +178,32 @@ object TypeChecker:
     context.causes.knownRootsOfType(tpe).nonEmpty ||
       context.availability.containsInvalidType(tpe)
 
-  private def resultRoots(
-    checked: Checked[Term],
-    context: CheckContext
-  ): Vector[DiagnosticId] =
-    if checked.roots.nonEmpty then checked.roots else context.provenRootsOf(checked.value)
+  /** Structural facts for the checked prefix of a call. Each additional argument extends them once,
+    * except that a directly applied lambda replaces its callee's evidence. Rewalking all prior
+    * calls also revisits every remaining function signature, which makes an n-element literal take
+    * cubic time to check.
+    */
+  private case class ApplicationPrefix(
+    checked:   Checked[Callee],
+    available: Boolean,
+    evidence:  CauseEvidence
+  ):
+    def roots: Vector[DiagnosticId] =
+      if checked.roots.nonEmpty then checked.roots else evidence.provenRoots
+
+    def append(app: Checked[App], context: CheckContext): ApplicationPrefix =
+      ApplicationPrefix(
+        app,
+        context.availability.applicationAvailable(app.value, available),
+        context.causes.applicationEvidence(app.value, evidence)
+      )
+
+  private def startApplication(root: Checked[Callee], context: CheckContext): ApplicationPrefix =
+    ApplicationPrefix(
+      root,
+      context.availability.isAvailable(root.value),
+      context.causes.evidenceOf(root.value)
+    )
 
   /** Constraints and lexical aliases are keyed by resolved binding identity. */
   private case class LambdaInferenceState(
@@ -309,10 +330,27 @@ object TypeChecker:
     def parameterLists(
       ref:          Ref,
       applications: List[App],
-      state:        LambdaInferenceState
+      state:        LambdaInferenceState,
+      template:     Option[Lambda]
     ): List[List[Type]] =
       if !needsProtocolSelection(ref, module.resolvables) then
-        referenceType(ref, state).flatMap(extractTypeFn(_, module)).toList.map(_.paramTypes.toList)
+        referenceType(ref, state).flatMap(extractTypeFn(_, module)).toList.flatMap { signature =>
+          val inputs = signature.paramTypes.toList
+          ref.explicitTypeArgs match
+
+            case None => List(inputs)
+
+            case Some(types) =>
+              // A complete type prefix can determine the input before the operand has a type.
+              val resolved = for
+                lambda <- template
+                if !types.exists(failedType(_, context))
+                subst <- GenericInference
+                  .infer(signature, lambda.typeParams, Nil, None, Some(types), module.resolvables)
+                  .toOption
+              yield inputs.map(TypeSubstitution(_, subst))
+              resolved.toList
+        }
       else
         val viable = eligibleCandidates(ref, context).toOption
           .flatMap { candidates =>
@@ -396,25 +434,37 @@ object TypeChecker:
           state
 
     def walkApp(app: App, state: LambdaInferenceState): LambdaInferenceState =
-      val inferredFromCall = ApplicationQueries.applicationNodes(app) match
-        case (ref: Ref, applications) =>
-          val signatures = parameterLists(ref, applications, state)
-          applications.zipWithIndex.foldLeft(state) { case (current, (application, position)) =>
-            val possible = signatures.flatMap(_.lift(position))
-            possible.headOption
-              .filter { expected =>
-                possible.size == signatures.size &&
-                possible.forall(areTypesCompatible(expected, _, module))
-              }
-              .fold(current) { expected =>
-                recordInferenceFromExpr(application.arg, expected, current, tracked, module)
-              }
-          }
-        case _ => state
+      ApplicationQueries.applicationNodes(app) match
 
+        case (ref: Ref, applications) =>
+          val template = functionTemplate(ref, context)
+          if template.flatMap(IntrinsicBody.operation).contains(ArrayOp.Literal) then
+            // The constructor's own element variable cannot determine a parameter type. Walk
+            // each element once for evidence from nested calls, without revisiting prefixes.
+            applications.foldLeft(state)((current, item) => walkExpr(item.arg, current))
+          else
+            val signatures = parameterLists(ref, applications, state, template)
+            val binders    = template.toList.flatMap(_.typeParams.flatMap(_.resolvedId)).toSet
+            val inferred = applications.zipWithIndex.foldLeft(state) {
+              case (current, (application, position)) =>
+                val possible = signatures.flatMap(_.lift(position))
+                possible.headOption
+                  .filter { expected =>
+                    possible.size == signatures.size && solved(expected, binders) &&
+                    possible.forall(areTypesCompatible(expected, _, module))
+                  }
+                  .fold(current) { expected =>
+                    recordInferenceFromExpr(application.arg, expected, current, tracked, module)
+                  }
+            }
+            walkOperands(app, inferred)
+
+        case _ => walkOperands(app, state)
+
+    def walkOperands(app: App, state: LambdaInferenceState): LambdaInferenceState =
       app.fn match
         case lambda: Lambda if isSimpleLetBinding(lambda, app) =>
-          val afterArg = walkExpr(app.arg, inferredFromCall)
+          val afterArg = walkExpr(app.arg, state)
           val alias = for
             bindingId <- lambda.params.head.id
             targetId <- bareRef(app.arg)
@@ -425,7 +475,7 @@ object TypeChecker:
           afterBody.copy(aliases = afterArg.aliases)
 
         case _ =>
-          walkExpr(app.arg, walkAppFn(app.fn, inferredFromCall))
+          walkExpr(app.arg, walkAppFn(app.fn, state))
 
     val initialState = LambdaInferenceState(Map.empty, Map.empty, Set.empty, Vector.empty)
     val finalState   = walkExpr(body, initialState)
@@ -641,13 +691,6 @@ object TypeChecker:
     val payload = Expr(parameter.source, Nil, typeSpec = parameter.typeSpec)
     context.withBinding(parameter, invalidExpr(payload, roots))
 
-  private def hasNativeImpl(expr: Expr): Boolean =
-    expr.terms.exists {
-      case _:      NativeImpl => true
-      case nested: Expr => hasNativeImpl(nested)
-      case _ => false
-    }
-
   private def checkBinding(
     binding:           Bnd,
     context:           CheckContext,
@@ -670,7 +713,7 @@ object TypeChecker:
         for
           body <- checkExpr(lambda.body, bodyContext, declaredReturn)
           checkedBody <-
-            if hasNativeImpl(lambda.body) then body.pure[Check]
+            if DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body) then body.pure[Check]
             else
               validateExpectedResult(
                 body,
@@ -705,7 +748,9 @@ object TypeChecker:
     context:  CheckContext,
     label:    Option[String] = None
   ): Check[Expr] =
-    if !context.availability.isAvailable(value) && !hasNativeImpl(value) then
+    if !context.availability.isAvailable(value) &&
+      !DeclarationQueries.hasNativeOrIntrinsicBody(value)
+    then
       report(TypeError.UnresolvableType(owner, None, phaseName), context.provenRootsOf(value))
         .map(invalidExpr(value, _))
     else
@@ -890,6 +935,26 @@ object TypeChecker:
       }
       .filter(needsGenericChecking)
 
+  /** Returns the proven causes of missing element type information from the receiver, replacement
+    * or literal elements. Index errors are independent of the element type.
+    */
+  private def arrayElementCauses(
+    operation:    ArrayOp,
+    applications: List[App],
+    context:      CheckContext
+  ): Vector[DiagnosticId] =
+
+    val inputs = (operation, applications) match
+      case (ArrayOp.Literal, elements) => elements
+      case (op, receiver :: _) if op.readsElement => List(receiver)
+      case (op, receiver :: _ :: replacement :: _) if op.writesElement =>
+        List(receiver, replacement)
+      case _ => Nil
+
+    inputs
+      .foldLeft(CauseEvidence.empty)((acc, app) => acc.combine(context.causes.evidenceOf(app.arg)))
+      .provenRoots
+
   /** Checks a generic reference as a function value or the root of a complete application chain.
     * Explicit type arguments, value arguments, and the expected type determine its substitution.
     * Verifies declared protocol requirements and checks values against the instantiated signature.
@@ -913,26 +978,64 @@ object TypeChecker:
           probes = applications.map(app => probeArgument(app.arg, context, checkpoint))
           inferred = inferGenericArguments(
             callable,
-            lambda.typeParams,
+            lambda,
             applications,
             probes,
-            expectedType,
+            expectedType.filterNot(failedType(_, context)),
             ref.explicitTypeArgs,
             context,
             checkpoint
           )
           checked <- inferred match
+
             case Left(failure) =>
               val needsContext =
                 applications.isEmpty && ref.explicitTypeArgs.isEmpty && expectedType.isEmpty
-              val causes = failure match
-                case _: GenericInference.Failure.MissingArguments if needsContext =>
-                  context.enclosingFailure
-                case _ => Vector.empty
+              val operation = IntrinsicBody.operation(lambda)
+              val missing = failure match
+                case _: GenericInference.Failure.MissingArguments => true
+                case _ => false
+              val untypedEmpty = missing && operation.contains(ArrayOp.Empty)
+
+              val causes =
+                if !missing then Vector.empty
+                else if needsContext then context.enclosingFailure
+                else if ref.source.isFromSource then Vector.empty
+                else operation.toVector.flatMap(arrayElementCauses(_, applications, context))
+
+              // The callee generated for brackets has no written name. Attribute its failure to
+              // the projection or literal so it covers fallback errors on that expression. Calling
+              // the result is an error of the whole application.
+              val site = failure match
+                case _: GenericInference.Failure.NotCallable => applications.lastOption
+                case _ => applications.headOption
+              // Without an element type, `[]` and a written `array_empty ()` both ask for an
+              // annotation.
+              val arrayError = for
+                op <- operation if untypedEmpty || !ref.source.isFromSource
+                site <- site
+              yield TypeError.ArrayInferenceFailed(site, op, failure, phaseName)
+              val error =
+                arrayError.getOrElse(TypeError.GenericInferenceFailed(ref, failure, phaseName))
+
+              // Empty arrays rely entirely on their expected type. If that type has already
+              // failed, its error is the cause and no annotation is requested.
+              val expectedRoots =
+                if untypedEmpty then expectedType.toVector.flatMap(context.causes.provenRootsOfType)
+                else Vector.empty
+
               for
-                roots <- report(TypeError.GenericInferenceFailed(ref, failure, phaseName), causes)
-                result <- checkApplicationChain(Checked[Callee](ref, roots), applications, context)
+                roots <-
+                  if expectedRoots.nonEmpty then expectedRoots.pure[Check]
+                  else report(error, causes)
+                result <- checkApplicationChain(
+                  Checked[Callee](ref, roots),
+                  applications,
+                  context,
+                  unsolved = lambda.typeParams.flatMap(_.resolvedId).toSet
+                )
               yield result
+
             case Right(substitution) =>
               val selected = ref.copy(
                 typeSpec = TypeSubstitution(callable, substitution).some,
@@ -967,7 +1070,8 @@ object TypeChecker:
 
   /** Returns each unsatisfied protocol paired with its substituted type. A concrete type needs a
     * usable instance. If the type is a caller variable, a constraint declared on that variable must
-    * name the required protocol or one that requires it directly or transitively.
+    * name the required protocol or one that requires it directly or transitively. An array
+    * satisfies Clone through its element type.
     */
   private def missingRequirements(
     requirements: List[TypeVariableConstraints],
@@ -1010,7 +1114,7 @@ object TypeChecker:
     */
   private def inferGenericArguments(
     callable:      TypeFn,
-    parameters:    List[TypeVariable],
+    lambda:        Lambda,
     applications:  List[App],
     probes:        List[ArgumentProbe],
     expectedType:  Option[Type],
@@ -1019,10 +1123,17 @@ object TypeChecker:
     checkpoint:    DiagnosticStore
   ): Either[GenericInference.Failure, Map[String, Type]] =
 
+    val parameters = lambda.typeParams
+    val arguments =
+      probes.map(probe => probe.knownType.orElse(genericArgumentScheme(probe, context)))
+    // A read or write always takes an Int index. It cannot constrain the element type.
+    // Check it at its written operand, independently of the receiver and replacement.
+    val indexed  = IntrinsicBody.operation(lambda).exists(op => op.readsElement || op.writesElement)
+    val evidence = if indexed && arguments.size > 1 then arguments.updated(1, None) else arguments
     val call = GenericInference.Call(
-      probes.map(probe => probe.knownType.orElse(genericArgumentScheme(probe, context))),
+      evidence,
       expectedType,
-      applications.map(calleeAscriptions)
+      applications.map(app => calleeAscriptions(app).filterNot(failedType(_, context)))
     )
     GenericInference.inferCallable(
       callable,
@@ -1102,6 +1213,15 @@ object TypeChecker:
             )
           case None => arguments.map(_._2)
 
+  /** Only unresolved variables bound by this callee prevent contextual inference. A variable from
+    * an enclosing generic function is a known type in that function's body.
+    */
+  private def solved(tpe: Type, missing: Set[String]): Boolean =
+    missing.isEmpty || !TypeTraversal.exists(tpe) {
+      case variable: TypeVariable => variable.resolvedId.exists(missing.contains)
+      case _ => false
+    }
+
   /** Copies a callback expression with fully solved expected inputs on its untyped parameters.
     * Parentheses and written annotations remain part of the probe; its return type stays inferred
     * from the body rather than receiving unresolved variables from the callee's signature.
@@ -1113,12 +1233,6 @@ object TypeChecker:
     context:    CheckContext
   ): Option[Expr] =
 
-    def solved(tpe: Type): Boolean =
-      !TypeTraversal.exists(tpe) {
-        case variable: TypeVariable => variable.resolvedId.exists(missing.contains)
-        case _ => false
-      }
-
     expression.terms match
       case List(lambda: Lambda) =>
         extractTypeFn(expected, context.module).flatMap { function =>
@@ -1126,7 +1240,7 @@ object TypeChecker:
             parameter.copy(typeSpec =
               parameter.typeSpec
                 .orElse(parameter.typeAsc)
-                .orElse(function.paramTypes.toList.lift(index).filter(solved))
+                .orElse(function.paramTypes.toList.lift(index).filter(solved(_, missing)))
             )
           }
           Option.when(parameters != lambda.params)(
@@ -1147,10 +1261,14 @@ object TypeChecker:
       index.lookup(id).exists(_.isInstanceOf[ProtocolSignature])
     }
 
+  /** @param untypedArrays
+    *   Errors for empty arrays without an element type. A candidate can still supply that type.
+    */
   private case class ArgumentProbe(
     original:          Expr,
     value:             Expr,
     independentErrors: List[CompilationError],
+    untypedArrays:     List[CompilationError],
     knownType:         Option[Type],
     reusable:          Boolean
   )
@@ -1167,13 +1285,14 @@ object TypeChecker:
       .drop(checkpoint.records.size)
       .exists(_.relation == DiagnosticRelation.Primary)
 
-  /** A probe supplies evidence only when the argument checks without an expected type. Its
-    * diagnostics and inferred lambda parameters remain local until a final choice is made. A
-    * concrete result with no emitted diagnostics can be reused by every candidate: its type still
-    * constrains each candidate, while contextual lambdas and holes are checked afresh. Reuse also
-    * requires a compatible expected type; selection with unknown alternatives fails before a probe
-    * can become reusable. Independent errors, such as the mixed operands in `1.0 + 2`, rule out
-    * every enclosing candidate. Retaining those errors avoids checking that failed subtree again.
+  /** A probe supplies evidence when the argument checks without an expected type, or when an array
+    * read or literal keeps a known type despite a failed operand. Its diagnostics and inferred
+    * lambda parameters remain local until a final choice is made. A concrete result with no emitted
+    * diagnostics can be reused by every candidate: its type still constrains each candidate, while
+    * contextual lambdas and holes are checked afresh. Reuse also requires a compatible expected
+    * type; selection with unknown alternatives fails before a probe can become reusable.
+    * Independent errors, such as the mixed operands in `1.0 + 2`, rule out every enclosing
+    * candidate. Retaining those errors avoids checking that failed subtree again.
     */
   private def probeArgument(
     argument:   Expr,
@@ -1182,22 +1301,58 @@ object TypeChecker:
   ): ArgumentProbe =
     val (diagnostics, value) = checkExpr(argument, context.independent, None).run(checkpoint).value
     val hasNewFailure        = hasPrimarySince(diagnostics, checkpoint)
-    val independentErrors = diagnostics.records
+    val (independentErrors, provisionalErrors) = diagnostics.records
       .drop(checkpoint.records.size)
-      .collect {
-        case record
-            if record.relation == DiagnosticRelation.Primary &&
-              independentProbeError(record.error) =>
-          record.error
-      }
+      .collect { case record if record.relation == DiagnosticRelation.Primary => record.error }
       .toList
-    val known = Option
-      .when(!hasNewFailure && context.availability.isAvailable(value))(
-        value.typeSpec
-      )
-      .flatten
+      .partition(independentProbeError)
+    val untypedArrays = provisionalErrors.collect {
+      case error @ SemanticError.TypeCheckingError(
+            TypeError.ArrayInferenceFailed(_, ArrayOp.Empty, _, _)
+          ) =>
+        error
+    }
+    val known =
+      if !hasNewFailure && context.availability.isAvailable(value) then value.typeSpec
+      else arrayOperationType(value, context)
     val reusable = known.isDefined && diagnostics.records.size == checkpoint.records.size
-    ArgumentProbe(argument, value, independentErrors, known, reusable)
+    ArgumentProbe(argument, value, independentErrors, untypedArrays, known, reusable)
+
+  /** The type of a checked array read or literal whose operands contain an error. The receiver
+    * alone fixes the type of a read, and any typed element fixes the type of a literal. An
+    * enclosing operation can use that type while the operand keeps its own error.
+    */
+  private def arrayOperationType(value: Expr, context: CheckContext): Option[Type] =
+
+    def known(operand: App): Option[Type] =
+      if context.availability.isAvailable(operand.arg) then operand.arg.typeSpec
+      else arrayOperationType(operand.arg, context)
+
+    value.terms match
+      case List(inner: Expr) => arrayOperationType(inner, context)
+      case List(group: TermGroup) => arrayOperationType(group.inner, context)
+      case List(invalid: InvalidExpression) => arrayOperationType(invalid.originalExpr, context)
+
+      case List(app: App) =>
+        ApplicationQueries.applicationNodes(app) match
+          case (ref: Ref, operands) =>
+            functionTemplate(ref, context).flatMap(IntrinsicBody.operation).flatMap { operation =>
+              val solved = ref.typeArgs.headOption
+              operation match
+                case ArrayOp.Literal =>
+                  solved.orElse(operands.collectFirstSome(known)).map(TypeArray(app.source, _))
+                case op if op.readsElement && operands.size == 2 =>
+                  solved.orElse(
+                    known(operands.head)
+                      .flatMap(TypeQueries.asArray(_, context.module.resolvables))
+                      .map(_.element)
+                  )
+                case _ => None
+            }
+
+          case _ => None
+
+      case _ => None
 
   private def calleeAscriptions(application: App): List[Type] =
     val own = application.fn match
@@ -1206,11 +1361,14 @@ object TypeChecker:
     own ++ application.calleeAscriptions
 
   /** Every written constraint is checked; an inner annotation cannot be replaced by an outer one.
+    * After failed inference a callee type can still contain unsolved variables. The inference error
+    * covers that type, so it is not compared with the annotation.
     */
   private def validateCalleeAscriptions(
     checked:     Checked[Callee],
     annotations: List[Type],
-    context:     CheckContext
+    context:     CheckContext,
+    unsolved:    Set[String]
   ): Check[Checked[Callee]] =
     annotations
       .traverse { expected =>
@@ -1222,7 +1380,7 @@ object TypeChecker:
         else
           checked.value.typeSpec match
             case Some(actual)
-                if !failedType(actual, context) &&
+                if !failedType(actual, context) && solved(actual, unsolved) &&
                   !areTypesCompatible(expected, actual, context.module) =>
               report(TypeError.TypeMismatch(checked.value, expected, actual, phaseName, None))
             case _ => Vector.empty[DiagnosticId].pure[Check]
@@ -1262,11 +1420,11 @@ object TypeChecker:
     */
   private def checkOperand(
     operand:  Expr,
-    callee:   Checked[Callee],
+    callee:   ApplicationPrefix,
     expected: Option[Type],
     context:  CheckContext
   ): Check[Expr] =
-    val roots = if expected.isEmpty then resultRoots(callee, context) else Vector.empty
+    val roots = if expected.isEmpty then callee.roots else Vector.empty
     val argumentContext =
       if roots.nonEmpty && bareRef(operand).exists(functionTemplate(_, context).isDefined) then
         context.copy(enclosingFailure = roots)
@@ -1281,27 +1439,47 @@ object TypeChecker:
     root:             Checked[Callee],
     applications:     List[App],
     context:          CheckContext,
-    checkedArguments: List[Option[Expr]] = Nil
+    checkedArguments: List[Option[Expr]] = Nil,
+    unsolved:         Set[String]        = Set.empty
   ): Check[Checked[Callee]] =
-    applications.zipWithIndex.foldLeftM(root) { case (function, (original, position)) =>
-      val expected = expectedArgumentType(function.value, context.module)
-      for
-        constrained <- validateCalleeAscriptions(function, calleeAscriptions(original), context)
-        argument <- checkedArguments
-          .lift(position)
-          .flatten
-          .filter { value =>
-            expected
-              .forall(tpe => value.typeSpec.exists(areTypesCompatible(tpe, _, context.module)))
-          }
-          .fold(checkOperand(original.arg, constrained, expected, context))(_.pure[Check])
-        checked <- validateApplication(
-          original.copy(fn = constrained.value, arg = argument),
-          constrained,
-          context
-        )
-      yield Checked[Callee](checked.value, checked.roots)
-    }
+    val arguments = checkedArguments.padTo(applications.length, None)
+    applications
+      .zip(arguments)
+      .foldLeftM(startApplication(root, context)) { case (prefix, (app, argument)) =>
+        checkArgument(app, prefix, context, argument, unsolved).map(prefix.append(_, context))
+      }
+      .map(_.checked)
+
+  /** An inferred argument can be reused only when the selected parameter agrees with it. After
+    * failed inference an unbound parameter supplies no expected type, but an independent concrete
+    * parameter still constrains its operand. The solved inputs of a callback parameter still type
+    * the parameters of a lambda operand.
+    */
+  private def checkArgument(
+    app:      App,
+    prefix:   ApplicationPrefix,
+    context:  CheckContext,
+    reusable: Option[Expr] = None,
+    unsolved: Set[String]  = Set.empty
+  ): Check[Checked[App]] =
+    val parameter = expectedArgumentType(prefix.checked.value, context.module)
+    val expected  = parameter.filter(solved(_, unsolved))
+    val operand =
+      if expected.isDefined then app.arg
+      else
+        parameter
+          .flatMap(seedCallbackParameters(app.arg, _, unsolved, context))
+          .getOrElse(app.arg)
+    for
+      fn <- validateCalleeAscriptions(prefix.checked, calleeAscriptions(app), context, unsolved)
+      callee = prefix.copy(checked = fn)
+      arg <- reusable
+        .filter { value =>
+          expected.forall(tpe => value.typeSpec.exists(areTypesCompatible(tpe, _, context.module)))
+        }
+        .fold(checkOperand(operand, callee, expected, context))(_.pure[Check])
+      result <- validateApplication(app.copy(fn = fn.value, arg = arg), callee, expected, context)
+    yield result
 
   private def trySelection(
     ref:          Ref,
@@ -1335,7 +1513,7 @@ object TypeChecker:
 
   /** Checks one candidate from an isolated diagnostic checkpoint. Concrete declarations and
     * declared abstract operations supply their own root; argument reuse and applicability share
-    * this transaction. Only the winning trial's diagnostics are committed by selection.
+    * this transaction. Selection decides whether to commit the trial's diagnostics.
     */
   private def checkSelectionTrial(
     bindingId:    String,
@@ -1775,7 +1953,8 @@ object TypeChecker:
     }
 
   /** Diagnostic choices name compatible callables with their protocol and instantiated type.
-    * Abstract candidates retain the caller's rigid variable instead of requiring an instance.
+    * Abstract candidates are justified by a declared constraint or by an array's element type
+    * instead of an instance.
     */
   private def selectionAlternatives(
     matches:            List[ProtocolSelection.SignatureMatch],
@@ -1823,8 +2002,8 @@ object TypeChecker:
       .filterNot(alternative => failedType(alternative.functionType, context))
       .filter(alternative => ProtocolSelection.matchesUses(alternative.functionType, uses, index))
 
-  /** Context-dependent probe errors are provisional: an expected lambda or hole type may resolve
-    * them. Independent argument errors are emitted once when no selection can be committed.
+  /** True for an argument error that no candidate can repair. The other errors report missing type
+    * information, which a candidate can supply through type arguments or an expected type.
     */
   private def independentProbeError(error: CompilationError): Boolean = error match
     case SemanticError.TypeCheckingError(
@@ -1833,6 +2012,10 @@ object TypeChecker:
             _: GenericInference.Failure.MissingArguments,
             _
           )
+        ) =>
+      false
+    case SemanticError.TypeCheckingError(
+          TypeError.ArrayInferenceFailed(_, _, _: GenericInference.Failure.MissingArguments, _)
         ) =>
       false
     case SemanticError.TypeCheckingError(
@@ -1858,7 +2041,10 @@ object TypeChecker:
     expectedType: Option[Type],
     context:      CheckContext
   ): Check[Checked[Callee]] =
-    val independentErrors = probes.flatMap(_.independentErrors)
+    // When no candidate supplies the element type of an empty array, that array is the mistake.
+    val argumentErrors = probes.flatMap(_.independentErrors) match
+      case Nil => probes.flatMap(_.untypedArrays)
+      case errors => errors
     // A failed annotation explains missing evidence, but not a concrete argument mismatch.
     val expectedRoots = error match
       case _: ProtocolError.InsufficientTypeInformation | _: ProtocolError.AmbiguousSelection =>
@@ -1888,7 +2074,7 @@ object TypeChecker:
       case _ => Nil
 
     for
-      argumentRoots <- independentErrors.traverse(DiagnosticStore.report(_))
+      argumentRoots <- argumentErrors.traverse(DiagnosticStore.report(_))
       knownRoots = probes.flatMap(probe => context.knownRootsOf(probe.original)).toVector
       selectionRoots =
         argumentRoots.flatten ++ knownRoots ++ expectedRoots ++ instanceRoots(error) ++
@@ -2214,24 +2400,23 @@ object TypeChecker:
               case None => State.set(diagnostics).as(inferred)
 
         case _ => checkCallee(app.fn, context, None)
-      constrained <- validateCalleeAscriptions(fn, calleeAscriptions(app), context)
-      expected = expectedArgumentType(constrained.value, context.module)
-      arg <- checkOperand(app.arg, constrained, expected, context)
-      checked <- validateApplication(
-        app.copy(fn = constrained.value, arg = arg),
-        constrained,
-        context
-      )
+      checked <- checkArgument(app, startApplication(fn, context), context)
     yield checked
 
+  /** Checks one argument against the callee and types the application. No expected type means that
+    * the callee is not a function, or that inference left its parameter type unsolved. The
+    * inference error already covers the second case.
+    */
   private def validateApplication(
-    app:     App,
-    fn:      Checked[Callee],
-    context: CheckContext
+    app:      App,
+    callee:   ApplicationPrefix,
+    expected: Option[Type],
+    context:  CheckContext
   ): Check[Checked[App]] =
 
-    val fnRoots      = resultRoots(fn, context)
-    val fnAvailable  = fnRoots.isEmpty && context.availability.isAvailable(fn.value)
+    val fn           = callee.checked
+    val fnRoots      = callee.roots
+    val fnAvailable  = fnRoots.isEmpty && callee.available
     val argAvailable = context.availability.isAvailable(app.arg)
     val fnType       = extractTypeFnFromCallee(fn.value, context.module)
     val partialType = fnType.map { tpe =>
@@ -2270,13 +2455,12 @@ object TypeChecker:
             context.provenRootsOf(app.arg)
           )
       constraintErrors <-
-        if !argAvailable then Vector.empty[DiagnosticId].pure[Check]
+        if !argAvailable || (fnType.isDefined && expected.isEmpty) then
+          Vector.empty[DiagnosticId].pure[Check]
         else
-          (fnType, app.arg.typeSpec) match
+          (expected, app.arg.typeSpec) match
             // A declared parameter constrains an argument even when the function body failed.
-            case (Some(callable), Some(actual))
-                if usableType(callable.paramTypes.head) && usableType(actual) =>
-              val wanted = callable.paramTypes.head
+            case (Some(wanted), Some(actual)) if usableType(wanted) && usableType(actual) =>
               if areTypesCompatible(wanted, actual, context.module) then
                 Vector.empty[DiagnosticId].pure[Check]
               else
@@ -2285,10 +2469,10 @@ object TypeChecker:
                   case _ => None
                 report(TypeError.TypeMismatch(app.arg, wanted, actual, phaseName, label))
 
-            case (Some(callable), _) if fnAvailable && !usableType(callable.paramTypes.head) =>
+            case (Some(wanted), _) if fnAvailable && !usableType(wanted) =>
               report(
                 TypeError.UnresolvableType(app, UnresolvableTypeContext.Function.some, phaseName),
-                context.causes.provenRootsOfType(callable.paramTypes.head)
+                context.causes.provenRootsOfType(wanted)
               )
 
             case (None, Some(actual)) if fnAvailable =>
@@ -2552,31 +2736,31 @@ object TypeChecker:
       case _ => None
     }
 
-  /** Rejects by-name inputs on native declarations, including nested ones. Specialization can
-    * remove unused generic functions from the bodies scanned here.
+  /** Reject by-name inputs on native and intrinsic declarations, including nested functions, before
+    * specialization can remove unused templates.
     */
-  private def nativeParameterErrors(module: Module): List[TypeError] =
+  private def nativeOrIntrinsicParameterErrors(module: Module): List[TypeError] =
     module.members.flatMap:
       case binding: Bnd =>
         TermTraversal
           .collect(binding.value):
-            case lambda: Lambda if hasNativeImpl(lambda.body) =>
+            case lambda: Lambda if DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body) =>
               lambda.params.collect:
                 case param if param.evaluation == Evaluation.ByName =>
                   TypeError.ByNameNativeParameter(param, phaseName)
           .flatten
       case _ => Nil
 
-  /** Reports missing parameter type annotations on module callables. Native implementations also
-    * require a return type annotation.
+  /** Check parameter annotations on module callables. Native and intrinsic bodies also require an
+    * explicit result type.
     */
   private def validateMandatoryAscriptions(member: Member): List[TypeError] = member match
     // Handle Bnd with Lambda (functions and operators)
     case bnd: Bnd =>
       (bnd.meta, bnd.value.terms) match
         case (Some(meta), (lambda: Lambda) :: _) =>
-          val returnTypeAsc = lambda.typeAsc.orElse(bnd.typeAsc)
-          val isNative      = hasNativeImpl(lambda.body)
+          val returnTypeAsc            = lambda.typeAsc.orElse(bnd.typeAsc)
+          val hasNativeOrIntrinsicBody = DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body)
 
           val isOperator = meta.origin == BindingOrigin.Operator
           val missingTypes = lambda.params.collect:
@@ -2584,7 +2768,7 @@ object TypeChecker:
               if isOperator then TypeError.MissingOperatorParameterType(param, bnd, phaseName)
               else TypeError.MissingParameterType(param, bnd, phaseName)
 
-          if !isNative then missingTypes
+          if !hasNativeOrIntrinsicBody then missingTypes
           else
             val missingResult = Option.when(returnTypeAsc.isEmpty):
               if isOperator then TypeError.MissingOperatorReturnType(bnd, phaseName)

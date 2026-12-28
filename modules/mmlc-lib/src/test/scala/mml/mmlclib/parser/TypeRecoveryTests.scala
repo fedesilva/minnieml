@@ -269,6 +269,34 @@ class TypeRecoveryTests extends BaseEffFunSuite:
     }
   }
 
+  test("a grouped value after an array annotation is the next argument") {
+    val source = "let answer = sum [1]: Array Int (2 + 3);"
+    parseClean(source).map { module =>
+      bindings(module).head.value.terms match
+        case List(_: Ref, literal: Sequence, group: TermGroup) =>
+          assert(requiredType(literal.typeAsc).isInstanceOf[TypeArray])
+          assertEquals(group.inner.terms.size, 3)
+        case other => fail(s"Expected two arguments, found $other")
+    }
+  }
+
+  test("array types inside lambda parameters keep type and body arrows separate") {
+    val source = "let a = { f: Int -> (Array Int -> Int) -> (f 1) [2] }; " +
+      "let b = { f: Int -> (Array Int) -> 0 }; let c = { f: Int -> (f) };"
+    parseClean(source).map { module =>
+      def text(node: FromSource): String =
+        val span = node.spanOpt.getOrElse(fail("Missing source span"))
+        source.slice(span.start.index, span.end.index).trim
+
+      val lambdas = bindings(module).map(lambda)
+      assertEquals(
+        lambdas.map(l => text(requiredType(l.params.head.typeAsc))),
+        List("Int -> (Array Int -> Int)", "Int -> (Array Int)", "Int")
+      )
+      assertEquals(lambdas.map(l => text(l.body)), List("(f 1) [2]", "0", "(f)"))
+    }
+  }
+
   test("native representations and valid operator defaults remain unchanged") {
     val source = "type RawPtr = @metal:repr[t=ptr]; op !(value: Int): Int = value;; " +
       "op +(a: Int, b: Int): Int 60left = a;;"

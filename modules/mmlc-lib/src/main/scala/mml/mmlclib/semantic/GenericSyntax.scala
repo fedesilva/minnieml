@@ -2,8 +2,8 @@ package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
 
-/** Detects generic expressions independently of whether their type checking succeeded. Ordinary
-  * protocol parameter declarations do not require function instantiation.
+/** Detects generic syntax in source bindings even when type checking fails. Injected array
+  * operations and protocol parameter declarations alone do not make a source module generic.
   */
 object GenericSyntax:
 
@@ -12,6 +12,8 @@ object GenericSyntax:
   private def sites(member: Member): List[Expr] = member match
 
     case module: Module => module.members.flatMap(sites)
+
+    case binding: Bnd if stdlib.ArrayFunctions.isLibrary(binding) => Nil
 
     case binding: Bnd =>
       val expressions = termSites(binding.value)

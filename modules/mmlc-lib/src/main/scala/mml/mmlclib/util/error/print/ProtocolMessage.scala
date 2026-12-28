@@ -38,6 +38,10 @@ def protocolMessage(error: ProtocolError): String =
       s"Protocol '${instance.protocol.nameNode.value}' requires a concrete instance type, " +
         s"got ${showType(instance.concreteType)}"
 
+    case ReservedArrayClone(instance) =>
+      s"Cannot declare Clone for ${showType(instance.concreteType)}. " +
+        "Array cloning is determined by the element type."
+
     case DuplicateInstance(instance, _) =>
       s"Duplicate instance of protocol '${instance.protocol.nameNode.value}' " +
         s"for ${showType(instance.concreteType)}"

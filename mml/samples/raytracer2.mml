@@ -1,30 +1,7 @@
 // Mini Ray Tracer in MML
-// Intermediate inner-function variant of raytracer.mml.
-//
-// Historical note: the comments below describe why this stopped short of the
-// fully-local helper layout when it was first written. That limitation has
-// since been lifted; see raytracer3.mml for the follow-up sample.
-//
-// What changed from version 1:
-// - camera setup is grouped into a Camera struct so render-time state can be
-//   passed around as one value instead of many separate arguments
-// - render_rows is now a local inner function inside main
-//
-// What is still intentionally top-level in this version:
-// - pixel_ray
-// - compute_row
-// - write_row
-//
-// Why they are not inner functions yet:
-// - the fully-local version wants render_rows to recursively call itself while
-//   also calling sibling local helpers such as compute_row and write_row
-// - that makes the recursive local helper capture sibling function values
-// - current compiler codegen cannot yet lower closure env fields of function
-//   type (TypeFn), so that shape fails during code generation
-//
-// So this sample demonstrates that inner fn works in a nontrivial program, but
-// it stops short of the fully local helper layout until the callable/closure
-// model is fixed in the compiler.
+// Camera groups the settings passed to the local render_rows loop in main.
+// The pixel_ray, compute_row and write_row helpers stay at module scope.
+// See raytracer3.mml for a version with local rendering helpers.
 
 // --- Linear Algebra ---
 
@@ -50,10 +27,10 @@ inline fn dot(u: Vec3, v: Vec3): Float =
 
 inline fn length_squared(v: Vec3): Float = dot v v;;
 
-inline fn length(v: Vec3): Float = sqrt (length_squared v);;
+inline fn vec_length(v: Vec3): Float = sqrt (length_squared v);;
 
 inline fn unit_vector(v: Vec3): Vec3 =
-  vec_scale v (1.0 / (length v));
+  vec_scale v (1.0 / (vec_length v));
 ;
 
 // --- Scene Geometry ---
@@ -176,36 +153,28 @@ fn pixel_ray(camera: Camera, i: Int, j: Int): Ray =
 
 fn compute_row(
   camera: Camera,
-  r_arr: FloatArray,
-  g_arr: FloatArray,
-  b_arr: FloatArray,
+  row: Array Vec3,
   i: Int,
   j: Int
 ): Unit =
   if i < camera.width then
     let r = pixel_ray camera i j;
-    let color = ray_color r;
+    row.![i] = ray_color r;
 
-    unsafe_ar_float_set r_arr i color.x;
-    unsafe_ar_float_set g_arr i color.y;
-    unsafe_ar_float_set b_arr i color.z;
-
-    compute_row camera r_arr g_arr b_arr (i + 1) j;
+    compute_row camera row (i + 1) j;
   ;
 ;
 
 fn write_row(
   buf: Buffer,
-  r_arr: FloatArray,
-  g_arr: FloatArray,
-  b_arr: FloatArray,
+  row: Array Vec3,
   width: Int,
   i: Int
 ): Unit =
   if i < width then
-    let ir = 255.999 * (unsafe_ar_float_get r_arr i);
-    let ig = 255.999 * (unsafe_ar_float_get g_arr i);
-    let ib = 255.999 * (unsafe_ar_float_get b_arr i);
+    let ir = 255.999 * row.![i].x;
+    let ig = 255.999 * row.![i].y;
+    let ib = 255.999 * row.![i].z;
 
     buffer_write_int buf (float_to_int ir);
     buffer_write buf " ";
@@ -213,7 +182,7 @@ fn write_row(
     buffer_write buf " ";
     buffer_writeln_int buf (float_to_int ib);
 
-    write_row buf r_arr g_arr b_arr width (i + 1);
+    write_row buf row width (i + 1);
   ;
 ;
 
@@ -233,9 +202,7 @@ pub fn main(): Unit =
     (0.0 - (viewport_height / 2.0))
     (0.0 - focal_length);
 
-  let r_arr = ar_float_new image_width;
-  let g_arr = ar_float_new image_width;
-  let b_arr = ar_float_new image_width;
+  let row = array_new image_width (Vec3 0.0 0.0 0.0);
   let buf = mkBufferWithFd 1;
 
   let camera = Camera
@@ -251,15 +218,13 @@ pub fn main(): Unit =
   fn render_rows(
     camera: Camera,
     buf: Buffer,
-    r_arr: FloatArray,
-    g_arr: FloatArray,
-    b_arr: FloatArray,
+    row: Array Vec3,
     j: Int
   ): Unit =
     if j >= 0 then
-      compute_row camera r_arr g_arr b_arr 0 j;
-      write_row buf r_arr g_arr b_arr camera.width 0;
-      render_rows camera buf r_arr g_arr b_arr (j - 1);
+      compute_row camera row 0 j;
+      write_row buf row camera.width 0;
+      render_rows camera buf row (j - 1);
     ;
   ;
 
@@ -269,7 +234,7 @@ pub fn main(): Unit =
   buffer_writeln_int buf camera.height;
   buffer_writeln buf "255";
 
-  render_rows camera buf r_arr g_arr b_arr (camera.height - 1);
+  render_rows camera buf row (camera.height - 1);
 
   flush buf;
 ;

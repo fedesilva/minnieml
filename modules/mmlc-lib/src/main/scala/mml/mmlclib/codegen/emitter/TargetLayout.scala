@@ -71,6 +71,7 @@ case class TargetLayout(specification: String):
       case ns: NativeStruct =>
         ns.fields.traverse(f => fromType(f._2, state)).map(aggregate("struct", _))
       case _: NativePointer => scalar("ptr")
+      case _: TypeArray => of(ArrayHeader.llvmType, state)
       case _: TypeFn => of("{ ptr, ptr }", state)
       case TypeUnit(_) => scalar("void")
       case np: NativePrimitive => scalar(np.llvmType)
@@ -83,9 +84,11 @@ case class TargetLayout(specification: String):
       case "i16" => (2, alignment(typ, 2)).some
       case "i32" => (4, alignment(typ, 4)).some
       case "i64" => (8, alignment(typ, 4)).some
-      case "half" => (2, alignment("f16", 2)).some
+      case "i128" => (16, alignment(typ, alignment("i64", 4))).some
+      case "half" | "bfloat" => (2, alignment("f16", 2)).some
       case "float" => (4, alignment("f32", 4)).some
       case "double" => (8, alignment("f64", 8)).some
+      case "fp128" => (16, alignment("f128", 16)).some
       case pointerType if pointerType == "ptr" || pointerType.endsWith("*") =>
         val pointer = entries
           .find(e => e.startsWith("p:") || e.startsWith("p0:"))

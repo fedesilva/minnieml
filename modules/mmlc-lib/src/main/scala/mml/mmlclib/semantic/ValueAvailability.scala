@@ -48,7 +48,7 @@ final case class ValueAvailability private (
   def isAvailable(term: Term): Boolean = term match
 
     case _: InvalidExpression | _: ParseTermError => false
-    case _: NativeImpl | _: DataConstructor => true
+    case _: NativeImpl | _: IntrinsicImpl | _: DataConstructor => true
     case expr: Expr =>
       expr.terms match
         case List(term) => isAvailable(term)
@@ -69,12 +69,7 @@ final case class ValueAvailability private (
       )
       sourceAvailable && valueType.exists(typeAvailable)
 
-    case app: App =>
-      val resultAvailable = app.fn match
-        case scope: Lambda => isAvailable(scope.body)
-        case _ =>
-          app.typeSpec.exists(typeAvailable) && isAvailable(app.fn) && isAvailable(app.arg)
-      resultAvailable && app.calleeAscriptions.forall(typeAvailable)
+    case app: App => applicationAvailable(app, isAvailable(app.fn))
 
     case lambda: Lambda =>
       lambda.params.forall(param => param.typeSpec.orElse(param.typeAsc).exists(typeAvailable)) &&
@@ -84,6 +79,15 @@ final case class ValueAvailability private (
       isAvailable(cond.cond) && isAvailable(cond.ifTrue) && isAvailable(cond.ifFalse)
     case tuple: Tuple => tuple.elements.forall(isAvailable)
     case other => other.typeSpec.exists(typeAvailable)
+
+  /** Extend an availability check one argument at a time. A lambda application represents a local
+    * scope whose body determines the result independently of unused bindings.
+    */
+  private[semantic] def applicationAvailable(app: App, fnAvailable: => Boolean): Boolean =
+    val result = app.fn match
+      case scope: Lambda => isAvailable(scope.body)
+      case _ => app.typeSpec.exists(typeAvailable) && fnAvailable && isAvailable(app.arg)
+    result && app.calleeAscriptions.forall(typeAvailable)
 
   private def typeAvailable(tpe: Type): Boolean =
     !containsInvalidType(tpe) &&
@@ -111,6 +115,7 @@ object ValueAvailability:
           case fn: TypeFn =>
             val visited = seen ++ referencedId
             fn.paramTypes.forall(check(_, visited)) && check(fn.returnType, visited)
+          case array: TypeArray => check(array.element, seen ++ referencedId)
           case tuple: TypeTuple => tuple.elements.forall(check(_, seen ++ referencedId))
           case _ => true
         }

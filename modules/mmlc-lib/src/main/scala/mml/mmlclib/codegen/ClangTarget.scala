@@ -11,16 +11,20 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import scala.sys.process.{Process, ProcessLogger}
 
-/** Target-dependent function attributes shared by all MML definitions. */
+/** Target-dependent function attributes shared by all MML definitions. They copy the attributes
+  * that Clang gives the runtime. LLVM can refuse to inline a runtime function into a caller that
+  * lacks one of its features, and tuning counts as a feature on some targets.
+  */
 case class TargetAttributes(
   cpu:        Option[String],
   features:   Option[String],
   dataLayout: String         = "e-i64:64",
-  triple:     Option[String] = None
+  triple:     Option[String] = None,
+  tuning:     Option[String] = None
 ):
 
   def llvm: String =
-    List("target-cpu" -> cpu, "target-features" -> features)
+    List("target-cpu" -> cpu, "target-features" -> features, "tune-cpu" -> tuning)
       .flatMap { case (name, value) =>
         value.map(v => s""""$name"="$v"""")
       }
@@ -40,8 +44,8 @@ object ClangTarget:
   private val probeDefinition =
     "(?m)^define [^\\n]*@mml_target_probe\\([^\\n]*\\) [^\\n]*#(\\d+) \\{".r
   private val attributeGroup      = "(?m)^attributes #(\\d+) = \\{ ([^\\n]*) \\}$".r
-  private val targetAttributeName = "\"target-(cpu|features)\"".r
-  private val targetAttribute     = "\"(target-cpu|target-features)\"=\"([^\"]*)\"".r
+  private val targetAttributeName = "\"(target-cpu|target-features|tune-cpu)\"".r
+  private val targetAttribute     = "\"(target-cpu|target-features|tune-cpu)\"=\"([^\"]*)\"".r
 
   /** Resolve attributes without executing target code. Cache entries live in the build directory.
     */
@@ -187,6 +191,7 @@ object ClangTarget:
       if attributes.size == entries.size
       cpu      = attributes.get("target-cpu")
       features = attributes.get("target-features")
-      if cpu.forall(_.matches("[A-Za-z0-9_.+\\-]+"))
+      tuning   = attributes.get("tune-cpu")
+      if (cpu ++ tuning).forall(_.matches("[A-Za-z0-9_.+\\-]+"))
       if features.forall(_.matches("[+\\-][A-Za-z0-9_.\\-]+(,[+\\-][A-Za-z0-9_.\\-]+)*"))
-    yield TargetAttributes(cpu, features, layout, triple.some)
+    yield TargetAttributes(cpu, features, layout, triple.some, tuning)

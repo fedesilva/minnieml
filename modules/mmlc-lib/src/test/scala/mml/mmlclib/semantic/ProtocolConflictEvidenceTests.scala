@@ -1,6 +1,7 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.ConcreteTypeKey
 import mml.mmlclib.compiler.CompilerState
 import mml.mmlclib.errors.{DiagnosticRelation, diagnosticSources}
 import mml.mmlclib.test.BaseEffFunSuite
@@ -197,7 +198,7 @@ class ProtocolConflictEvidenceTests extends BaseEffFunSuite:
         (source, state, error) =>
           val group    = error.conflicts.head
           val int      = namedKey("Int", state)
-          val function = ProtocolTypeKey.Function(List(int), int)
+          val function = ConcreteTypeKey.Function(List(int), int)
 
           def position(assignment: String, token: String) =
             source.indexOf(assignment) + assignment.indexOf(token)
@@ -614,7 +615,7 @@ class ProtocolConflictEvidenceTests extends BaseEffFunSuite:
   private def assertMissingReports(
     source:   String,
     state:    CompilerState,
-    expected: List[(Protocol, ProtocolTypeKey, Int, String)]
+    expected: List[(Protocol, ConcreteTypeKey, Int, String)]
   ): Unit =
     val reports = state.visibleErrors.collect {
       case SemanticError.ProtocolErrorFound(e: ProtocolError.MissingInstance, _) =>
@@ -639,12 +640,12 @@ class ProtocolConflictEvidenceTests extends BaseEffFunSuite:
     val expected = names.map(name => Some(source.indexOf(s"selected $name") + "selected ".length))
     assertEquals(group.requirements.toList.map(_.spanOpt.map(_.start.index)), expected)
 
-  private def typeKey(tpe: Type, state: CompilerState): ProtocolTypeKey =
+  private def typeKey(tpe: Type, state: CompilerState): ConcreteTypeKey =
     ProtocolRegistry
       .typeKey(tpe, state.module.resolvables)
       .fold(error => fail(s"Expected concrete type identity, got $error"), identity)
 
-  private def namedKey(name: String, state: CompilerState): ProtocolTypeKey =
+  private def namedKey(name: String, state: CompilerState): ConcreteTypeKey =
     typeKey(typeReference(name, state.module.resolvables), state)
 
   private def protocolNamed(state: CompilerState, name: String): Protocol =

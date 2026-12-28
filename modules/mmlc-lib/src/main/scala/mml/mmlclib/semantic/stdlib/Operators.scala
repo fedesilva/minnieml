@@ -34,27 +34,27 @@ def injectStandardOperators(module: Module): Module =
   val integer = numericInstance(
     "Int",
     numeric,
-    _.integerTemplate,
+    _.integer,
     operator => standardOperatorId(operator.name, operator.parameterNames.size)
   )
   val floatingPoint = List("Float", "Double").map { typeName =>
     numericInstance(
       typeName,
       numeric,
-      _.floatingPointTemplate,
+      _.floatingPoint,
       operator =>
         BindingIds.instanceMember(stdlibInstanceId("Num", typeName), operator.metadata.mangledName)
     )
   }
 
   val free = List(
-    freeBinary("%", 80, "srem %type %operand1, %operand2", "Int"),
-    freeBinary("<<", 55, "shl %type %operand1, %operand2", "Int"),
-    freeBinary(">>", 55, "ashr %type %operand1, %operand2", "Int"),
-    freeUnary("+", "add %type 0, %operand", "Int"),
+    freeBinary("%", 80, runtimeCall("__mml_int_remainder"), "Int"),
+    freeBinary("<<", 55, runtimeCall("__mml_int_shift_left"), "Int"),
+    freeBinary(">>", 55, runtimeCall("__mml_int_shift_right"), "Int"),
+    freeUnary("+", template("add %type 0, %operand"), "Int"),
     booleanOperator("and", 40, shortCircuitOn = false),
     booleanOperator("or", 30, shortCircuitOn  = true),
-    freeUnary("not", "xor %type 1, %operand", "Bool")
+    freeUnary("not", template("xor %type 1, %operand"), "Bool")
   )
 
   ResolvablesIndexer.refresh(
@@ -65,7 +65,7 @@ def injectStandardOperators(module: Module): Module =
 private[semantic] val standardIntNegationId: String = standardOperatorId("-", 1)
 
 private def standardOperatorId(name: String, arity: Int): String =
-  BindingIds.declaration("stdlib", OpMangling.mangleOp(name, arity))
+  DeclarationIds.standardBinding(OpMangling.mangleOp(name, arity))
 
 private case class StandardOperator(
   name:           String,
@@ -85,14 +85,23 @@ private case class StandardOperator(
     )
 
 /** One Num member: its operator syntax, its Num signature's return type (`'T` or `Bool`), and the
-  * native templates for the Int instance and for the Float and Double instances.
+  * native implementations for the Int instance and for the Float and Double instances.
   */
 private case class NumericOperator(
-  operator:              StandardOperator,
-  resultType:            Type,
-  integerTemplate:       String,
-  floatingPointTemplate: String
+  operator:      StandardOperator,
+  resultType:    Type,
+  integer:       NativeImpl,
+  floatingPoint: NativeImpl
 )
+
+private def template(instruction: String): NativeImpl =
+  NativeImpl(SourceOrigin.Synth, nativeTpl = instruction.some)
+
+/** Builds an operator implementation that calls the named C runtime function. That function gives
+  * every operand pair a defined result or panics.
+  */
+private def runtimeCall(symbol: String): NativeImpl =
+  NativeImpl(SourceOrigin.Synth, nativeSymbol = symbol.some)
 
 private def binaryOperator(name: String, precedence: Int): StandardOperator =
   StandardOperator(name, precedence, Associativity.Left, List("a", "b"))
@@ -100,14 +109,20 @@ private def binaryOperator(name: String, precedence: Int): StandardOperator =
 private def unaryOperator(name: String): StandardOperator =
   StandardOperator(name, 95, Associativity.Right, List("a"))
 
+/** Returns the members of Num, each with its Int and its floating-point implementation.
+  *
+  * Every Int result is defined, because LLVM can remove a bounds check that depends on an undefined
+  * one. Addition, subtraction, multiplication and negation wrap, so their templates have no no-wrap
+  * flags. Division checks its operands in the runtime.
+  */
 private def numericOperators(parameter: Type, boolean: Type): List[NumericOperator] =
   val arithmetic = List(
-    ("+", 60, "add nsw %type %operand1, %operand2", "fadd %type %operand1, %operand2"),
-    ("-", 60, "sub %type %operand1, %operand2", "fsub %type %operand1, %operand2"),
-    ("*", 80, "mul nsw %type %operand1, %operand2", "fmul %type %operand1, %operand2"),
-    ("/", 80, "sdiv %type %operand1, %operand2", "fdiv %type %operand1, %operand2")
+    ("+", 60, template("add %type %operand1, %operand2"), "fadd %type %operand1, %operand2"),
+    ("-", 60, template("sub %type %operand1, %operand2"), "fsub %type %operand1, %operand2"),
+    ("*", 80, template("mul %type %operand1, %operand2"), "fmul %type %operand1, %operand2"),
+    ("/", 80, runtimeCall("__mml_int_divide"), "fdiv %type %operand1, %operand2")
   ).map { (name, precedence, integer, floating) =>
-    NumericOperator(binaryOperator(name, precedence), parameter, integer, floating)
+    NumericOperator(binaryOperator(name, precedence), parameter, integer, template(floating))
   }
   val comparisons = List(
     ("==", "icmp eq %type %operand1, %operand2", "fcmp oeq %type %operand1, %operand2"),
@@ -117,29 +132,29 @@ private def numericOperators(parameter: Type, boolean: Type): List[NumericOperat
     ("<=", "icmp sle %type %operand1, %operand2", "fcmp ole %type %operand1, %operand2"),
     (">=", "icmp sge %type %operand1, %operand2", "fcmp oge %type %operand1, %operand2")
   ).map { (name, integer, floating) =>
-    NumericOperator(binaryOperator(name, 50), boolean, integer, floating)
+    NumericOperator(binaryOperator(name, 50), boolean, template(integer), template(floating))
   }
   // Floating-point negation computes `0.0 - x` instead of flipping the sign bit, so negating
   // +0.0 or -0.0 yields +0.0.
   val negation = NumericOperator(
     unaryOperator("-"),
     parameter,
-    "sub %type 0, %operand",
-    "fsub %type 0.0, %operand"
+    template("sub %type 0, %operand"),
+    template("fsub %type 0.0, %operand")
   )
   arithmetic ++ comparisons :+ negation
 
 private def numericInstance(
-  typeName:    String,
-  definitions: List[NumericOperator],
-  template:    NumericOperator => String,
-  bindingId:   StandardOperator => String
+  typeName:       String,
+  definitions:    List[NumericOperator],
+  implementation: NumericOperator => NativeImpl,
+  bindingId:      StandardOperator => String
 ): ProtocolInstance =
   val members = definitions.map { definition =>
     val operator = definition.operator
     ProtocolInstanceMember(
       binding =
-        nativeOperator(operator, template(definition), None, None, bindingId(operator), None),
+        nativeOperator(operator, implementation(definition), None, None, bindingId(operator), None),
       origin = BindingOrigin.Operator
     )
   }
@@ -170,16 +185,21 @@ private def booleanOperator(name: String, precedence: Int, shortCircuitOn: Boole
     id       = standardOperatorId(name, 2).some
   )
 
-private def freeBinary(name: String, precedence: Int, template: String, typeName: String): Bnd =
-  freeOperator(binaryOperator(name, precedence), template, standardType(typeName))
+private def freeBinary(
+  name:           String,
+  precedence:     Int,
+  implementation: NativeImpl,
+  typeName:       String
+): Bnd =
+  freeOperator(binaryOperator(name, precedence), implementation, standardType(typeName))
 
-private def freeUnary(name: String, template: String, typeName: String): Bnd =
-  freeOperator(unaryOperator(name), template, standardType(typeName))
+private def freeUnary(name: String, implementation: NativeImpl, typeName: String): Bnd =
+  freeOperator(unaryOperator(name), implementation, standardType(typeName))
 
-private def freeOperator(operator: StandardOperator, template: String, tpe: Type): Bnd =
+private def freeOperator(operator: StandardOperator, implementation: NativeImpl, tpe: Type): Bnd =
   nativeOperator(
     operator,
-    template,
+    implementation,
     tpe.some,
     tpe.some,
     standardOperatorId(operator.name, operator.parameterNames.size),
@@ -188,15 +208,15 @@ private def freeOperator(operator: StandardOperator, template: String, tpe: Type
 
 /** Missing annotations and metadata are supplied by the protocol signature for instance members. */
 private def nativeOperator(
-  operator:      StandardOperator,
-  template:      String,
-  parameterType: Option[Type],
-  returnType:    Option[Type],
-  id:            String,
-  metadata:      Option[BindingMeta]
+  operator:       StandardOperator,
+  implementation: NativeImpl,
+  parameterType:  Option[Type],
+  returnType:     Option[Type],
+  id:             String,
+  metadata:       Option[BindingMeta]
 ): Bnd =
   val source = SourceOrigin.Synth
-  val body   = Expr(source, List(NativeImpl(source, nativeTpl = template.some)))
+  val body   = Expr(source, List(implementation))
   val lambda = Lambda(
     source   = source,
     params   = operator.parameters(parameterType),

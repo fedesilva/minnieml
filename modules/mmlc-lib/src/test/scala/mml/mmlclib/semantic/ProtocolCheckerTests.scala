@@ -1,7 +1,7 @@
 package mml.mmlclib.semantic
 
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.TypeQueries
+import mml.mmlclib.ast.queries.{ConcreteTypeKey, TypeQueries}
 import mml.mmlclib.compiler.{CompilerConfig, CompilerState}
 import mml.mmlclib.errors.DiagnosticRelation
 import mml.mmlclib.lsp.{AstLookup, DiagnosticSeverity, Diagnostics, Range, SemanticTokens}
@@ -952,7 +952,7 @@ class ProtocolCheckerTests extends BaseEffFunSuite:
       assertEquals(binding.meta.map(_.arity), Some(CallableArity.Nullary))
       assertEquals(
         callable.paramTypes.toList.map(ProtocolRegistry.typeKey(_, index)),
-        List(Right(ProtocolTypeKey.Unit))
+        List(Right(ConcreteTypeKey.Unit))
       )
       assertEquals(
         ProtocolRegistry.typeKey(callable.returnType, index),

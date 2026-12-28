@@ -12,15 +12,17 @@ import scala.jdk.CollectionConverters.*
 
 class ClangTargetTests extends BaseEffFunSuite:
 
+  private val tuning = """"tune-cpu"="generic""""
+
   private val probeIr =
-    """target datalayout = "e-i64:64"
-      |target triple = "x86_64-unknown-linux-gnu"
-      |define i32 @mml_target_probe(i32 %x) #7 {
-      |  ret i32 %x
-      |}
-      |attributes #0 = { "target-cpu"="wrong" }
-      |attributes #7 = { nounwind "target-cpu"="x86-64" "target-features"="+sse2,-avx" }
-      |""".stripMargin
+    s"""target datalayout = "e-i64:64"
+       |target triple = "x86_64-unknown-linux-gnu"
+       |define i32 @mml_target_probe(i32 %x) #7 {
+       |  ret i32 %x
+       |}
+       |attributes #0 = { "target-cpu"="wrong" }
+       |attributes #7 = { nounwind "target-cpu"="x86-64" "target-features"="+sse2,-avx" $tuning }
+       |""".stripMargin
 
   private def withProbe[A](use: Path => IO[A]): IO[A] =
     IO.blocking {
@@ -56,7 +58,8 @@ class ClangTargetTests extends BaseEffFunSuite:
       TargetAttributes(
         "x86-64".some,
         "+sse2,-avx".some,
-        triple = "x86_64-unknown-linux-gnu".some
+        triple = "x86_64-unknown-linux-gnu".some,
+        tuning = "generic".some
       ).some
     )
     List(

@@ -145,6 +145,53 @@ class DestructionTests extends BaseEffFunSuite:
     }
   }
 
+  private def arrayCleanup(declaration: String): String = s"""
+    type Item = @metal:repr[mem=heap, free=drop_item] { tag: Int };
+    $declaration
+    fn sample(): Unit =
+      let xs = [Item 1];
+      xs.[0] = Item 2;
+      xs.![0] = Item 3;
+    ;
+  """
+
+  test("array cleanup accepts aliases of both the operand and Unit") {
+    semNotFailed(arrayCleanup("""
+      type Thing = Item;
+      type Result = Unit;
+      fn drop_item(x: Thing): Result = ();;
+    """)).void
+  }
+
+  for (input, result) <- List("Int" -> "Unit", "Other" -> "Unit", "Item" -> "Int") do
+    test(s"array cleanup rejects an incompatible destructor of type $input -> $result") {
+      val declaration = s"""
+        type Other = @metal:repr { tag: Int };
+        fn drop_item(x: $input): $result = @metal:ffi;;
+      """
+      semVisibleState(arrayCleanup(declaration)).map { state =>
+        val errors = state.errors.collect {
+          case SemanticError.InvalidExpression(_, reason: DestructionError, _) => reason
+        }
+        val id = DeclarationIds.declaration("Test", "drop_item")
+        assertEquals(errors, List(DestructionError.IncompatibleSignature(id)))
+      }
+    }
+
+  test("array cleanup requires a registered destructor for a heap element") {
+    semVisibleState(arrayCleanup("")).map { state =>
+      val names = state.errors.collect {
+        case SemanticError.InvalidExpression(
+              _,
+              DestructionError.MissingElementDestructor(ref: TypeRef),
+              _
+            ) =>
+          ref.resolvedId
+      }
+      assertEquals(names, List(Some(DeclarationIds.declaration("Test", "Item", "typedef"))))
+    }
+  }
+
   private def nativeCaptures(freeAnnotation: String, declaration: String): String = s"""
     type Handle = @metal:repr[t=*i8, mem=heap$freeAnnotation];
     fn read_handle(h: Handle): Int = @metal:tpl["ptrtoint ptr %operand to i64"];;

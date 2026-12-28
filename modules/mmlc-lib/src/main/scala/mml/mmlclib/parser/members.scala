@@ -27,9 +27,7 @@ private[parser] def membersP(info: SourceInfo)(using P[Any]): P[Member] =
       unaryOpP(info) |
       letBindingP(info) |
       fnDefP(info) |
-      structDefP(info) |
-      typeAliasP(info) |
-      nativeTypeDefP(info) |
+      typeDeclarationP(info) |
       failedMemberP(info)
   )
 

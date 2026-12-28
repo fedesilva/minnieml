@@ -53,7 +53,10 @@ class ProtocolConstraintTests extends BaseEffFunSuite:
       ProtocolSelection.constrainedCandidates(evidence, List(requirement), registry, index)
 
     assertEquals(selected.map(_.signature.id), List(signature.id))
-    assertEquals(selected.map(_.protocolType.resolvedId), List(variable.resolvedId))
+    assertEquals(
+      selected.map(_.protocolType).collect { case v: TypeVariable => v.resolvedId },
+      List(variable.resolvedId)
+    )
     assertEquals(
       selected.map(_.callableType),
       List(TypeFn(source, NonEmptyList.one(variable), variable))

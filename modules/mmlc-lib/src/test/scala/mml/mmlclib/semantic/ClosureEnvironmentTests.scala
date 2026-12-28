@@ -2,7 +2,7 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.DestructionTargets
+import mml.mmlclib.ast.queries.{DeclarationQueries, DestructionTargets}
 import mml.mmlclib.codegen.emitter.{CallableTargetAnalysis, ClosureEnvironmentLayout}
 import mml.mmlclib.compiler.{CompilerConfig, CompilerState}
 import mml.mmlclib.parser.SourceInfo
@@ -55,9 +55,10 @@ class ClosureEnvironmentTests extends BaseEffFunSuite:
     }.toMap
 
   private def rewrite(module: Module): CompilerState =
+    val concrete = DeclarationQueries.executableModule(module)
     ClosureDestructorBodyGenerator.rewriteModule(
       CompilerState.empty(
-        ResolvablesIndexer.refresh(module),
+        ResolvablesIndexer.refresh(concrete),
         SourceInfo(source),
         CompilerConfig.default
       )

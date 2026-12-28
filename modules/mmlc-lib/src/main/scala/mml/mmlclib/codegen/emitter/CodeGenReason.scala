@@ -29,6 +29,7 @@ enum CodeGenReason derives CanEqual:
   case MissingRuntimeCapture
   case MissingEnvironmentDestructor
   case MissingCaptureCloneTarget
+  case MissingElementCloneTarget
   case CaptureWitnessOutOfScope
   case MissingSelectionQualifier(ref: Ref)
   case UnknownSelectionField(ref: Ref)

@@ -20,6 +20,7 @@ object TypeCompatibility:
             sameChildren(a, b, index)
           case (Some(a: TypeTuple), Some(b: TypeTuple)) if a.elements.size == b.elements.size =>
             sameChildren(a, b, index)
+          case (Some(a: TypeArray), Some(b: TypeArray)) => sameChildren(a, b, index)
           case (Some(a: TypeApplication), Some(b: TypeApplication)) if a.args.size == b.args.size =>
             sameChildren(a, b, index)
           case (Some(a: TypeVariable), Some(b: TypeVariable)) =>

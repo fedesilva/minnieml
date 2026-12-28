@@ -2,6 +2,7 @@ package mml.mmlclib.semantic
 
 import cats.data.NonEmptyList
 import mml.mmlclib.ast.*
+import mml.mmlclib.ast.queries.TypeQueries
 import mml.mmlclib.test.BaseEffFunSuite
 import mml.mmlclib.test.ast.*
 
@@ -275,6 +276,28 @@ class TypeCheckerTests extends BaseEffFunSuite:
       lambda.params.head.typeSpec match
         case Some(TypeRef(_, "Int", _, _)) => ()
         case other => fail(s"Expected y: Int, got $other")
+    }
+  }
+
+  for body <- List("length Int xs", "let ys = xs; length Int ys", "array_get Int xs 0") do
+    test(s"a complete generic prefix determines the lambda argument in $body") {
+      semNotFailed(s"let f = { xs -> $body };").map { module =>
+        val lambda = onlyUserLambda(module).getOrElse(fail("Expected one lambda literal"))
+        val index  = module.resolvables
+        val input = lambda.params.head.typeSpec
+          .flatMap(TypeQueries.asArray(_, index))
+          .getOrElse(fail("Expected an inferred array parameter"))
+        assert(TypeCompatibility.same(input.element, typeReference("Int", index), index))
+      }
+    }
+
+  test("a generic input with no element evidence cannot determine the lambda parameter") {
+    semVisibleState("let f = { xs -> length xs };").map { state =>
+      val unknown = state.errors.collect {
+        case SemanticError.TypeCheckingError(TypeError.UninferrableLambdaParam(param, _)) =>
+          param.name
+      }
+      assertEquals(unknown, List("xs"))
     }
   }
 

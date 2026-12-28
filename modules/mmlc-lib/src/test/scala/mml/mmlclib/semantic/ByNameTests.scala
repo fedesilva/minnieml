@@ -68,7 +68,7 @@ class ByNameTests extends BaseEffFunSuite:
 
   test("and evaluates the left directly and wraps a compound right exactly once"):
     elaborated("fn both(x: Bool, => y: Bool) = (x and y) and (not y);;").map: module =>
-      val andId = BindingIds.declaration("stdlib", OpMangling.mangleOp("and", 2))
+      val andId = DeclarationIds.standardBinding(OpMangling.mangleOp("and", 2))
       val apps  = ApplicationQueries.applications(binding(module, "both").value)
       val args = apps
         .map(ApplicationQueries.application)

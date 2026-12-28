@@ -2,14 +2,24 @@ package mml.mmlclib.semantic
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.{ApplicationQueries, TypeQueries}
+import mml.mmlclib.ast.queries.{
+  ApplicationQueries,
+  ConcreteTypeKey,
+  IntrinsicBody,
+  NativeTypeQueries,
+  TypeMemoryQueries,
+  TypeQueries
+}
 
 /** Resolved value flow preserves callable ownership through bindings, returns, and arguments. */
 final case class CallableValues private (
-  bindings:                    Map[String, List[Expr]],
-  private val lexicalBindings: Map[String, List[Expr]],
-  index:                       ResolvablesIndex,
-  recovery:                    ValueAvailability
+  bindings:                       Map[String, List[Expr]],
+  private val lexicalBindings:    Map[String, List[Expr]],
+  index:                          ResolvablesIndex,
+  recovery:                       ValueAvailability,
+  private val slotSources:        Map[ConcreteTypeKey, List[CallableValues.SlotSource]] = Map.empty,
+  private val externalParameters: Set[String]                                           = Set.empty,
+  private val nativeInputs:       Set[ConcreteTypeKey]                                  = Set.empty
 ):
 
   /** Supplied arguments retain the substitutions and cycle guard from their call site. */
@@ -71,6 +81,54 @@ final case class CallableValues private (
 
   private val unknownOrigins = OriginResult(Nil, unknown = true)
 
+  /** The projections still to apply to a value, consumed from the head when a constructor is
+    * reached. Reading an element sets fromSlot. The contract of a value from a slot cannot rely on
+    * observed calls alone when a parameter in externalParameters supplies it.
+    */
+  private case class Access(steps: List[Projection] = Nil, fromSlot: Boolean = false):
+    def field(id: String): Access = copy(steps = Projection.Field(id) :: steps)
+    def element:           Access = Access(Projection.Element :: steps, fromSlot = true)
+    def tail:              Access = copy(steps = steps.drop(1))
+    def root:              Access = copy(steps = Nil)
+
+    /** A reference names the result only when no projection remains to apply to its value. `p.f`
+      * names it, while its qualifier `p` names the enclosing struct.
+      */
+    def retain(ref: Ref, result: OriginResult): OriginResult =
+      if steps.isEmpty then result.copy(references = ref :: result.references) else result
+
+  /** Identifies a selected struct field by declaration ID. A field of a native struct has none, so
+    * its name stands in.
+    */
+  private def fieldId(ref: Ref): String = ref.resolvedId.getOrElse(ref.name)
+
+  /** The field IDs of a struct in declaration order, as `fieldId` gives them. */
+  private def fieldIds(struct: Type): List[Option[String]] =
+    TypeQueries.declaration(struct, index) match
+      case Some(declared: TypeStruct) => declared.fields.toList.map(_.id)
+
+      case _ =>
+        NativeTypeQueries.resolveNativeType(struct, index).toList.flatMap {
+          case native: NativeStruct => native.fields.map((name, _) => name.some)
+          case _ => Nil
+        }
+
+  /** The argument that initializes a selected struct field. */
+  private def constructorField(
+    lambda:   Lambda,
+    access:   Access,
+    supplied: List[LexicalValue]
+  ): Option[LexicalValue] =
+    for
+      selected <- access.steps.headOption.collect { case Projection.Field(id) => id }
+      marker <- lambda.body.terms.collectFirst { case dc: DataConstructor => dc }
+      struct <- marker.typeSpec
+      argument <- supplied.lift(fieldIds(struct).indexOf(selected.some))
+    yield argument
+
+  /** Resolve callable targets and aliases through the selected fields and array elements. Exact
+    * calls substitute lexical arguments. Observed calls join all incoming values.
+    */
   private def resolveOrigins(
     term:                  Term,
     bindingValues:         Map[String, List[Expr]],
@@ -78,9 +136,49 @@ final case class CallableValues private (
     closeForwardingCycles: Boolean = false
   ): OriginResult =
 
+    /** Origins of the values that one writer stores, one result per observed argument. The access
+      * holds the projections after the element step. For array_init the argument is a callback:
+      * resolve it unprojected, then apply the access to its result.
+      */
+    def storedOrigins(
+      source:      CallableValues.SlotSource,
+      access:      Access,
+      seen:        Set[String],
+      environment: Map[String, LexicalValue]
+    ): List[OriginResult] =
+      // A write through an alias can occur outside this lexical call, so the arguments come from
+      // the whole module.
+      bindings.getOrElse(source.parameterId, Nil).map { actual =>
+        if seen.contains(source.parameterId) then unknownOrigins
+        else
+          val next = seen + source.parameterId
+          if source.initializer then
+            resolve(actual, access.root, next, environment, Set.empty).flatMap { callback =>
+              resolve(callback.lambda.body, access, next, callback.environment, Set.empty)
+            }
+          else resolve(actual, access, next, environment, Set.empty)
+      }
+
+    /** Join the values that can occupy a slot of this element type. A native function can store a
+      * callable whose contract is absent from the module, so no writer establishes the contract.
+      */
+    def elementOrigins(
+      element:     ConcreteTypeKey,
+      access:      Access,
+      seen:        Set[String],
+      environment: Map[String, LexicalValue]
+    ): OriginResult =
+      if nativeInputs(element) then unknownOrigins
+      else
+        slotSources
+          .getOrElse(element, Nil)
+          .flatMap(storedOrigins(_, access, seen, environment))
+          .reduceOption(_ ++ _)
+          .getOrElse(unknownOrigins)
+
     def resolve(
       value:       Term,
-      fields:      List[String],
+      access:      Access,
       seen:        Set[String],
       environment: Map[String, LexicalValue],
       forwarding:  Set[String]
@@ -89,46 +187,46 @@ final case class CallableValues private (
 
         case _ if !recovery.isAvailable(value) => unknownOrigins
 
-        case lambda: Lambda if fields.isEmpty =>
+        case lambda: Lambda if access.steps.isEmpty =>
           OriginResult(List(Origin(lambda, environment = environment)), unknown = false)
 
         case expr: Expr =>
           expr.terms.lastOption.fold(unknownOrigins)(
-            resolve(_, fields, seen, environment, forwarding)
+            resolve(_, access, seen, environment, forwarding)
           )
 
-        case group:   TermGroup => resolve(group.inner, fields, seen, environment, forwarding)
+        case group:   TermGroup => resolve(group.inner, access, seen, environment, forwarding)
         case yielded: YieldOwnership =>
-          resolve(yielded.value, fields, seen, environment, forwarding)
-        case binding: BindOwnership => resolve(binding.body, fields, seen, environment, forwarding)
+          resolve(yielded.value, access, seen, environment, forwarding)
+        case binding: BindOwnership => resolve(binding.body, access, seen, environment, forwarding)
 
         case cond: Cond =>
-          resolve(cond.ifTrue, fields, seen, environment, forwarding) ++
-            resolve(cond.ifFalse, fields, seen, environment, forwarding)
+          resolve(cond.ifTrue, access, seen, environment, forwarding) ++
+            resolve(cond.ifFalse, access, seen, environment, forwarding)
 
         case ref: Ref if ref.qualifier.isDefined =>
-          val result = (ref.resolvedId, ref.qualifier)
-            .mapN((fieldId, qualifier) =>
-              resolve(qualifier, fieldId :: fields, seen, environment, Set.empty)
-            )
-            .getOrElse(unknownOrigins)
-          if fields.isEmpty then result.copy(references = ref :: result.references) else result
+          val result = ref.qualifier.fold(unknownOrigins)(
+            resolve(_, access.field(fieldId(ref)), seen, environment, Set.empty)
+          )
+          access.retain(ref, result)
 
         case ref: Ref =>
           val result = ref.resolvedId.fold(unknownOrigins) { id =>
             if seen.contains(id) then
-              if closeForwardingCycles && fields.isEmpty && forwarding.contains(id) then
+              if closeForwardingCycles && access.steps.isEmpty && forwarding.contains(id) then
                 OriginResult(Nil, unknown = false, backEdges = Set(id))
               else unknownOrigins
             else
               val nextForwarding =
-                if closeForwardingCycles && fields.isEmpty then forwarding + id
+                if closeForwardingCycles && access.steps.isEmpty then forwarding + id
                 else Set.empty[String]
               val origins = environment.get(id) match
 
                 case Some(source) =>
                   val callerSeen = if exactCalls then source.seen else seen + id
-                  resolve(source.value, fields, callerSeen, source.environment, Set.empty)
+                  resolve(source.value, access, callerSeen, source.environment, Set.empty)
+
+                case None if access.fromSlot && externalParameters(id) => unknownOrigins
 
                 case None =>
                   val sources = bindingValues.getOrElse(
@@ -136,13 +234,13 @@ final case class CallableValues private (
                     index.lookup(id).collect { case bnd: Bnd => bnd.value }.toList
                   )
                   sources
-                    .map(resolve(_, fields, seen + id, environment, nextForwarding))
+                    .map(resolve(_, access, seen + id, environment, nextForwarding))
                     .reduceOption(_ ++ _)
                     .getOrElse(unknownOrigins)
 
               origins.closeForwarding(id)
           }
-          if fields.isEmpty then result.copy(references = ref :: result.references) else result
+          access.retain(ref, result)
 
         case app: App =>
           // Calls and field projections start a new forwarding path: their results may differ.
@@ -151,67 +249,78 @@ final case class CallableValues private (
               case ref: Ref => ref.resolvedId
               case _ => none
 
-            resolve(stage.callee, Nil, seen, environment, Set.empty).flatMap { origin =>
+            resolve(stage.callee, access.root, seen, environment, Set.empty).flatMap { origin =>
               val callerSeen = if exactCalls then seen else Set.empty[String]
               val supplied =
                 origin.supplied ++ stage.arguments.map(LexicalValue(_, environment, callerSeen))
               if !stage.complete then
-                if fields.isEmpty &&
+                if access.steps.isEmpty &&
                   stage.signature.exists(_.paramTypes.size > stage.arguments.size) &&
                   stage.arguments.forall(recovery.isAvailable)
                 then OriginResult(List(origin.copy(supplied = supplied)), unknown = false)
                 else unknownOrigins
               else
-                val constructorField = for
-                  fieldId <- fields.headOption
-                  marker <- origin.lambda.body.terms.collectFirst { case dc: DataConstructor => dc }
-                  struct <- marker.typeSpec
-                    .flatMap(TypeQueries.declaration(_, index))
-                    .collect { case struct: TypeStruct => struct }
-                  position <- struct.fields.zipWithIndex.collectFirst {
-                    case (field, position) if field.id.contains(fieldId) => position
+                def argument(value: LexicalValue, rest: Access): OriginResult =
+                  val prior = if exactCalls then value.seen else seen
+                  resolve(value.value, rest, prior, value.environment, Set.empty)
+
+                val operation = IntrinsicBody.operation(origin.lambda)
+                if operation.exists(_.readsElement) then
+                  // Establish the receiver's origin first. An unrelated writer cannot establish
+                  // the contents of a parameter or a native result.
+                  supplied.headOption.fold(unknownOrigins)(argument(_, access.element))
+                // A write through an alias can replace the constructor's own elements. They are
+                // included because a literal and array_init are writers too.
+                else if access.steps.headOption.contains(Projection.Element) &&
+                  operation.exists {
+                    case ArrayOp.Literal | ArrayOp.Init | ArrayOp.Empty => true
+                    case _ => false
                   }
-                  argument <- supplied.lift(position)
-                yield argument
+                then
+                  val key = stage.resultType
+                    .flatMap(TypeQueries.asArray(_, index))
+                    .flatMap(array => ConcreteTypeKey.from(array.element, index).toOption)
+                  key.fold(unknownOrigins)(elementOrigins(_, access.tail, seen, environment))
+                else
+                  constructorField(origin.lambda, access, supplied) match
+                    case Some(value) => argument(value, access.tail)
 
-                constructorField match
-                  case Some(argument) =>
-                    val argumentSeen = if exactCalls then argument.seen else seen
-                    resolve(
-                      argument.value,
-                      fields.drop(1),
-                      argumentSeen,
-                      argument.environment,
-                      Set.empty
-                    )
+                    case None =>
+                      val bodyEnvironment =
+                        if exactCalls then
+                          origin.environment ++ origin.lambda.params.zip(supplied).flatMap {
+                            (parameter, value) => parameter.id.map(_ -> value)
+                          }
+                        else Map.empty[String, LexicalValue]
 
-                  case None =>
-                    val bodyEnvironment =
-                      if exactCalls then
-                        origin.environment ++ origin.lambda.params.zip(supplied).flatMap {
-                          (parameter, argument) => parameter.id.map(_ -> argument)
-                        }
-                      else Map.empty[String, LexicalValue]
-
-                    resolve(
-                      origin.lambda.body,
-                      fields,
-                      seen ++ calleeId,
-                      bodyEnvironment,
-                      Set.empty
-                    )
+                      resolve(
+                        origin.lambda.body,
+                        access,
+                        seen ++ calleeId,
+                        bodyEnvironment,
+                        Set.empty
+                      )
             }
           }
 
         case _ => unknownOrigins
 
-    resolve(term, Nil, Set.empty, Map.empty, Set.empty)
+    resolve(term, Access(), Set.empty, Map.empty, Set.empty)
 
   private def origins(term: Term): List[Origin] =
     resolveOrigins(term, bindings, exactCalls = false).known.distinct
 
+  /** True when `lambdas` returns every function that the term can be. */
+  def hasOnlyKnownLambdas(term: Term): Boolean =
+    val result = resolveOrigins(term, bindings, exactCalls = false)
+    !result.unknown && result.known.nonEmpty && result.known.forall(_.supplied.isEmpty)
+
+  /** Possible lambda values of a term. A scalar cannot hold a function. Following every caller of a
+    * scalar parameter would revisit both branches at each level of a branching call chain.
+    */
   def lambdas(term: Term): List[Lambda] =
-    origins(term).collect { case Origin(lambda, Nil, _) => lambda }
+    if TypeQueries.valueType(term, index).exists(TypeMemoryQueries.copiesByValue(_, index)) then Nil
+    else origins(term).collect { case Origin(lambda, Nil, _) => lambda }
 
   /** A proof requires every lexical alternative; observed call arguments cannot close a formal. */
   def provenLambdas(term: Term): Option[List[Lambda]] =
@@ -336,12 +445,67 @@ final case class CallableValues private (
     else Nil
 
 object CallableValues:
+
+  /** Identifies the parameter that supplies a slot's value. A literal or setter supplies the
+    * element directly. For array_init, the parameter is a callback whose result fills the slot.
+    */
+  private case class SlotSource(parameterId: String, initializer: Boolean)
+
+  /** The parameters through which an array operation fills slots, each with its element type. Only
+    * element types that contain a function matter for callable flow. References stored in other
+    * arrays therefore have no known origin.
+    */
+  private def sources(binding: Bnd, index: ResolvablesIndex): List[(ConcreteTypeKey, SlotSource)] =
+    val group = for
+      lambda <- ApplicationQueries.lambdaInitializer(binding.value)
+      op <- IntrinsicBody.operation(lambda)
+      signature <- lambda.typeSpec.flatMap(TypeQueries.canonical(_, index)).collect {
+        case f: TypeFn => f
+      }
+      tpe = if op.writesElement then signature.paramTypes.head else signature.returnType
+      array <- TypeQueries.asArray(tpe, index)
+      if TypeMemoryQueries.containsFunction(array.element, index)
+      key <- ConcreteTypeKey.from(array.element, index).toOption
+    yield
+      val slots = op match
+        case ArrayOp.Literal => lambda.params
+        case ArrayOp.Set | ArrayOp.UnsafeSet | ArrayOp.Init => lambda.params.takeRight(1)
+        // The slots of a cloned array have no known origin, so their functions cannot be called.
+        case ArrayOp.Clone => Nil
+        case ArrayOp.Get | ArrayOp.UnsafeGet | ArrayOp.Length | ArrayOp.Empty | ArrayOp.Destroy =>
+          Nil
+      slots.flatMap(_.id).map(id => key -> SlotSource(id, op == ArrayOp.Init))
+    group.toList.flatten
+
+  /** Element types of the callable arrays that a native function receives, including arrays in the
+    * fields of a struct argument.
+    */
+  private def nativeInputElements(binding: Bnd, index: ResolvablesIndex): List[ConcreteTypeKey] =
+    for
+      lambda <- ApplicationQueries.lambdaInitializer(binding.value).toList
+      if lambda.body.terms.exists(_.isInstanceOf[NativeImpl])
+      signature <- ApplicationQueries.signature(lambda, index).toList
+      input <- signature.paramTypes.toList
+      element <- TypeQueries.arrayElements(input, index)
+      if TypeMemoryQueries.containsFunction(element, index)
+      key <- ConcreteTypeKey.from(element, index).toOption
+    yield key
+
   val empty: CallableValues =
     CallableValues(Map.empty, Map.empty, ResolvablesIndex(), ValueAvailability.empty)
 
   def fromModule(module: Module): CallableValues =
     val recovery = ValueAvailability.fromModule(module)
     val members  = module.members.collect { case binding: Bnd => binding }
+    // Aliases can write the same slot. Grouping by element type also includes writers to
+    // unrelated arrays, so conflicting callable contracts can rule out a valid call.
+    val slotSources  = members.flatMap(sources(_, module.resolvables)).groupMap(_._1)(_._2)
+    val nativeInputs = members.flatMap(nativeInputElements(_, module.resolvables)).toSet
+    val externalParameters = members
+      .filter(binding => binding.visibility == Visibility.Public && binding.source.isFromSource)
+      .flatMap(binding => ApplicationQueries.lambdaInitializer(binding.value))
+      .flatMap(_.params.flatMap(_.id))
+      .toSet
     val applications = members.flatMap { binding =>
       ApplicationQueries.applications(binding.value)
     }
@@ -365,7 +529,16 @@ object CallableValues:
 
     @scala.annotation.tailrec
     def propagate(current: Map[String, List[Expr]]): CallableValues =
-      val flow = CallableValues(current, values, module.resolvables, recovery)
+      val flow =
+        CallableValues(
+          current,
+          values,
+          module.resolvables,
+          recovery,
+          slotSources,
+          externalParameters,
+          nativeInputs
+        )
       val incoming = applications.flatMap { app =>
         flow.stages(app).flatMap { stage =>
           flow.origins(stage.callee).flatMap { origin =>

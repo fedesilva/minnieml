@@ -5,7 +5,7 @@ struct Ops { call: Int -> Int };
 struct TextOps { call: Int -> String };
 struct BinaryOps { call: Int -> Int -> Int };
 
-fn length(text: String): Int = text.length;;
+fn text_length(text: String): Int = text.length;;
 fn make_box(value: Int): Box = Box value (to_str value);;
 fn make_outer(value: Int): Outer = Outer (make_box value);;
 fn take(~text: String, extra: Int): Int = text.length + extra;;
@@ -42,12 +42,12 @@ fn returned_alias(value: Int): String =
 
 fn projection_cases(): Bool =
   let primitive = (make_box 123).value;
-  let direct = length (make_box 123).text;
+  let direct = text_length (make_box 123).text;
   let text = (make_box 4567).text;
-  let aliases = length text + length text;
-  let nested = length (make_outer 12345).inner.text;
+  let aliases = text_length text + text_length text;
+  let nested = text_length (make_outer 12345).inner.text;
   let inner = (make_outer 456).inner;
-  let nested_alias = length inner.text;
+  let nested_alias = text_length inner.text;
   primitive == 123 and direct == 3 and aliases == 8
     and nested == 5 and nested_alias == 3;
 ;
@@ -95,7 +95,7 @@ fn result_cases(): Bool =
 
 fn mixed_text(box: Box, flag: Bool): Int =
   let text = (if flag then make_box 123; else box;).text;
-  length text + length box.text;
+  text_length text + text_length box.text;
 ;
 
 fn mixed_call(box: Ops, flag: Bool): Int =
@@ -105,7 +105,7 @@ fn mixed_call(box: Ops, flag: Bool): Int =
 fn conditional_cases(enabled: Bool, flag: Bool): Bool =
   if enabled then
     let text = (if flag then make_box 123; else make_box 4567;).text;
-    let selected_text = length text;
+    let selected_text = text_length text;
     let callable = (if flag then make_ops 123; else make_ops 4567;).call;
     let selected_call = callable 2;
     let selected_once = (if flag then make_once 123; else make_once 4567;).call 2;
@@ -125,14 +125,13 @@ fn conditional_cases(enabled: Bool, flag: Bool): Bool =
   ;
 ;
 
-fn mark(trace: IntArray, digit: Int, value: Int): Int =
-  ar_int_set trace 0 (ar_int_get trace 0 * 10 + digit);
+fn mark(trace: Array Int, digit: Int, value: Int): Int =
+  trace.[0] = (trace.[0] * 10 + digit);
   value;
 ;
 
 fn nested_alias_cases(outer_flag: Bool, inner_flag: Bool): Bool =
-  let trace = ar_int_new 1;
-  ar_int_fill trace 0;
+  let trace = [0];
   let inner = (make_outer 123).inner;
   let text = if mark trace 1 0 == 0 and outer_flag then
     (if mark trace 2 0 == 0 and inner_flag then
@@ -152,21 +151,21 @@ fn nested_alias_cases(outer_flag: Bool, inner_flag: Bool): Bool =
   let actual = str_to_int text;
   let expected = if outer_flag and not inner_flag then 4567; else 123;;
   let expected_trace = if outer_flag then (if inner_flag then 123; else 124;); else 15;;
-  actual == expected and ar_int_get trace 0 == expected_trace
+  actual == expected and trace.[0] == expected_trace
     and str_to_int inner.text == 123;
 ;
 
-fn choose(trace: IntArray, flag: Bool): Bool =
+fn choose(trace: Array Int, flag: Bool): Bool =
   let ignored = mark trace 2 0;
   flag;
 ;
 
-fn marked_ops(trace: IntArray, digit: Int, value: Int): Ops =
+fn marked_ops(trace: Array Int, digit: Int, value: Int): Ops =
   let ignored = mark trace digit 0;
   make_ops value;
 ;
 
-fn ordered_call(enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn ordered_call(enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     (if choose trace flag then
       marked_ops trace 3 123;
@@ -177,7 +176,7 @@ fn ordered_call(enabled: Bool, flag: Bool, trace: IntArray): Int =
   ;
 ;
 
-fn ordered_mixed(box: Ops, enabled: Bool, flag: Bool, trace: IntArray): Int =
+fn ordered_mixed(box: Ops, enabled: Bool, flag: Bool, trace: Array Int): Int =
   if enabled then
     (if choose trace flag then marked_ops trace 3 123; else box;).call (mark trace 1 5);
   else 3;
@@ -185,14 +184,13 @@ fn ordered_mixed(box: Ops, enabled: Bool, flag: Bool, trace: IntArray): Int =
 ;
 
 fn order_cases(enabled: Bool, flag: Bool): Bool =
-  let trace = ar_int_new 1;
-  ar_int_fill trace 0;
+  let trace = [0];
   let selected = ordered_call enabled flag trace;
-  let selected_trace = ar_int_get trace 0;
-  ar_int_fill trace 0;
+  let selected_trace = trace.[0];
+  trace.[0] = 0;
   let box = make_ops 4567;
   let mixed = ordered_mixed box enabled flag trace;
-  let mixed_trace = ar_int_get trace 0;
+  let mixed_trace = trace.[0];
   let after_borrow = box.call 1;
   let expected = if enabled then (if flag then 8; else 9;); else 3;;
   let expected_trace = if enabled then (if flag then 123; else 124;); else 0;;
@@ -201,8 +199,8 @@ fn order_cases(enabled: Bool, flag: Bool): Bool =
     and mixed == expected and mixed_trace == expected_mixed_trace and after_borrow == 5;
 ;
 
-pub fn main(args: StringArray): Int =
-  let count = ar_str_len args;
+pub fn main(args: Array String): Int =
+  let count = length args;
   let enabled = count < 2;
   let flag = count == 0;
   if projection_cases () and scoped_owner_cases () and callable_cases () and result_cases ()

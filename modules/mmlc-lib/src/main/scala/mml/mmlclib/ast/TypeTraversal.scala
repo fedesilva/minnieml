@@ -14,6 +14,7 @@ object TypeTraversal:
     */
   def children(tpe: Type): List[Type] = tpe match
     case function:     TypeFn => function.paramTypes.toList :+ function.returnType
+    case array:        TypeArray => List(array.element)
     case application:  TypeApplication => application.base :: application.args
     case tuple:        TypeTuple => tuple.elements
     case group:        TypeGroup => group.types
@@ -47,6 +48,8 @@ object TypeTraversal:
   def traverseChildren[F[_]: Applicative](tpe: Type)(f: Type => F[Type]): F[Type] = tpe match
 
     case function: TypeFn => traverseFunction(function)(f).widen[Type]
+
+    case array: TypeArray => f(array.element).map(element => array.copy(element = element))
 
     case application: TypeApplication =>
       (f(application.base), application.args.traverse(f)).mapN { (base, args) =>

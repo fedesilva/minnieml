@@ -447,6 +447,36 @@ private def buildAliasTags(
       if sortedNoalias.isEmpty then none else s"!{${sortedNoalias.mkString(", ")}}".some
     (stateWithScopes, aliasScopeTag.some, noaliasTagOpt)
 
+/** Registers holding a closure's entry and environment. Extract them once even when a loop calls
+  * the closure many times.
+  */
+private[emitter] final case class ClosureTarget(entry: Int, environment: Int):
+
+  /** Pass the environment after the evaluated arguments. Returns the result register, which a void
+    * call does not have.
+    */
+  def emitCall(
+    returnType: String,
+    arguments:  List[(String, String)],
+    state:      CodeGenState
+  ): (Option[Int], CodeGenState) =
+    val operands = arguments :+ ("ptr" -> s"%$environment")
+    val result   = Option.when(returnType != "void")(state.nextRegister)
+    val line     = emitIndirectCall(result, result.map(_ => returnType), s"%$entry", operands)
+    val next     = result.fold(state)(reg => state.withRegister(reg + 1))
+    (result, next.emit(line))
+
+private[emitter] object ClosureTarget:
+
+  def extract(value: String, state: CodeGenState): (ClosureTarget, CodeGenState) =
+    val entry       = state.nextRegister
+    val environment = entry + 1
+    val prepared = state
+      .withRegister(environment + 1)
+      .emit(emitExtractValue(entry, "{ ptr, ptr }", value, 0))
+      .emit(emitExtractValue(environment, "{ ptr, ptr }", value, 1))
+    (ClosureTarget(entry, environment), prepared)
+
 /** Calls a function value using its closure entry and environment. A constant null-environment pair
   * can call its entry symbol directly, but still passes the closure ABI's environment operand.
   */
@@ -489,55 +519,19 @@ def compileIndirectCall(
           ).map(result => result.copy(exitBlock = result.exitBlock.orElse(exitBlock)))
 
         case None =>
-          // Extract fn pointer and env from the fat pointer
-          val fnReg  = stateAfterCallee.nextRegister
-          val envReg = fnReg + 1
-          val extractFn =
-            emitExtractValue(fnReg, "{ ptr, ptr }", closure, 0)
-          val extractEnv =
-            emitExtractValue(envReg, "{ ptr, ptr }", closure, 1)
-          val stateAfterExtract = stateAfterCallee
-            .withRegister(envReg + 1)
-            .emit(extractFn)
-            .emit(extractEnv)
+          val (target, prepared) = ClosureTarget.extract(closure, stateAfterCallee)
+          val arguments          = args.operands.map(arg => arg.llvmType -> arg.op)
+          val (register, called) = target.emitCall(fnReturnType, arguments, prepared)
+          register match
 
-          // Build args with env as the last parameter
-          val userArgs     = args.operands.map(arg => (arg.llvmType, arg.op))
-          val callOperands = userArgs :+ ("ptr", s"%$envReg")
-          val fnPtr        = s"%$fnReg"
+            case Some(result) =>
+              app.typeSpec
+                .flatMap(getNominalTypeName(_).toOption)
+                .toRight(CodeGenError(CodeGenReason.MissingIndirectResultType, app.some))
+                .map(CompileResult(result, called, false, _, exitBlock = exitBlock))
 
-          if fnReturnType == "void" then
-            val callLine = emitIndirectCall(none, none, fnPtr, callOperands)
-            CompileResult(
-              0,
-              stateAfterExtract.emit(callLine),
-              false,
-              "Unit",
-              exitBlock = exitBlock
-            ).asRight
-          else
-            val resultReg = stateAfterExtract.nextRegister
-            val callLine = emitIndirectCall(
-              resultReg.some,
-              fnReturnType.some,
-              fnPtr,
-              callOperands
-            )
-            app.typeSpec.flatMap(
-              getNominalTypeName(_).toOption
-            ) match
-              case Some(typeName) =>
-                CompileResult(
-                  resultReg,
-                  stateAfterExtract
-                    .withRegister(resultReg + 1)
-                    .emit(callLine),
-                  false,
-                  typeName,
-                  exitBlock = exitBlock
-                ).asRight
-              case None =>
-                CodeGenError(CodeGenReason.MissingIndirectResultType, app.some).asLeft
+            case None =>
+              CompileResult(0, called, false, "Unit", exitBlock = exitBlock).asRight
   yield result
 
 /** Uses ordinary reference emission so identity checks, field loads, and on-demand adapters also

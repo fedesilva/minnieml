@@ -13,6 +13,30 @@ import mml.mmlclib.test.BaseEffFunSuite
 
 class TypeUtilsTests extends BaseEffFunSuite:
 
+  test("a recursive array alias ends callable lookup during error recovery") {
+    val source = SourceOrigin.Synth
+    val ref    = TypeRef(source, "Rec", "Test::typealias::Rec".some)
+    val alias = TypeAlias(
+      source   = source,
+      nameNode = Name.synth(ref.name),
+      typeRef  = TypeArray(source, ref),
+      id       = ref.resolvedId
+    )
+    val index = ResolvablesIndex().updatedType(alias)
+    assert(!TypeMemoryQueries.containsFunction(ref, index))
+  }
+
+  test("callable lookup crosses array and struct boundaries") {
+    semNotFailed("""
+      type Callbacks = Array (Int -> Int);
+      struct Box { fs: Callbacks };
+      fn size(xs: Array Box): Int = length xs;;
+    """).map { module =>
+      val boxes = TypeArray(SourceOrigin.Synth, typeReference("Box", module.resolvables))
+      assert(TypeMemoryQueries.containsFunction(boxes, module.resolvables))
+    }
+  }
+
   List(false, true).foreach { heap =>
     test(s"recursive struct classification terminates with heap field $heap") {
       val extra = if heap then ", payload: Int -> Int" else ""
@@ -28,7 +52,7 @@ class TypeUtilsTests extends BaseEffFunSuite:
     }
   }
 
-  List("String", "IntArray").foreach { fieldType =>
+  List("String", "Array Int").foreach { fieldType =>
     test(s"grouped $fieldType fields use the matching memory functions") {
       semNotFailed(s"struct Grouped { value: ($fieldType) };").map { module =>
         val struct       = module.members.collectFirst { case struct: TypeStruct => struct }.get
@@ -56,7 +80,7 @@ class TypeUtilsTests extends BaseEffFunSuite:
           .flatten
         assert(calls.contains(expectedFree.get), calls)
         val cloneName =
-          cloneNameFor(typeReference(fieldType, module.resolvables), module)
+          cloneNameFor(field.typeSpec, module)
         val clone = module.members.collectFirst {
           case binding: Bnd if cloneName.contains(binding.name) => binding
         }.get
@@ -73,11 +97,11 @@ class TypeUtilsTests extends BaseEffFunSuite:
 
   test("grouped heap fields produce valid LLVM layouts and cleanup") {
     compileAndGenerate("""
-      struct Grouped { text: (String), values: (IntArray) };
+      struct Grouped { text: (String), values: (Array Int) };
       fn main(): Int =
-        let value = Grouped (int_to_str 123) (ar_int_new 4);
-        ar_int_set value.values 0 42;
-        ar_int_get value.values 0;
+        let value = Grouped (int_to_str 123) ([0, 0, 0, 0]);
+        value.values.[0] = 42;
+        value.values.[0];
       ;
     """).void
   }
@@ -324,7 +348,7 @@ class TypeUtilsTests extends BaseEffFunSuite:
       source   = synthetic,
       nameNode = Name.synth(name),
       typeSpec = native.some,
-      id       = BindingIds.declaration(owner, name, "typedef").some
+      id       = DeclarationIds.declaration(owner, name, "typedef").some
     )
 
   private def refTo(declaration: ResolvableType): TypeRef =
@@ -421,7 +445,7 @@ class TypeUtilsTests extends BaseEffFunSuite:
       source   = synthetic,
       nameNode = Name.synth(name),
       value    = Expr(synthetic, Nil),
-      id       = BindingIds.declaration(owner, name).some
+      id       = DeclarationIds.declaration(owner, name).some
     )
 
   test("named destruction lookup prefers destructor origin and retains ordinary fallback") {

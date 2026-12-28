@@ -1,15 +1,15 @@
 // Mixed conditional arguments borrow or own according to the branch actually selected.
-fn length(text: String): Int = text.length;;
+fn text_length(text: String): Int = text.length;;
 fn lengths(left: String, right: String): Int = left.length + right.length;;
 fn apply(f: Int -> Int, text: String): Int = f 1 + text.length;;
 fn take(~text: String): Int = text.length;;
 
-fn step(trace: IntArray, digit: Int): Int =
-  unsafe_ar_int_set trace 0 ((unsafe_ar_int_get trace 0) * 10 + digit);
+fn step(trace: Array Int, digit: Int): Int =
+  trace.![0] = trace.![0] * 10 + digit;
   digit;
 ;
 
-fn decide(trace: IntArray, digit: Int, result: Bool): Bool =
+fn decide(trace: Array Int, digit: Int, result: Bool): Bool =
   let ignored = step trace digit;
   result;
 ;
@@ -21,12 +21,11 @@ fn loop(n: Int, total: Int): Int =
     let text = to_str 123;
     let flag = n % 2 == 0;
     let inner = n % 4 < 2;
-    let a = length (if flag then to_str 456; else text;);
-    let b = length (if flag then "abc"; else to_str 789;);
-    let c = length (to_str 123);
+    let a = text_length (if flag then to_str 456; else text;);
+    let b = text_length (if flag then "abc"; else to_str 789;);
+    let c = text_length (to_str 123);
 
-    let trace = ar_int_new 1;
-    unsafe_ar_int_set trace 0 0;
+    let trace = [0];
     let d = lengths
       (if decide trace 1 flag then
         if decide trace 2 inner then to_str (step trace 4); else text; ;
@@ -72,8 +71,7 @@ fn loop(n: Int, total: Int): Int =
     let r = { ~action: Int -> Int, offset: Int -> action offset; } { x: Int -> x + 3; } 0;
 
     // Let bindings and call arguments share the same saved branch decisions.
-    let binding_trace = ar_int_new 1;
-    unsafe_ar_int_set binding_trace 0 0;
+    let binding_trace = [0];
     let selected = if decide binding_trace 1 flag then
       if decide binding_trace 2 inner then to_str 456; else text; ;
     else
@@ -85,8 +83,8 @@ fn loop(n: Int, total: Int): Int =
       and g + h == 6 and i + j == 8 and selected.length == 3
       and k + l + m + o + p == 15 and retained.length == 3
       and q + r == 6
-      and text.length == 3 and unsafe_ar_int_get trace 0 == expected_trace
-      and unsafe_ar_int_get binding_trace 0 == expected_binding_trace
+      and text.length == 3 and trace.![0] == expected_trace
+      and binding_trace.![0] == expected_binding_trace
     then
       loop (n - 1) (total + 1);
     else

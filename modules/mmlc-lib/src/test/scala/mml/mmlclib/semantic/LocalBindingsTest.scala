@@ -83,9 +83,9 @@ class LocalBindingsTest extends BaseEffFunSuite:
       ;
     """,
     "allocating arguments and saved predicates" -> """
-      fn length(text: String): Int = text.length;;
+      fn text_length(text: String): Int = text.length;;
       fn example(flag: Bool): Int =
-        length (if flag then int_to_str 123; else "abc";);
+        text_length (if flag then int_to_str 123; else "abc";);
       ;
     """,
     "direct consuming lambda" -> """

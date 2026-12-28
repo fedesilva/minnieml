@@ -24,8 +24,8 @@ class StringReturnTests extends BaseEffFunSuite:
 
     def source: String = s"""
       fn caption(kind: Int): String = $body;;
-      pub fn main(args: StringArray): Int =
-        let kind = ar_str_len args;
+      pub fn main(args: Array String): Int =
+        let kind = length args;
         let value = caption kind;
         let expected =
           if kind == 0 then "${expected(0)}";
@@ -179,7 +179,7 @@ class StringReturnTests extends BaseEffFunSuite:
     s"""
       fn take(~text: String, n: Int): String = println text; $result;;
       fn make(~text: String): Int -> String = take text;;
-      pub fn main(args: StringArray): Int =
+      pub fn main(args: Array String): Int =
         let chained = make (int_to_str 42) 1;
         let callable = make (int_to_str 42);
         let bound = callable 1;
@@ -221,8 +221,8 @@ class StringReturnTests extends BaseEffFunSuite:
           let next = { text: String -> println text; { n: Int -> n; }; } ($argument);
           next 7;
         ;
-        pub fn main(args: StringArray): Int =
-          let flag = ar_str_len args == 0;
+        pub fn main(args: Array String): Int =
+          let flag = length args == 0;
           if chained flag + bound flag == 14 then 0; else 1;;
         ;
       """
@@ -232,36 +232,35 @@ class StringReturnTests extends BaseEffFunSuite:
   for optimization <- List(0, 3) do
     test(s"mixed returns evaluate selected predicates and values once at O$optimization") {
       val source = """
-        fn mark(counts: IntArray, index: Int, result: Bool): Bool =
-          ar_int_set counts index (ar_int_get counts index + 1);
+        fn mark(counts: Array Int, index: Int, result: Bool): Bool =
+          counts.[index] = (counts.[index] + 1);
           result;
         ;
-        fn make_text(counts: IntArray): String =
-          ar_int_set counts 2 (ar_int_get counts 2 + 1);
+        fn make_text(counts: Array Int): String =
+          counts.[2] = (counts.[2] + 1);
           int_to_str 123;
         ;
-        fn suffix(text: String, counts: IntArray): String =
-          ar_int_set counts 3 (ar_int_get counts 3 + 1);
+        fn suffix(text: String, counts: Array Int): String =
+          counts.[3] = (counts.[3] + 1);
           text ++ "!";
         ;
-        fn caption(kind: Int, counts: IntArray): String =
+        fn caption(kind: Int, counts: Array Int): String =
           let text = make_text counts;
           if mark counts 0 (kind == 0) then suffix text counts;
           elif mark counts 1 (kind == 1) then "abc";
           else "def";
           ;
         ;
-        pub fn main(args: StringArray): Int =
-          let kind = ar_str_len args;
-          let counts = ar_int_new 4;
-          ar_int_fill counts 0;
+        pub fn main(args: Array String): Int =
+          let kind = length args;
+          let counts = [0, 0, 0, 0];
           let value = caption kind counts;
           let expected = if kind == 0 then "123!"; elif kind == 1 then "abc"; else "def";;
           let inner = if kind == 0 then 0; else 1;;
           let allocated = if kind == 0 then 1; else 0;;
-          if str_eq value expected and ar_int_get counts 0 == 1 and
-             ar_int_get counts 1 == inner and ar_int_get counts 2 == 1 and
-             ar_int_get counts 3 == allocated then 0;
+          if str_eq value expected and counts.[0] == 1 and
+             counts.[1] == inner and counts.[2] == 1 and
+             counts.[3] == allocated then 0;
           else 1;
           ;
         ;

@@ -231,15 +231,14 @@ class AggregateAbiTests extends AggregateAbiFixture:
             )
           }
           _ <- commandNotFailed(
-            (target.executable.toString :: target.flags) ++
-              target.attributes.cpu.toList.map(cpu => s"-mcpu=$cpu") ++ List(
-                "-O1",
-                "-emit-llvm",
-                "-c",
-                directory.resolve("callee.c").toString,
-                "-o",
-                directory.resolve("callee.bc").toString
-              ),
+            (target.executable.toString :: target.flags) ++ List(
+              "-O1",
+              "-emit-llvm",
+              "-c",
+              directory.resolve("callee.c").toString,
+              "-o",
+              directory.resolve("callee.bc").toString
+            ),
             directory
           )
           _ <- commandNotFailed(

@@ -14,7 +14,20 @@ As a general rule, we want to FIX things not PATCH bugs;
 
 Narrow fixes that do not address the underlying problem are to be shunned.
 
+## Active Tasks
+
+### Intrinsic arrays
+
+- **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
+- **Status:** in_progress
+- **Current focus:** Run the host and Linux checks on the corrections from the last
+  review. Settle the function summaries design for the borrow analysis. Storage
+  placement follows separately.
+
+
 ### Library output
+
+Not tracked. Needs a spec and task.
 
 Revisit removing native library output from the compiler. Supporting native libraries
 requires a way to describe export tables, including ownership contracts for callbacks.
@@ -22,15 +35,8 @@ Keep this separate from linking native dependencies into executables. The planne
 library format stores a serialized typed AST and metadata. Linking merges the library
 tree into the program.
 
-## Active Tasks
-
-### Intrinsic arrays
-
-- **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
-- **Status:** design
-- **Current focus:** Specify how the compiler tracks element borrows and writes
-  across calls. Heap-backed arrays use generic intrinsics, `Sequence` literals and
-  the same borrowing rules as struct fields. Storage optimization follows later.
+So in a nutshell, lib should not exist anymore until modules land.
+We should also invent a new mechanism to export members for native libraries.
 
 ### Module naming
 

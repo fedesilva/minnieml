@@ -25,11 +25,7 @@ def injectStandardClones(module: Module): Module =
   val nativeTypes = List(
     "String",
     "Buffer",
-    "Rng",
-    "IntArray",
-    "StringArray",
-    "FloatArray",
-    "DoubleArray"
+    "Rng"
   )
   val declarations = nativeTypes.flatMap { typeName =>
     val tpe        = standardType(typeName)

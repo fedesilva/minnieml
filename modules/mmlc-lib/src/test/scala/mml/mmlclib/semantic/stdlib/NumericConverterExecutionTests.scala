@@ -55,15 +55,15 @@ class NumericConverterExecutionTests extends BaseEffFunSuite:
 
       test(s"$convert checks constants and runtime quotients at O$optLevel"):
         val source = s"""
-          pub fn main(args: StringArray): Unit =
-            let count = ar_str_len args;
+          pub fn main(args: Array String): Unit =
+            let count = length args;
             if count == 0 then
               println (to_str ($convert ($lower)));
             else if count == 1 then
               println (to_str ($convert $upper));
             else
-              let n = $fromInt (str_to_int (ar_str_get args 0));
-              let d = $fromInt (str_to_int (ar_str_get args 1));
+              let n = $fromInt (str_to_int args.[0]);
+              let d = $fromInt (str_to_int args.[1]);
               println (to_str ($convert (n / d)));
             ;
             ;

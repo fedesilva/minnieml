@@ -13,6 +13,8 @@ private[parser] def bindingIdP[$: P]: P[String] =
   import fastparse.NoWhitespace.*
   P(!keywords ~ CharIn("a-z") ~ wordTailP).!
 
+private[parser] def isOperatorChar(c: Char): Boolean = "=!#$%^&*+<>?/\\|-.".contains(c)
+
 /** Parses an operator identifier.
   *
   * Examples:
@@ -24,8 +26,7 @@ private[parser] def bindingIdP[$: P]: P[String] =
   */
 private[parser] def operatorIdP[$: P]: P[String] =
   import fastparse.NoWhitespace.*
-  val opChars    = "=!#$%^&*+<>?/\\|-."
-  val symbolicOp = P(!arrowKw ~ CharsWhile(c => opChars.indexOf(c) >= 0, min = 1).!)
+  val symbolicOp = P(!arrowKw ~ CharsWhile(c => isOperatorChar(c), min = 1).!)
   P(symbolicOp | bindingIdP)
 
 /** Parses an uppercase type identifier such as `Int`, `Maybe`, or `Person`. */
@@ -45,11 +46,10 @@ private[parser] def bindingIdOrError[$: P]: P[Either[String, String]] =
 /** Parses a would-be operator identifier and preserves invalid spellings for diagnostics. */
 private[parser] def operatorIdOrError[$: P]: P[Either[String, String]] =
   import fastparse.NoWhitespace.*
-  val opChars    = "=!#$%^&*+<>?/\\|-."
-  val symbolicOp = P(!arrowKw ~ CharsWhile(c => opChars.indexOf(c) >= 0, min = 1).!)
+  val symbolicOp = P(!arrowKw ~ CharsWhile(c => isOperatorChar(c), min = 1).!)
 
   P(symbolicOp | CharsWhileIn("a-zA-Z0-9_", 1).!).map { captured =>
-    if captured.forall(c => opChars.indexOf(c) >= 0) then Right(captured)
+    if captured.forall(c => isOperatorChar(c)) then Right(captured)
     else if captured.headOption.exists(_.isLower) && captured.forall(c =>
         c.isLetterOrDigit || c == '_'
       )

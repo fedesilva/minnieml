@@ -1,12 +1,9 @@
 pub fn main(): Unit =
-  let arr = ar_str_new 3;
-  ar_str_set arr 0 "hello";
-  ar_str_set arr 1 "world";
-  ar_str_set arr 2 "!";
-  let len = ar_str_len arr;
-  let v0 = ar_str_get arr 0;
-  let v1 = ar_str_get arr 1;
-  let v2 = ar_str_get arr 2;
+  let arr = ["hello", "world", "!"];
+  let len = length arr;
+  let v0 = arr.[0];
+  let v1 = arr.[1];
+  let v2 = arr.[2];
   println ("Length: " ++ (to_str len));
   println ("arr[0] = " ++ v0);
   println ("arr[1] = " ++ v1);

@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -43,30 +44,13 @@ typedef struct String
     char *data;
 } String;
 
-// --- Array Structs ---
-typedef struct IntArray
+// Private array header. length counts elements. Empty arrays and zero-size
+// elements need no storage, so data can be NULL even for a positive length.
+typedef struct Array
 {
     int32_t length;
-    int32_t *data;
-} IntArray;
-
-typedef struct StringArray
-{
-    int32_t length;
-    String *data;
-} StringArray;
-
-typedef struct FloatArray
-{
-    int32_t length;
-    float *data;
-} FloatArray;
-
-typedef struct DoubleArray
-{
-    int32_t length;
-    double *data;
-} DoubleArray;
+    void *data;
+} Array;
 
 // --- Random Number Generator ---
 typedef struct
@@ -953,181 +937,87 @@ int run_process_with_output(const char *cmd, char *const argv[], char *output, s
     return WEXITSTATUS(status);
 }
 
-/** Check the index before a read or write. Missing storage or an out-of-range index
- *  prints the array type, index and length to stderr and exits with status 1.
+/* --- Arrays and Int operators ---
+ *
+ * A public function array_allocate in a module named mml links as mml_array_allocate.
+ * The external functions in this section start with __mml_ so that such names stay available.
  */
-FORCE_INLINE static void check_array_index(const char *type, const void *data,
-                                           int32_t length, int32_t idx)
+
+/** Rounds toward zero. Panics when the divisor is zero or the quotient does not fit. */
+FORCE_INLINE int32_t __mml_int_divide(int32_t dividend, int32_t divisor)
 {
-    if (!data || idx < 0 || idx >= length)
-    {
-        fprintf(stderr, "%s index out of bounds: %lld (length: %lld)\n",
-                type, (long long)idx, (long long)length);
-        fflush(stderr);
-        exit(1);
-    }
+    if (divisor == 0)
+        mml_panic("division by zero");
+    if (dividend == INT32_MIN && divisor == -1)
+        mml_panic("division result out of range");
+    return dividend / divisor;
 }
 
-// --- IntArray Functions ---
-FORCE_INLINE IntArray ar_int_new(int32_t size)
+/** The remainder has the sign of the dividend. Panics when the divisor is zero. C leaves
+ * INT32_MIN % -1 undefined, although every remainder by -1 is zero.
+ */
+FORCE_INLINE int32_t __mml_int_remainder(int32_t dividend, int32_t divisor)
 {
-    if (size <= 0)
-        return (IntArray){0, NULL};
+    if (divisor == 0)
+        mml_panic("remainder by zero");
+    return divisor == -1 ? 0 : dividend % divisor;
+}
 
-    int32_t *storage = (int32_t *)malloc((size_t)size * sizeof(int32_t));
-    if (!storage)
+/** Shifts by the low five bits of the count. The unsigned operand discards high bits,
+ * which C leaves undefined for a signed one.
+ */
+FORCE_INLINE int32_t __mml_int_shift_left(int32_t value, int32_t count)
+{
+    return (int32_t)((uint32_t)value << (count & 31));
+}
+
+/** Shifts by the low five bits of the count and copies the sign bit. */
+FORCE_INLINE int32_t __mml_int_shift_right(int32_t value, int32_t count)
+{
+    return value >> (count & 31);
+}
+
+/** Allocates uninitialized slots with the target element's stride and alignment.
+ * The caller owns the storage. Zero length or zero stride returns NULL, including
+ * positive-length arrays of Unit. Negative length, size overflow and allocation
+ * failure terminate the program.
+ */
+void *__mml_array_allocate(int32_t length, uint64_t stride, uint64_t alignment)
+{
+    if (length < 0)
+        mml_panic("negative array length");
+    if (length == 0 || stride == 0)
+        return NULL;
+    if (stride > SIZE_MAX / (size_t)length)
+        mml_panic("array allocation size overflow");
+
+    size_t bytes = (size_t)length * stride;
+    void *data = alignment > _Alignof(max_align_t)
+                     ? aligned_alloc(alignment, bytes)
+                     : malloc(bytes);
+    if (!data)
         mml_sys_oom_abort();
-
-    return (IntArray){size, storage};
+    return data;
 }
 
-/** Fill every element of a borrowed array; empty arrays require no writes. */
-FORCE_INLINE void ar_int_fill(IntArray arr, int32_t value)
+/** Prints the index and length to stderr and exits with status 1. Kept out of line so that each
+ * array access inlines only a comparison and a call.
+ */
+__attribute__((cold, noinline, noreturn)) static void array_index_fail(int32_t length,
+                                                                       int32_t index)
 {
-    for (int32_t i = 0; i < arr.length; ++i)
-        arr.data[i] = value;
+    fprintf(stderr, "Array index out of bounds: %d (length: %d)\n", index, length);
+    fflush(stderr);
+    exit(1);
 }
 
-FORCE_INLINE void ar_int_set(IntArray arr, int32_t idx, int32_t value)
+/** Requires a nonnegative length. Returns for 0 <= index < length and fails otherwise.
+ * extern emits the symbol that library builds link against.
+ */
+extern inline void __mml_array_check(int32_t length, int32_t index)
 {
-    check_array_index("IntArray", arr.data, arr.length, idx);
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE void unsafe_ar_int_set(IntArray arr, int32_t idx, int32_t value)
-{
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE int32_t ar_int_get(IntArray arr, int32_t idx)
-{
-    check_array_index("IntArray", arr.data, arr.length, idx);
-    return arr.data[idx];
-}
-
-FORCE_INLINE int32_t unsafe_ar_int_get(IntArray arr, int32_t idx)
-{
-    return arr.data[idx];
-}
-
-FORCE_INLINE int32_t ar_int_len(IntArray arr)
-{
-    return arr.length;
-}
-
-// --- StringArray Functions ---
-FORCE_INLINE StringArray ar_str_new(int32_t size)
-{
-    if (size <= 0)
-        return (StringArray){0, NULL};
-
-    String *storage = (String *)malloc((size_t)size * sizeof(String));
-    if (!storage)
-        mml_sys_oom_abort();
-
-    // Initialize owned storage in place so every slot is safe to read and destroy.
-    for (int32_t i = 0; i < size; i++)
-        storage[i] = (String){0, NULL};
-
-    return (StringArray){size, storage};
-}
-
-FORCE_INLINE void ar_str_set(StringArray arr, int32_t idx, String value)
-{
-    check_array_index("StringArray", arr.data, arr.length, idx);
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE String ar_str_get(StringArray arr, int32_t idx)
-{
-    check_array_index("StringArray", arr.data, arr.length, idx);
-    return arr.data[idx];
-}
-
-FORCE_INLINE int32_t ar_str_len(StringArray arr)
-{
-    return arr.length;
-}
-
-// --- FloatArray Functions ---
-FORCE_INLINE FloatArray ar_float_new(int32_t size)
-{
-    if (size <= 0)
-        return (FloatArray){0, NULL};
-
-    float *storage = (float *)malloc((size_t)size * sizeof(float));
-    if (!storage)
-        mml_sys_oom_abort();
-
-    return (FloatArray){size, storage};
-}
-
-FORCE_INLINE void ar_float_set(FloatArray arr, int32_t idx, float value)
-{
-    check_array_index("FloatArray", arr.data, arr.length, idx);
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE void unsafe_ar_float_set(FloatArray arr, int32_t idx, float value)
-{
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE float ar_float_get(FloatArray arr, int32_t idx)
-{
-    check_array_index("FloatArray", arr.data, arr.length, idx);
-    return arr.data[idx];
-}
-
-FORCE_INLINE float unsafe_ar_float_get(FloatArray arr, int32_t idx)
-{
-    return arr.data[idx];
-}
-
-FORCE_INLINE int32_t ar_float_len(FloatArray arr)
-{
-    return arr.length;
-}
-
-// --- DoubleArray Functions ---
-/** Allocates uninitialized doubles. Nonpositive sizes give an empty array. */
-FORCE_INLINE DoubleArray ar_double_new(int32_t size)
-{
-    if (size <= 0)
-        return (DoubleArray){0, NULL};
-
-    double *storage = (double *)malloc((size_t)size * sizeof(double));
-    if (!storage)
-        mml_sys_oom_abort();
-
-    return (DoubleArray){size, storage};
-}
-
-FORCE_INLINE void ar_double_set(DoubleArray arr, int32_t idx, double value)
-{
-    check_array_index("DoubleArray", arr.data, arr.length, idx);
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE void unsafe_ar_double_set(DoubleArray arr, int32_t idx, double value)
-{
-    arr.data[idx] = value;
-}
-
-FORCE_INLINE double ar_double_get(DoubleArray arr, int32_t idx)
-{
-    check_array_index("DoubleArray", arr.data, arr.length, idx);
-    return arr.data[idx];
-}
-
-FORCE_INLINE double unsafe_ar_double_get(DoubleArray arr, int32_t idx)
-{
-    return arr.data[idx];
-}
-
-FORCE_INLINE int32_t ar_double_len(DoubleArray arr)
-{
-    return arr.length;
+    if ((uint32_t)index >= (uint32_t)length)
+        array_index_fail(length, index);
 }
 
 void __mml_sys_hole(int64_t start_line, int64_t start_col, int64_t end_line, int64_t end_col)
@@ -1171,36 +1061,6 @@ void __free_Rng(Rng rng)
         free(rng);
 }
 
-void __free_IntArray(IntArray arr)
-{
-    if (arr.data)
-        free(arr.data);
-}
-
-void __free_StringArray(StringArray arr)
-{
-    if (arr.data)
-    {
-        for (int32_t i = 0; i < arr.length; i++)
-        {
-            __free_String(arr.data[i]);
-        }
-        free(arr.data);
-    }
-}
-
-void __free_FloatArray(FloatArray arr)
-{
-    if (arr.data)
-        free(arr.data);
-}
-
-void __free_DoubleArray(DoubleArray arr)
-{
-    if (arr.data)
-        free(arr.data);
-}
-
 void mml_free_raw(void *p)
 {
     if (p)
@@ -1223,19 +1083,22 @@ String __clone_String(String s)
     return (String){s.length, new_data};
 }
 
-StringArray mml_args_to_array(int argc, char **argv)
+/** Copies command-line arguments in order, skipping argv[0]. The caller owns
+ * the returned array and each String it contains.
+ */
+Array mml_args_to_array(int argc, char **argv)
 {
     int32_t user_argc = (argc > 1) ? (int32_t)(argc - 1) : 0;
-    StringArray arr = ar_str_new(user_argc);
+    String *storage = __mml_array_allocate(user_argc, sizeof(String), _Alignof(String));
 
     for (int32_t i = 0; i < user_argc; i++)
     {
         char *raw = argv[i + 1];
         String borrowed = (String){checked_length(strlen(raw)), raw};
-        ar_str_set(arr, i, __clone_String(borrowed));
+        storage[i] = __clone_String(borrowed);
     }
 
-    return arr;
+    return (Array){user_argc, storage};
 }
 
 Buffer __clone_Buffer(Buffer b)
@@ -1268,56 +1131,4 @@ Rng __clone_Rng(Rng rng)
 
     new_rng->state = rng->state;
     return new_rng;
-}
-
-IntArray __clone_IntArray(IntArray arr)
-{
-    if (!arr.data || arr.length <= 0)
-        return (IntArray){0, NULL};
-
-    int32_t *new_data = (int32_t *)malloc((size_t)arr.length * sizeof(int32_t));
-    if (!new_data)
-        mml_sys_oom_abort();
-
-    memcpy(new_data, arr.data, (size_t)arr.length * sizeof(int32_t));
-    return (IntArray){arr.length, new_data};
-}
-
-StringArray __clone_StringArray(StringArray arr)
-{
-    if (!arr.data || arr.length <= 0)
-        return (StringArray){0, NULL};
-
-    String *new_data = (String *)malloc((size_t)arr.length * sizeof(String));
-    if (!new_data)
-        mml_sys_oom_abort();
-
-    for (int32_t i = 0; i < arr.length; i++)
-    {
-        new_data[i] = __clone_String(arr.data[i]);
-    }
-    return (StringArray){arr.length, new_data};
-}
-
-FloatArray __clone_FloatArray(FloatArray arr)
-{
-    if (!arr.data || arr.length <= 0)
-        return (FloatArray){0, NULL};
-
-    float *new_data = (float *)malloc((size_t)arr.length * sizeof(float));
-    if (!new_data)
-        mml_sys_oom_abort();
-
-    memcpy(new_data, arr.data, (size_t)arr.length * sizeof(float));
-    return (FloatArray){arr.length, new_data};
-}
-
-DoubleArray __clone_DoubleArray(DoubleArray arr)
-{
-    if (!arr.data || arr.length <= 0)
-        return (DoubleArray){0, NULL};
-
-    DoubleArray copy = ar_double_new(arr.length);
-    memcpy(copy.data, arr.data, (size_t)arr.length * sizeof(double));
-    return copy;
 }

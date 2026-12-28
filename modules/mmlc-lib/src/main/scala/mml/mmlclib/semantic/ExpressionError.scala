@@ -32,9 +32,14 @@ enum OwnershipError extends ExpressionError:
   case InvalidExpressionShape
   case StoredArgumentRequiresOwnership
   case CloneReturnsBorrowed
+  case MovedIntoArray
+  case InvalidatedElement
+  case ElementEscape
+  case InvalidArrayInitializer
 
 enum DestructionError extends ExpressionError:
   case MissingStructFieldDestructor
+  case MissingElementDestructor(element: Type)
   case NonUnitResult
   case MissingOperand
   case OperandResultTypeMismatch

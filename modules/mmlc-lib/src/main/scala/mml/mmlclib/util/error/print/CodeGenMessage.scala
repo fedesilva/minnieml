@@ -54,6 +54,8 @@ def codeGenMessage(reason: CodeGenReason): String = reason match
     "Missing closure environment destructor"
   case CodeGenReason.MissingCaptureCloneTarget =>
     "Missing capture clone target"
+  case CodeGenReason.MissingElementCloneTarget =>
+    "Missing Clone member for an array element"
   case CodeGenReason.CaptureWitnessOutOfScope =>
     "Conditional capture witness is outside its creation scope"
   case CodeGenReason.MissingSelectionQualifier(ref) =>

@@ -12,24 +12,17 @@ private[semantic] object StorageOnlyDestruction:
     "__free_String",
     "__free_Buffer",
     "__free_Rng",
-    "__free_IntArray",
-    "__free_StringArray",
-    "__free_FloatArray",
-    "__free_DoubleArray",
     "free_cstr",
     "mml_free_raw"
-  ).map(name => BindingIds.declaration("stdlib", name))
+  ).map(name => DeclarationIds.standardBinding(name))
 
   /** Borrowed captures remain owned by their enclosing scope when an environment is released. */
-  def ownedCaptures(lambda: Lambda): List[Ref] =
+  def ownedCaptures(lambda: Lambda): List[Capture] =
     if !lambda.isMove then Nil
     else
-      lambda.captures.collect {
-        case capture
-            if !capture.isInstanceOf[Capture.BorrowedRef] &&
-              !capture.ref.resolvedId
-                .exists(id => lambda.meta.exists(_.borrowedCaptures.contains(id))) =>
-          capture.ref
+      lambda.captures.filter { capture =>
+        !capture.isInstanceOf[Capture.BorrowedRef] &&
+        !capture.ref.resolvedId.exists(id => lambda.meta.exists(_.borrowedCaptures.contains(id)))
       }
 
   def closure(value: Ref, values: CallableValues): Boolean =
@@ -49,12 +42,21 @@ private[semantic] object StorageOnlyDestruction:
             .exists(_.forall { lambda =>
               val identity = CallableIdentity(lambda)
               !activeLambdas.contains(identity) &&
-              (lambda.captures.isEmpty || (lambda.isMove && ownedCaptures(lambda).forall { ref =>
-                ref.typeSpec.exists(
-                  storageOnly(ref, _, activeLambdas + identity, activeTypes)
-                )
-              }))
+              (lambda.captures.isEmpty || (lambda.isMove && ownedCaptures(lambda)
+                .map(_.ref)
+                .forall { ref =>
+                  ref.typeSpec.exists(
+                    storageOnly(ref, _, activeLambdas + identity, activeTypes)
+                  )
+                }))
             })
+
+        case array: TypeArray =>
+          // A mutable slot can hold a closure whose captured values have observable destructors.
+          // Its function type alone cannot establish that cleanup only releases storage.
+          !TypeMemoryQueries.requiresDestruction(array.element, index) ||
+          (!TypeMemoryQueries.containsFunction(array.element, index) &&
+            storageOnly(operand, array.element, activeLambdas, activeTypes))
 
         case ref: TypeRef =>
           ref.resolvedId.filterNot(activeTypes.contains).exists { id =>

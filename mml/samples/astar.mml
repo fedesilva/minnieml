@@ -10,16 +10,19 @@
 // 1. Min-Heap Implementation
 // ---------------------------------------------------------
 
+struct HeapEntry {
+  cell:  Int,
+  score: Int
+};
+
 struct MinHeap {
-  indices: IntArray,
-  scores:  IntArray,
+  entries:  Array HeapEntry,
   capacity: Int
 };
 
 fn heap_new (cap: Int): MinHeap =
   MinHeap
-    (ar_int_new cap)
-    (ar_int_new cap)
+    (array_new cap (HeapEntry 0 0))
     cap;
 ;
 
@@ -29,22 +32,18 @@ struct PopResult {
 };
 
 fn heap_swap (h: MinHeap, i: Int, j: Int): Unit =
-  let idx_i = unsafe_ar_int_get (h.indices) i;
-  let scr_i = unsafe_ar_int_get (h.scores) i;
-  let idx_j = unsafe_ar_int_get (h.indices) j;
-  let scr_j = unsafe_ar_int_get (h.scores) j;
+  let entry_i = ^h.entries.![i];
+  let entry_j = ^h.entries.![j];
 
-  unsafe_ar_int_set (h.indices) i idx_j;
-  unsafe_ar_int_set (h.scores) i scr_j;
-  unsafe_ar_int_set (h.indices) j idx_i;
-  unsafe_ar_int_set (h.scores) j scr_i;
+  h.entries.![i] = entry_j;
+  h.entries.![j] = entry_i;
 ;
 
 fn sift_up (h: MinHeap, idx: Int): Unit =
   if idx > 0 then
     let parent = (idx - 1) / 2;
-    let p_score = unsafe_ar_int_get (h.scores) parent;
-    let c_score = unsafe_ar_int_get (h.scores) idx;
+    let p_score = h.entries.![parent].score;
+    let c_score = h.entries.![idx].score;
 
     if c_score < p_score then
       heap_swap h idx parent;
@@ -57,12 +56,12 @@ fn sift_down (h: MinHeap, size: Int, idx: Int): Unit =
   let left = 2 * idx + 1;
   let right = 2 * idx + 2;
 
-  let s_score = unsafe_ar_int_get (h.scores) idx;
+  let s_score = h.entries.![idx].score;
 
   // Find smallest among idx, left, right
   let smallest_after_left =
     if left < size then
-      if (unsafe_ar_int_get (h.scores) left) < s_score then
+      if h.entries.![left].score < s_score then
         left;
       else
         idx;
@@ -74,8 +73,8 @@ fn sift_down (h: MinHeap, size: Int, idx: Int): Unit =
   let smallest_after_right =
     if right < size then
       if
-        (unsafe_ar_int_get (h.scores) right) <
-          (unsafe_ar_int_get (h.scores) smallest_after_left)
+        h.entries.![right].score <
+          h.entries.![smallest_after_left].score
       then
         right;
       else
@@ -92,8 +91,7 @@ fn sift_down (h: MinHeap, size: Int, idx: Int): Unit =
 ;
 
 fn heap_push (h: MinHeap, size: Int, grid_idx: Int, f_score: Int): Int =
-  unsafe_ar_int_set (h.indices) size grid_idx;
-  unsafe_ar_int_set (h.scores) size f_score;
+  h.entries.![size] = HeapEntry grid_idx f_score;
   sift_up h size;
   size + 1;
 ;
@@ -102,14 +100,11 @@ fn heap_pop (h: MinHeap, size: Int): PopResult =
   if size == 0 then
     PopResult 0 (0 - 1);
   else
-    let root = unsafe_ar_int_get (h.indices) 0;
+    let root = h.entries.![0].cell;
     let last = size - 1;
 
-    let last_idx = unsafe_ar_int_get (h.indices) last;
-    let last_scr = unsafe_ar_int_get (h.scores) last;
 
-    unsafe_ar_int_set (h.indices) 0 last_idx;
-    unsafe_ar_int_set (h.scores) 0 last_scr;
+    h.entries.![0] = ^h.entries.![last];
 
     sift_down h last 0;
     PopResult last root;
@@ -136,17 +131,17 @@ fn heuristic (idx_a: Int, idx_b: Int, width: Int): Int =
   (abs (x1 - x2)) + (abs (y1 - y2));
 ;
 
-fn init_g (g_score: IntArray, inf: Int, total: Int, i: Int): Unit =
+fn init_g (g_score: Array Int, inf: Int, total: Int, i: Int): Unit =
   if i < total then
-    unsafe_ar_int_set g_score i inf;
+    g_score.![i] = inf;
     init_g g_score inf total (i + 1);
   ;
 ;
 
 fn visit_neighbors (
   open_set: MinHeap,
-  g_score: IntArray,
-  walls: IntArray,
+  g_score: Array Int,
+  walls: Array Int,
   goal_idx: Int,
   width: Int,
   height: Int,
@@ -182,14 +177,14 @@ fn visit_neighbors (
       ;
 
     if valid then
-      if (unsafe_ar_int_get walls neighbor_idx) == 1 then
+      if walls.![neighbor_idx] == 1 then
         visit_neighbors open_set g_score walls goal_idx width height
           current cx cy (dir + 1) heap_sz;
       else
-        let tentative_g = (unsafe_ar_int_get g_score current) + 1;
+        let tentative_g = g_score.![current] + 1;
 
-        if tentative_g < (unsafe_ar_int_get g_score neighbor_idx) then
-          unsafe_ar_int_set g_score neighbor_idx tentative_g;
+        if tentative_g < g_score.![neighbor_idx] then
+          g_score.![neighbor_idx] = tentative_g;
           let f = tentative_g + (heuristic neighbor_idx goal_idx width);
           let new_sz = heap_push open_set heap_sz neighbor_idx f;
           visit_neighbors open_set g_score walls goal_idx width height
@@ -208,8 +203,8 @@ fn visit_neighbors (
 
 fn solve (
   open_set: MinHeap,
-  g_score: IntArray,
-  walls: IntArray,
+  g_score: Array Int,
+  walls: Array Int,
   goal_idx: Int,
   width: Int,
   height: Int,
@@ -223,7 +218,7 @@ fn solve (
     let current_h_size = pop_res.size;
 
     if current == goal_idx then
-      unsafe_ar_int_get g_score goal_idx;
+      g_score.![goal_idx];
     else
       let cx = current % width;
       let cy = current / width;
@@ -234,13 +229,13 @@ fn solve (
   ;
 ;
 
-fn astar (width: Int, height: Int, start_idx: Int, goal_idx: Int, walls: IntArray): Int =
+fn astar (width: Int, height: Int, start_idx: Int, goal_idx: Int, walls: Array Int): Int =
   let size = width * height;
   let inf = 999999999;
-  let g_score = ar_int_new size;
+  let g_score = array_new size 0;
 
   init_g g_score inf size 0;
-  unsafe_ar_int_set g_score start_idx 0;
+  g_score.![start_idx] = 0;
 
   let open_set = heap_new size;
   let initial_h = heuristic start_idx goal_idx width;
@@ -249,10 +244,10 @@ fn astar (width: Int, height: Int, start_idx: Int, goal_idx: Int, walls: IntArra
   solve open_set g_score walls goal_idx width height init_heap_size;
 ;
 
-fn build_wall (walls: IntArray, w: Int, i: Int): Unit =
+fn build_wall (walls: Array Int, w: Int, i: Int): Unit =
   if i < 50 then
     let idx = 50 * w + (25 + i);
-    unsafe_ar_int_set walls idx 1;
+    walls.![idx] = 1;
     build_wall walls w (i + 1);
   ;
 ;
@@ -261,7 +256,7 @@ pub fn main (): Unit =
   let w = 100;
   let h = 100;
   let size = w * h;
-  let walls = ar_int_new size;
+  let walls = array_new size 0;
 
   build_wall walls w 0;
 

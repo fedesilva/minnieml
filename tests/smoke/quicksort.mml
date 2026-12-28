@@ -1,37 +1,37 @@
 // Helper to swap two elements
-fn swap(arr: IntArray, a: Int, b: Int): Unit =
-  let tmp = unsafe_ar_int_get arr a;
-  unsafe_ar_int_set arr a (unsafe_ar_int_get arr b);
-  unsafe_ar_int_set arr b tmp;
+fn swap(arr: Array Int, a: Int, b: Int): Unit =
+  let tmp = arr.![a];
+  arr.![a] = arr.![b];
+  arr.![b] = tmp;
 ;
 
-// The inner loop of partition: for (j = low; j < high; j++)
-// Returns the final value of 'i' (the pivot index)
-fn partition_loop(arr: IntArray, j: Int, high: Int, pivot: Int, i: Int): Int =
-  if j < high then
-    let val = unsafe_ar_int_get arr j;
-    if val < pivot then
-      let new_i = i + 1;
-      swap arr new_i j;
-      partition_loop arr (j + 1) high pivot new_i;
+fn partition(arr: Array Int, low: Int, high: Int): Int =
+  // Move smaller elements to the front and return the last index occupied by
+  // one of them, or low - 1 if no element is smaller.
+  fn partition_loop(arr: Array Int, j: Int, high: Int, pivot: Int, i: Int): Int =
+    if j < high then
+      let val = arr.![j];
+      if val < pivot then
+        let new_i = i + 1;
+        swap arr new_i j;
+        partition_loop arr (j + 1) high pivot new_i;
+      else
+        partition_loop arr (j + 1) high pivot i;
+      ;
     else
-      partition_loop arr (j + 1) high pivot i;
+      i;
     ;
-  else
-    i;
   ;
-;
-fn partition(arr: IntArray, low: Int, high: Int): Int =
-  let pivot = unsafe_ar_int_get arr high;
+
+  let pivot = arr.![high];
   let i_start = low - 1;
-  // Run the loop to place elements smaller than pivot
   let final_i = partition_loop arr low high pivot i_start;
   // Place pivot in the correct spot
   swap arr (final_i + 1) high;
   final_i + 1;
 ;
 
-fn quicksort(arr: IntArray, low: Int, high: Int): Unit =
+fn quicksort(arr: Array Int, low: Int, high: Int): Unit =
   if low < high then
     // a comment in a function with let
     let p = partition arr low high;
@@ -40,19 +40,19 @@ fn quicksort(arr: IntArray, low: Int, high: Int): Unit =
   ;
 ;
 // Standard Linear Congruential Generator for deterministic random numbers
-fn fill_random(arr: IntArray, seed: Int, i: Int, size: Int): Unit =
+fn fill_random(arr: Array Int, seed: Int, i: Int, size: Int): Unit =
   if i < size then
     // LCG state stays in [0, 65535]; multiply and add fit Int32.
     let next = (seed * 25173 + 13849) % 65536;
-    unsafe_ar_int_set arr i next;
+    arr.![i] = next;
     fill_random arr next (i + 1) size;
   ;
 ;
 fn run_sort(size: Int): Int =
-  let arr = ar_int_new size;
+  let arr = array_new size 0;
   fill_random arr 42 0 size;
   quicksort arr 0 (size - 1);
-  unsafe_ar_int_get arr (size / 2);
+  arr.![size / 2];
 ;
 
 /*

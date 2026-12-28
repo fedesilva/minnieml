@@ -77,7 +77,7 @@ class StringConverterTests extends BaseEffFunSuite:
   }
 
   test("ToString does not invent an instance for arrays"):
-    val source = "let text = to_str (ar_int_new 1);"
+    val source = "let text = to_str ([0]);"
     parseNotFailed(source).map { parsed =>
       val initial = prepareForTypeChecking(source, parsed)
       assertEquals(initial.errors, Vector.empty)

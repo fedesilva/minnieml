@@ -2,7 +2,7 @@ package mml.mmlclib.codegen.emitter
 
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
-import mml.mmlclib.ast.queries.NativeTypeQueries
+import mml.mmlclib.ast.queries.{IntrinsicBody, NativeTypeQueries}
 import mml.mmlclib.codegen.emitter.alias.AliasScopeEmitter
 import mml.mmlclib.codegen.emitter.compileExpr
 import mml.mmlclib.codegen.emitter.expression.{
@@ -206,8 +206,8 @@ private[emitter] def mergeFunctionBodyState(
     insideLoopifiedFunction = parent.insideLoopifiedFunction
   )
 
-/** Resolve the LLVM-level name for a memory function (__free_T, __clone_T). Native/stdlib functions
-  * use their raw name; user-generated functions use mangled name.
+/** Resolves the LLVM name of a destructor or clone function. A matching native body keeps the raw
+  * symbol. Other functions, including array intrinsics, take the module prefix.
   */
 private[emitter] def resolveMemFnLlvmName(
   fnName: String,
@@ -224,6 +224,11 @@ private[emitter] def resolveMemFnLlvmName(
     case _ => false
   if isNative then fnName else state.mangleName(fnName)
 
+/** Instructions for a complete function body and the value to return, if any. The final return
+  * follows the last emitted block, including the exit of an intrinsic loop.
+  */
+private[emitter] final case class FunctionBody(state: CodeGenState, operand: Option[String] = None)
+
 /** Compiles a regular (non-tail-recursive) lambda to LLVM IR. */
 private def compileRegularLambda(
   bnd:         Bnd,
@@ -234,6 +239,9 @@ private def compileRegularLambda(
   emittedName: String,
   linkage:     String = ""
 ): Either[CodeGenError, CodeGenState] =
+  def fromExpression(result: CompileResult): FunctionBody =
+    FunctionBody(result.state, Option.when(returnType != "void")(result.operandStr))
+
   for
     lowering <- ParameterLowering.from(lambda, paramTypes)
     paramScope <- lowering.argumentScope
@@ -244,8 +252,11 @@ private def compileRegularLambda(
       insideLoopifiedFunction = false
     )
     bodyRes <- lambda.body.terms match
+      case IntrinsicBody(intrinsic) =>
+        ArrayEmitter.compile(intrinsic, lambda, bodyState)
+
       case List(_: DataConstructor) =>
-        compileStructConstructor(bnd, lambda, bodyState, paramScope)
+        compileStructConstructor(bnd, lambda, bodyState, paramScope).map(fromExpression)
 
       case List(native: NativeImpl) =>
         for
@@ -263,16 +274,14 @@ private def compileRegularLambda(
             typeName,
             bodyState
           )
-        yield result
+        yield fromExpression(result)
 
-      case _ => compileExpr(lambda.body, bodyState, paramScope)
+      case _ => compileExpr(lambda.body, bodyState, paramScope).map(fromExpression)
   yield
-    val paramDecls   = lowering.declarations(state.resolvables)
-    val attrGroup    = if bnd.meta.exists(_.inlineHint) then "#1" else "#0"
-    val functionDecl = s"define $linkage$returnType @$emittedName($paramDecls) $attrGroup {"
-    val returnLine =
-      if returnType == "void" then "  ret void"
-      else s"  ret $returnType ${bodyRes.operandStr}"
+    val paramDecls     = lowering.declarations(state.resolvables)
+    val attrGroup      = if bnd.meta.exists(_.inlineHint) then "#1" else "#0"
+    val functionDecl   = s"define $linkage$returnType @$emittedName($paramDecls) $attrGroup {"
+    val returnLine     = bodyRes.operand.fold("  ret void")(op => s"  ret $returnType $op")
     val finalBodyState = bodyRes.state.emit(returnLine).emit("}").emit("")
     mergeFunctionBodyState(state, finalBodyState)
       .emitAll(renderFunctionLines(functionDecl, finalBodyState))

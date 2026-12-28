@@ -190,9 +190,11 @@ object DuplicateNameChecker:
           )
         )
       case lambda: Lambda => localDuplicateErrorsInLambda(lambda)
-      case group:  TermGroup => localDuplicateErrorsInExpr(group.inner)
-      case tuple:  Tuple => tuple.elements.toList.flatMap(localDuplicateErrorsInExpr)
-      case cond:   Cond =>
+      case _: Sequence | _: Indexed =>
+        TermTraversal.children(term).flatMap(localDuplicateErrorsInTerm)
+      case group: TermGroup => localDuplicateErrorsInExpr(group.inner)
+      case tuple: Tuple => tuple.elements.toList.flatMap(localDuplicateErrorsInExpr)
+      case cond:  Cond =>
         localDuplicateErrorsInExpr(cond.cond) ++
           localDuplicateErrorsInExpr(cond.ifTrue) ++
           localDuplicateErrorsInExpr(cond.ifFalse)

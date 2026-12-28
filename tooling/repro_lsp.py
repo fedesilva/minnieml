@@ -2,7 +2,6 @@
 import subprocess
 import sys
 import json
-import time
 import os
 import threading
 
@@ -78,20 +77,24 @@ def run():
         })
         print("Sent documentSymbol")
 
-        # Definition at a known location (unsafe_ar_int_set call)
-        # Line 131: unsafe_ar_int_set g_score i inf;
+        # g_score in the indexed assignment must resolve to the parameter of init_g.
+        lines = txt.splitlines()
+        declaration = next(n for n, text in enumerate(lines) if text.startswith("fn init_g "))
+        expected = {"line": declaration, "character": lines[declaration].index("g_score:")}
+        call = "g_score.![i] = inf"
+        line = next(n for n, text in enumerate(lines) if call in text)
         send({
              "jsonrpc": "2.0",
              "method": "textDocument/definition",
              "params": {
                  "textDocument": {"uri": "file:///tmp/astar.mml"},
-                 "position": {"line": 130, "character": 6} # 0-indexed line 130 = line 131
+                 "position": {"line": line, "character": lines[line].index(call)}
              },
              "id": 4
         })
-        print("Sent definition")
+        send({"jsonrpc": "2.0", "method": "shutdown", "id": 5})
 
-        # Read loop for stdout (JSON-RPC)
+        found_definition = False
         while True:
             line = process.stdout.readline()
             if not line: break
@@ -101,17 +104,27 @@ def run():
                 process.stdout.readline() # \r\n
                 body = process.stdout.read(cl).decode('utf-8')
                 msg = json.loads(body)
-                if 'error' in msg:
+                if msg.get("id") == 4:
+                    print(f"Score definition: {msg}")
+                    locations = msg.get("result") or []
+                    found_definition = (
+                        len(locations) == 1
+                        and locations[0]["uri"] == "file:///tmp/astar.mml"
+                        and locations[0]["range"]["start"] == expected
+                    )
+                elif 'error' in msg:
                     print(f"RECEIVED ERROR: {msg}")
                 elif 'method' in msg:
                     print(f"RECEIVED NOTIF: {msg['method']}")
                 else:
                     print(f"RECEIVED RESP: ID={msg.get('id')}")
+        return found_definition
 
     except Exception as e:
         print(f"Error: {e}")
     finally:
         process.terminate()
+        process.wait()
 
 if __name__ == "__main__":
-    run()
+    sys.exit(0 if run() else 1)

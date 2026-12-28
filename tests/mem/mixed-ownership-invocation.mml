@@ -43,4 +43,4 @@ fn run(remaining: Int, seed: Int, failures: Int): Int =
   ;
 ;
 
-pub fn main(args: StringArray): Int = run 4 (ar_str_len args) 0;;
+pub fn main(args: Array String): Int = run 4 (length args) 0;;

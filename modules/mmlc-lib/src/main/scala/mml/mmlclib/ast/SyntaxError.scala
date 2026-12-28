@@ -9,6 +9,8 @@ enum SyntaxError derives CanEqual:
   case InvalidExpressionSyntax
   case InvalidNumericLiteral
   case IntegerMagnitudeTooLarge
+  case ArrayArity(count: Int)
+  case ReservedArrayName
   case ExpectedType
   case InvalidTypeSyntax
   case EmptyStruct
