@@ -39,6 +39,33 @@ case class OwnershipPath(
 
   def overlaps(other: OwnershipPath): Boolean = atOrBelow(other) || other.atOrBelow(this)
 
+  /** Shortens a path that goes through one field twice, as in a tree of nested structs. It then
+    * ends before the second time and covers everything below that position.
+    */
+  def withoutRepeatedField: OwnershipPath =
+    val repeated = projections.indices.find { i =>
+      projections(i) != Projection.Element && projections.take(i).contains(projections(i))
+    }
+    repeated.fold(this)(i => copy(projections = projections.take(i)).below)
+
+  /** Limits a path that goes through one field twice, because each round of a recursion can add
+    * steps. The path then covers everything below the longest argument of the recursive call that
+    * it starts with. An argument itself stays as it is. A path that starts with no argument ends
+    * before the field repeats.
+    */
+  def cutAt(arguments: Set[OwnershipPath]): OwnershipPath =
+    val limited = withoutRepeatedField
+    if limited == this then this
+    else
+      arguments
+        .filter(start => ownerId == start.ownerId && projections.startsWith(start.projections))
+        .maxByOption(_.projections.size)
+        .fold(limited)(start => if start.projections == projections then this else start.below)
+
+  /** Continues this path with the steps of one that starts at a name for it. */
+  def continuedBy(path: OwnershipPath): OwnershipPath =
+    path.replacePrefix(OwnershipPath(path.ownerId, Nil), this)
+
   /** Adds one step. A step from an unknown position leads strictly below the last known one. */
   def project(step: Projection): OwnershipPath =
     if isExact then copy(projections = projections :+ step) else below

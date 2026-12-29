@@ -737,6 +737,9 @@ For nested arrays, updating `row.[0]` leaves `row` usable. Replacing an element
 of `rows` invalidates a row borrowed from `rows`. A fresh read starts a new borrow.
 The write installs the replacement before destroying the displaced value.
 
+Calling a closure that is stored in an array uses its slot until the call returns. The call
+cannot replace a slot of that array, because that would destroy what the closure captured.
+
 The compiler cannot inspect a native function. A call to one ends the element borrows
 of every array it receives, including arrays in struct fields. It can also call any
 function it receives, and pass it storage from its other arguments. When the compiler

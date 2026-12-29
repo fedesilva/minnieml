@@ -1,16 +1,17 @@
 # Array borrow checker: function summaries
 
-Status: **Design approved** on 2026-12-28. Nothing here is implemented.
+Status: **Design approved** on 2026-12-28. Implemented on 2026-12-29, and not accepted by the Author
+yet. The choices made during the implementation are in the
+[task file](../../../context/tasks/intrinsic-arrays.md#choices-for-the-author).
 
 This document describes how the array borrow checker should handle calls. It expands the
 [function summaries](../../../context/tasks/intrinsic-arrays.md#function-summaries-for-the-borrow-analysis)
 section of the intrinsic arrays task. **Decided** marks what the Author chose or approved.
 Section 12 lists the questions that are still open.
 
-"Today" means the checker in
-[ArrayBorrowAnalysis.scala](../../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ArrayBorrowAnalysis.scala).
-The verdicts given for today come from compiling the programs with the compiler installed on
-2026-12-28. The summaries are worked out by hand.
+"Today" means the checker before this design, as of commit `a472b33c`. The verdicts given for today
+come from compiling the programs with the compiler installed on 2026-12-28. The summaries are
+worked out by hand.
 
 ## Decisions
 
@@ -183,8 +184,10 @@ g:
 
 `g xs.[0] xs` is refused and `g xs.[0] ["b"]` is accepted.
 
-When both paths have the same owner, the answer does not depend on the caller. The function
-reports the error itself, or drops the condition.
+When both paths have the same owner and the write covers the element, the function reports the
+error itself. When the write goes to another part of that owner, the two parts are separate
+storage, except in a value that native code supplies: two fields of it can be one array. That
+condition is passed on, and only a native value turns it into an error.
 
 **Decided:** a module value can be an owner in a condition.
 
@@ -482,6 +485,50 @@ fn n1(h: (Unit -> Unit) -> Unit, f: Unit -> Unit): Unit =
 
 Today, twelve levels take 10 s. Treating closures with equal effects as the same would fix this
 program, and can be added if a real program needs it.
+
+### Arrays that a closure owns
+
+A returned or stored closure owns the arrays that it captured. Its callback can call it again:
+
+```mml
+fn make(): (Array String -> Unit) -> Unit =
+  let ys = ["old"];
+  ~{ g: (Array String -> Unit) -> g ys; };
+;
+pub fn main(): Unit =
+  let h = make ();
+  h { a: Array String ->      // a is ys
+    let s = a.[0];
+    h put;                    // writes ys
+    println s;                // refused
+  };
+;
+```
+
+`ys` has no name in `main`. The array therefore gets one name for all functions, made from the
+captured binding. Every closure of that lambda uses it. A closure that is read from a struct or an
+array uses it too, because only a closure that owns its captures can be stored.
+
+Two closures from two calls of `make` own different arrays with one name. With
+`let k = make ();` and `k put` in place of `h put`, the program is valid and is refused.
+
+### Closures in array slots
+
+Replacing a slot destroys the closure in it, with everything that it captured. That can happen
+while the closure runs:
+
+```mml
+let hs = [make ()];
+hs.[0] { a: Array String ->
+  let s = a.[0];
+  hs.[0] = make ();         // destroys the running closure and its array
+  println s;                // reads a released string
+};
+```
+
+The slot therefore has to outlast the call. The error is at `hs.[0]`, the function that is called.
+Writing another slot of `hs` counts too, as for every element. A function without captures has
+nothing to destroy, so its slot can be replaced.
 
 ## 6. Recursion
 
@@ -878,7 +925,9 @@ programs of the earlier reviews and on generated programs, and every difference 
 
 1. Is the list of checks that depend on the caller (section 7) complete?
 2. Can an argument of a recursive call grow by itself, for example when it comes from a result of
-   the same group? The cut would then not limit the number of paths.
+   the same group? The cut would then not limit the number of paths. **Answered during the
+   implementation:** yes, through a callback. The cut also applies to what the functions of a
+   recursive call produce. See choice 5 in the task file.
 3. How many conditions and applications do ordinary programs have? The number is finite, but no
    useful limit has been worked out.
 

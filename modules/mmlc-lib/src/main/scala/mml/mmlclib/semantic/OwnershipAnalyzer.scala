@@ -1,5 +1,6 @@
 package mml.mmlclib.semantic
 
+import cats.Eval
 import cats.data.State
 import cats.syntax.all.*
 import mml.mmlclib.ast.*
@@ -621,13 +622,16 @@ object OwnershipAnalyzer:
       lambda.captures.isEmpty && !lambda.meta.exists(_.isPartialApplication)
     )
 
-  /** Static return provenance requires proof of every result path, independently of Unowned. */
+  /** Static return provenance requires proof of every result path, independently of Unowned. The
+    * origins of an argument are found only when the result uses it. Most statements discard their
+    * value, and following each one through its callee would take exponential time.
+    */
   private def staticResultOrigins(
     value: Expr,
     scope: OwnershipScope
   ): Option[Set[NonOwningOrigin]] =
     type Origins = Set[NonOwningOrigin]
-    type Locals  = Map[String, Option[Origins]]
+    type Locals  = Map[String, Eval[Option[Origins]]]
 
     def fromTerm(
       term:   Term,
@@ -644,6 +648,7 @@ object OwnershipAnalyzer:
             ref.resolvedId.flatMap { id =>
               locals
                 .get(id)
+                .map(_.value)
                 .getOrElse(
                   scope.bindings
                     .get(id)
@@ -670,9 +675,10 @@ object OwnershipAnalyzer:
                     .zip(stage.arguments)
                     .flatMap: (param, argument) =>
                       param.id.map(
-                        _ ->
-                          (if lambda.borrowsArgument then none
-                           else fromTerm(argument, locals, active))
+                        _ -> Eval.later(
+                          if lambda.borrowsArgument then none
+                          else fromTerm(argument, locals, active)
+                        )
                       )
                   fromTerm(lambda.body, locals ++ supplied, active)
 
@@ -1262,16 +1268,23 @@ object OwnershipAnalyzer:
     * one covers the application and the other the reference inside it.
     */
   private def borrowedCallSite(error: SemanticError): Option[(String, SrcSpan)] = error match
-    case SemanticError.InvalidExpression(expr, OwnershipError.CallRequiresOwnership, _) =>
+    case SemanticError.InvalidExpression(expr, reason, _)
+        if hasProblem(reason, OwnershipError.CallRequiresOwnership) =>
       expr.terms match
         case List(ref: Ref) => ref.resolvedId.zip(ref.spanOpt)
         case _ => None
     case _ => None
 
+  private def hasProblem(reason: ExpressionError, problem: OwnershipError): Boolean =
+    reason match
+      case ErrorFromCall(error, _) => error == problem
+      case _ => reason == problem
+
   /** The location of an ownership error of one kind at a written expression. */
   private def expressionSite(error: SemanticError, problem: OwnershipError): Option[SrcSpan] =
     error match
-      case SemanticError.InvalidExpression(expr, `problem`, _) => expr.spanOpt
+      case SemanticError.InvalidExpression(expr, reason, _) if hasProblem(reason, problem) =>
+        expr.spanOpt
       case _ => None
 
   /** The location of a rejected transfer whose error names no written value. */
@@ -2880,6 +2893,10 @@ object OwnershipAnalyzer:
 
       case other =>
         (other, Nil, bindingIds)
+
+  /** Finds the parameters and new values of a lowered module that can outlive their function. */
+  private[semantic] def escapes(module: Module): Escapes =
+    ArrayBorrowAnalysis.escapes(module, ReturnOwnershipAnalysis.discover)
 
   /** Inserts cleanup calls and refreshes the resulting declarations before checking element
     * borrows. User-defined destructors can write to arrays seen by a caller.

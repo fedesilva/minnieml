@@ -1,0 +1,196 @@
+//
+// A name read from an array is a borrow. It ends when a slot of that array is written.
+// Run with: mmlc run mml/samples/array-borrows.mml
+//
+// Steps 1 to 7 show what the compiler can tell apart. Steps 8 to 11 show its limits.
+// Code after // without a space is refused. Uncomment one block at a time to see its error.
+
+
+struct Team { members: Array String, guests: Array String };
+
+let labels = ["red", "green"];
+
+// Borrows from source, writes to target, and then uses the borrow.
+// Nothing is wrong here unless a caller passes the same array twice.
+fn copy_first(source: Array String, target: Array String): Unit =
+  let first = source.[0];
+  target.[0] = "new";
+  println first;
+;
+
+// Runs action while an element of names is borrowed.
+fn around(names: Array String, action: Unit -> Unit): Unit =
+  let first = names.[0];
+  action ();
+  println first;
+;
+
+// Writes to back while an element of front is borrowed. The next round exchanges them.
+fn take_turns(front: Array String, back: Array String, n: Int): Unit =
+  let first = front.[0];
+  back.[0] = "round " ++ (to_str n);
+  println first;
+  if n > 0 then take_turns back front (n - 1); ;
+;
+
+// The ~ parameter makes count_and_drop receive ownership of names.
+// The array and its Strings are destroyed when the function finishes.
+fn count_and_drop(~names: Array String): Int = length names;;
+
+// The caller receives a copy made with ^, so it can outlive names.
+fn first_copy(names: Array String): String = ^names.[0];;
+
+// Without the ^, the result would borrow from an array that the caller may destroy.
+//fn first_borrow(names: Array String): String = names.[0];;
+
+pub fn main(): Unit =
+  println "1. A write ends the borrows of that array";
+
+  let names = ["Ada", "Grace"];
+  // Nothing is copied here. The array still owns the String.
+  let old_name = names.[0];
+  println old_name;  // Ada
+
+  // The write destroys the old String, so old_name has nothing to refer to.
+  names.[0] = "Alan";
+  //println old_name;
+
+  // Reading again starts a new borrow.
+  let new_name = names.[0];
+  println new_name;  // Alan
+
+  // A number is copied, so no write can end it.
+  let sizes = [10, 20];
+  let size = sizes.[0];
+  sizes.[0] = 30;
+  println (to_str size);  // 10
+
+  println "2. A copy survives the write";
+
+  let kept_name = ^names.[0];
+  names.[0] = "Barbara";
+  println kept_name;  // Alan
+
+  println "3. Nested arrays and struct fields are followed separately";
+
+  let rows = [["a", "b"], ["c"]];
+  let row = rows.[0];
+  // This replaces a String inside the row. The row itself stays in place.
+  row.[0] = "z";
+  println row.[0];  // z
+
+  // This replaces the whole row.
+  rows.[0] = ["new row"];
+  //println row.[0];
+
+  let team = Team ["Mary"] ["Edsger"];
+  let member = team.members.[0];
+  // Another field holds another array, so member is still valid.
+  team.guests.[0] = "Tony";
+  println member;  // Mary
+  // Uncommenting this write makes the println after it an error.
+  //team.members.[0] = "Donald"; println member;
+
+  println "4. Calls are checked with the arrays that they receive";
+
+  let left = ["left"];
+  let right = ["right"];
+  copy_first left right;  // left
+
+  // Here the write inside copy_first ends its own borrow. The error is at println first,
+  // inside copy_first, and it names this call as the cause.
+  //copy_first left left;
+
+  // copy_first can also receive a module array.
+  copy_first labels right;  // red
+
+  println "5. Functions passed as arguments are checked at the call";
+
+  // around does not know what action does. This call does: it writes another array.
+  around left { right.[0] = "changed"; };  // left
+  println right.[0];  // changed
+
+  // The same function with a closure that writes the borrowed array.
+  //around left { left.[0] = "changed"; };
+
+  // A closure keeps the borrows of the names it uses.
+  let shown = left.[0];
+  let show = { println shown; };
+  show ();  // left
+  left.[0] = "after show";
+  //show ();
+
+  println "6. Recursion is checked for every round";
+
+  // front and back are never the same array, although they exchange places.
+  take_turns ["a"] ["b"] 1;  // a, then round 1
+
+  // One array in both places is refused.
+  //take_turns left left 1;
+
+  println "7. A borrow cannot outlive its array";
+
+  let copied = first_copy names;
+  println copied;  // Barbara
+
+  // A slot owns its String, so it cannot take a borrowed one. Store a copy.
+  right.[0] = ^names.[0];
+  println right.[0];  // Barbara
+  //right.[0] = names.[0];
+
+  let last_name = names.[1];
+  println last_name;  // Grace
+  // names moves into the call, which destroys it.
+  println (to_str (count_and_drop names));  // 2
+  //println last_name;
+
+  println "8. Limit: indexes are not compared";
+
+  let pair = ["one", "two"];
+  let second = pair.[1];
+  println second;  // two
+  pair.[0] = "uno";
+  // Only slot 0 changed, so this would be safe. The compiler refuses it, because any
+  // write ends the borrows of the whole array. Read again, or copy before the write.
+  //println second;
+  println pair.[1];  // two
+
+  println "9. Limit: a value is either borrowed or new, not one or the other";
+
+  let use_pair = length pair > 1;
+  // One branch borrows an element and the other makes a new String. Using the result
+  // would be safe, but the compiler refuses it.
+  //let mixed = if use_pair then pair.[1]; else to_str 1;; println mixed;
+
+  // Copying in the first branch makes both results new.
+  let both_new = if use_pair then ^pair.[1]; else to_str 1;;
+  println both_new;  // two
+
+  println "10. Limit: an unknown function counts as one that writes";
+  // See apply_unknown below main. Nothing in this file calls it.
+
+  println "11. Limit: native code cannot be inspected";
+  // See use_native below main.
+
+  // A raw pointer that native code returns, such as a CharPtr, is not checked at all.
+  // Native code must not use it after the element is replaced.
+  // See "Array element borrows" in docs/memory-model.md.
+;
+
+
+// Step 10. No call supplies action, so the compiler assumes that it can write to names.
+// The function is accepted when every call passes one that only reads.
+//fn apply_unknown(names: Array String, action: Array String -> Unit): Unit =
+//  let first = names.[0];
+//  action names;
+//  println first;
+//;
+
+// Step 11. The compiler assumes that peek writes every slot of the array it receives,
+// even if the native code only reads.
+//fn peek(names: Array String): Unit = @metal:ffi;;
+//fn use_native(names: Array String): Unit =
+//  let first = names.[0];
+//  peek names;
+//  println first;
+//;

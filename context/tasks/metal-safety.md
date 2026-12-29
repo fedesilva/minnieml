@@ -154,6 +154,54 @@ not shown, assume the behavior in the description.
     println a.[0];                                          // reads the freed string
     ```
 
+20. **A native struct inside an MML struct.** `println v.s` is refused after the write, because all
+    native results count as one piece of storage. Through `Box` it is accepted: the constructor
+    does not keep the borrow.
+
+    ```mml
+    let v = view 1;       // v: View from C, type View = @metal:repr { s: String }
+    let b = Box v;        // struct Box { v: View }
+    let a = stored ();    // fn stored(): Array String
+    a.[0] = "new";
+    println b.v.s;        // accepted
+    ```
+
+21. **A closure in a slot that code outside the module calls.** The closure replaces its own slot,
+    and then reads a string that it owned. A direct call `kept.[0] ()` is refused. The same holds
+    for `f kept.[0]`, where `f` is a parameter that a C caller supplies.
+
+    ```mml
+    fn other(n: Int): Unit -> Unit = ~{ println (int_to_str n); };;
+    fn swap(~s: String): Unit -> Unit = ~{ kept.[0] = other 1; println s; };;
+    let kept: Array (Unit -> Unit) = [swap (int_to_str 1)];
+    pub fn main(): Unit = fire kept.[0];;    // fn fire(f: Unit -> Unit): Unit
+    ```
+
+22. **Code outside the module passes a function inside a struct.** `fire h` can call `h.run` with a
+    `Cb` of its own, whose function writes `ys`. The compiler counts only the functions that the
+    module puts into a `Cb`. With the function as a direct parameter of the closure it is refused.
+
+    ```mml
+    ~{ c: Cb -> c.put ys; }    // stored in h.run, struct Cb { put: Array String -> Unit }
+    // elsewhere, with `s` borrowed from `ys`:
+    fire h;                    // fn fire(h: Holder): Unit
+    println s;                 // accepted
+    ```
+
+23. **Code outside the module passes a function that returns a function.** The closure in `h.run`
+    is `~{ g: (Unit -> (Array String -> Unit)) -> let w = g (); w words; }`. If the module supplies
+    a function for `g`, only its result counts for `w`.
+
+24. **An error inside a closure that native code finds in a struct.** Passed directly, the closure
+    is refused. In a struct it is accepted when the module also calls it with a function that only
+    reads.
+
+    ```mml
+    ~{ g: (Array String -> Unit) -> let s = ys.[0]; g ys; println s; }    // stored in h.run
+    h.run see;
+    fire h;            // C can pass a function that writes
+    ```
+
 ### Accepted, and leaks
 
 11. **A native struct without a destructor that owns a field**, such as
@@ -188,7 +236,6 @@ not shown, assume the behavior in the description.
 ### Not verified
 
 - A function that C supplies and a module `let` holds may lose its tie to its argument.
-- A function parameter of a callback stands only for MML callers.
 
 ### Holes in the escape rule
 

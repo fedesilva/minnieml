@@ -10,7 +10,8 @@ class RecursiveCallableOwnershipTests extends BaseEffFunSuite:
 
   List(
     "direct" -> "apply_n f (n - 1) (f acc)",
-    "alias" -> "let next = f; apply_n next (n - 1) (next acc)"
+    "alias" -> "let next = f; apply_n next (n - 1) (next acc)",
+    "conditional" -> "let next = if n == 1 then f; else f;; apply_n next (n - 1) (f acc)"
   ).foreach { (form, step) =>
     test(s"$form recursive callback forwarding accepts an observed target") {
       semNotFailed(s"""
@@ -107,6 +108,35 @@ class RecursiveCallableOwnershipTests extends BaseEffFunSuite:
       assertContractFailure(source, "f (int_to_str n)")
     }
   }
+
+  for (name, next, others) <- List(
+      ("itself", "drive g (n - 1)", ""),
+      ("itself in a conditional", "drive (if n == 1 then g; else g;) (n - 1)", ""),
+      (
+        "another one that passes it back",
+        "other g (n - 1)",
+        "pub fn other(h: String -> Int, n: Int): Int = if n == 0 then 0; else drive h (n - 1);;;"
+      )
+    )
+  do
+    test(s"a callback that a public function passes only to $name remains unknown") {
+      val source = s"""
+        fn known(text: String): Int = text.length;;
+        fn run(f: String -> Int, n: Int): Int =
+          if n == 0 then 0;
+          else f (int_to_str n) + run f (n - 1);
+          ;
+        ;
+        pub fn drive(g: String -> Int, n: Int): Int =
+          if n == 0 then 0;
+          else run g 3 + $next;
+          ;
+        ;
+        $others
+        fn example(): Int = run known 3;;
+      """
+      assertContractFailure(source, "f (int_to_str n)")
+    }
 
   test("a recursive returned callable does not establish a forwarding contract") {
     val source = """

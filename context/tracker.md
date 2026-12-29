@@ -27,8 +27,8 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
 - **Status:** in_progress
-- **Current focus:** Plan the function summaries that replace the call handling of the borrow
-  analysis. Storage placement follows separately.
+- **Current focus:** The Author's review of the function summaries, which now handle calls in the
+  borrow analysis. Storage placement follows separately.
 
 
 ### Library output

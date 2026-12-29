@@ -11,8 +11,8 @@ class ArrayBorrowTests extends BaseEffFunSuite:
 
   private def rejected(source: String, expected: OwnershipError) =
     semState(source).map { state =>
-      val errors = state.errors.collect {
-        case SemanticError.InvalidExpression(_, problem: OwnershipError, _) => problem
+      val errors = state.errors.collect { case OwnershipProblem(_, problem) =>
+        problem
       }
       assert(errors.contains(expected), s"Expected $expected, found ${state.errors}")
     }
@@ -25,9 +25,11 @@ class ArrayBorrowTests extends BaseEffFunSuite:
 
   /** The start and end of each reported error of one kind. */
   private def ranges(errors: List[SemanticError], problem: OwnershipError) =
-    errors.collect { case SemanticError.InvalidExpression(expr, `problem`, _) =>
-      expr.spanOpt.map(span => (span.start.index, span.end.index))
-    }
+    errors
+      .collect { case OwnershipProblem(expr, `problem`) =>
+        expr
+      }
+      .map(_.spanOpt.map(span => (span.start.index, span.end.index)))
 
   /** Checks where errors of one kind start. The source may have errors of other kinds. */
   private def reportsAt(source: String, problem: OwnershipError, uses: List[Int]) =
@@ -2116,6 +2118,30 @@ fn example(cell: Cell): Array Cell =
         _ <- semNotFailed(example("ys"))
       yield ()
 
+  for (name, call) <- List(
+      "a closure in an array" -> "fire_all [~{ poke (); }]",
+      "a closure in a struct" -> "fire_holder (Holder ~{ poke (); })"
+    )
+  do
+    test(s"a native function can call a local function that $name captured"):
+      def example(read: String): String = s"""
+        struct Holder { run: Unit -> Unit };
+        fn fire_holder(~h: Holder): Unit = @metal:ffi;;
+        fn fire_all(fs: Array (Unit -> Unit)): Unit = @metal:ffi;;
+        let xs = ["x"];
+        let ys = ["y"];
+        pub fn main(): Unit =
+          fn poke(): Unit = xs.[0] = "new";;
+          let old = $read.[0];
+          $call;
+          println old;
+        ;
+      """
+      for
+        _ <- rejected(example("xs"), OwnershipError.InvalidatedElement)
+        _ <- semNotFailed(example("ys"))
+      yield ()
+
   test("a recursive callback can write to any depth of its argument"):
     def example(step: String): String = s"""
       struct Node { words: Array String, children: Array Node };
@@ -2132,8 +2158,11 @@ fn example(cell: Cell): Array Cell =
         println old;
       ;
     """
+    val wrong = example("m.words.[0] = \"new\";")
+    // The write counts for everything below the argument, so the argument itself has an error too.
+    val uses = List(wrong.indexOf("m.children"), wrong.lastIndexOf("old"))
     for
-      _ <- rejected(example("m.words.[0] = \"new\";"), OwnershipError.InvalidatedElement)
+      _ <- reportsAt(wrong, OwnershipError.InvalidatedElement, uses)
       _ <- semNotFailed(example("println m.words.[0];"))
     yield ()
 
@@ -2165,8 +2194,10 @@ fn example(cell: Cell): Array Cell =
           println old;
         ;
       """
+      val wrong = example("m.words.[0] = \"new\";")
+      val uses  = List(wrong.indexOf("m.children"), wrong.lastIndexOf("old"))
       for
-        _ <- rejected(example("m.words.[0] = \"new\";"), OwnershipError.InvalidatedElement)
+        _ <- reportsAt(wrong, OwnershipError.InvalidatedElement, uses)
         _ <- semNotFailed(example("println m.words.[0];"))
       yield ()
 
@@ -2739,6 +2770,38 @@ fn example(cell: Cell): Array Cell =
         println xs.[0];
       ;
     """).void
+
+  /** A function that writes to its first array, and forty more. Each of these calls the one before
+    * it four times, with every pair of its two arrays.
+    */
+  private val branchingCalls =
+    val first = """fn f0(a: Array String, b: Array String): Unit = a.[0] = "new";;"""
+    val rest = (1 to 40).map { level =>
+      val callee = s"f${level - 1}"
+      val calls  = List("a b", "b a", "a a", "b b").map(args => s"$callee $args").mkString("; ")
+      s"fn f$level(a: Array String, b: Array String): Unit = $calls;;"
+    }
+    (first +: rest).mkString("\n")
+
+  test("a chain of functions that each make four calls is analyzed in time"):
+    analyzedInTime(s"""
+      $branchingCalls
+      fn run(xs: Array String, ys: Array String): Unit =
+        f40 xs ys;
+        println xs.[0];
+      ;
+    """)
+
+  test("a write at the end of a long chain of calls ends a borrow"):
+    val source = s"""
+      $branchingCalls
+      fn run(xs: Array String, ys: Array String): Unit =
+        let old = ys.[0];
+        f40 xs ys;
+        println old;
+      ;
+    """
+    reportsAt(source, OwnershipError.InvalidatedElement, List(source.lastIndexOf("old")))
 
   test("a chain of ten conditionals over one nested callback is analyzed in time"):
     val chain = (1 to 10)

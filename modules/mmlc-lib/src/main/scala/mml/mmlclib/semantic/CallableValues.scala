@@ -41,14 +41,17 @@ final case class CallableValues private (
       if lambda.params.isEmpty then List(false).drop(supplied.size)
       else remainingParams.map(_.consuming)
 
-  /** Known targets remain usable beside unknown alternatives. Back edges name enclosing forwarding
-    * bindings whose incoming sources are still being resolved.
+  /** A binding, and the part of its value that is being resolved. */
+  private type Lookup = (String, Access)
+
+  /** Known targets remain usable beside unknown alternatives. Back edges name enclosing lookups of
+    * forwarded values whose incoming sources are still being resolved.
     */
   private case class OriginResult(
     known:      List[Origin],
     unknown:    Boolean,
     references: List[Ref]   = Nil,
-    backEdges:  Set[String] = Set.empty
+    backEdges:  Set[Lookup] = Set.empty
   ):
 
     def complete: Boolean = !unknown && backEdges.isEmpty
@@ -65,10 +68,10 @@ final case class CallableValues private (
       known.map(f).foldLeft(OriginResult(Nil, unknown, backEdges = backEdges))(_ ++ _)
 
     /** A forwarding cycle needs a concrete source or a dependency on an enclosing cycle. */
-    def closeForwarding(id: String): OriginResult =
-      if !backEdges.contains(id) then this
+    def closeForwarding(lookup: Lookup): OriginResult =
+      if !backEdges.contains(lookup) then this
       else
-        val remaining = backEdges - id
+        val remaining = backEdges - lookup
         copy(unknown = unknown || (known.isEmpty && remaining.isEmpty), backEdges = remaining)
 
     /** Without a known target there is no inferred parameter contract to compare. Nullary targets
@@ -146,20 +149,31 @@ final case class CallableValues private (
       source:      CallableValues.SlotSource,
       access:      Access,
       seen:        Set[String],
-      environment: Map[String, LexicalValue]
+      environment: Map[String, LexicalValue],
+      forwarding:  Set[Lookup]
     ): List[OriginResult] =
+      val lookup = source.parameterId -> access
       // A write through an alias can occur outside this lexical call, so the arguments come from
       // the whole module.
       bindings.getOrElse(source.parameterId, Nil).map { actual =>
-        if seen.contains(source.parameterId) then unknownOrigins
+        if seen.contains(source.parameterId) then repeated(lookup, forwarding)
         else
           val next = seen + source.parameterId
           if source.initializer then
             resolve(actual, access.root, next, environment, Set.empty).flatMap { callback =>
               resolve(callback.lambda.body, access, next, callback.environment, Set.empty)
             }
-          else resolve(actual, access, next, environment, Set.empty)
+          else
+            resolve(actual, access, next, environment, forwarding + lookup).closeForwarding(lookup)
       }
+
+    /** The result of a lookup that leads back to its own binding. A value that is only passed along
+      * or stored again adds no function, so it leaves the result to the enclosing lookup.
+      */
+    def repeated(lookup: Lookup, forwarding: Set[Lookup]): OriginResult =
+      if closeForwardingCycles && forwarding.contains(lookup) then
+        OriginResult(Nil, unknown = false, backEdges = Set(lookup))
+      else unknownOrigins
 
     /** Join the values that can occupy a slot of this element type. A native function can store a
       * callable whose contract is absent from the module, so no writer establishes the contract.
@@ -168,22 +182,120 @@ final case class CallableValues private (
       element:     ConcreteTypeKey,
       access:      Access,
       seen:        Set[String],
-      environment: Map[String, LexicalValue]
+      environment: Map[String, LexicalValue],
+      forwarding:  Set[Lookup]
     ): OriginResult =
       if nativeInputs(element) then unknownOrigins
       else
         slotSources
           .getOrElse(element, Nil)
-          .flatMap(storedOrigins(_, access, seen, environment))
+          .flatMap(storedOrigins(_, access, seen, environment, forwarding))
           .reduceOption(_ ++ _)
           .getOrElse(unknownOrigins)
+
+    /** Joins the values of a binding. In observed calls, a parameter that is passed along through
+      * several functions is followed once, however many calls pass it.
+      */
+    def incoming(
+      id:          String,
+      access:      Access,
+      seen:        Set[String],
+      environment: Map[String, LexicalValue],
+      forwarding:  Set[Lookup]
+    ): OriginResult =
+      def sources(name: String): List[Expr] = bindingValues.getOrElse(
+        name,
+        index.lookup(name).collect { case bnd: Bnd => bnd.value }.toList
+      )
+
+      /** The binding that a value passes along, if it can be followed once for all calls. */
+      def passedAlong(value: Expr): Option[String] = if exactCalls then none else forwarded(value)
+
+      /** The values of one binding.
+        *
+        * @param passed
+        *   The names whose values it receives.
+        * @param results
+        *   What its other values lead to, and one result for each name of an enclosing lookup.
+        */
+      case class Followed(name: String, passed: List[String], results: List[OriginResult])
+
+      /** The path to a binding holds the names passed along on the way, which are lookups in
+        * progress for its values.
+        */
+      @scala.annotation.tailrec
+      def follow(
+        pending: List[(String, Set[String])],
+        visited: Set[String],
+        found:   List[Followed]
+      ): List[Followed] =
+        pending match
+          case Nil => found
+          case (name, path) :: rest =>
+            val names = path + name
+            val values =
+              if access.fromSlot && externalParameters(name) then Nil else sources(name)
+            val (passed, others) = values.partitionMap(value => passedAlong(value).toLeft(value))
+
+            val lookups = names.map(_ -> access)
+            val results =
+              if values.isEmpty then List(unknownOrigins)
+              else
+                others.map(resolve(_, access, seen ++ names, environment, forwarding ++ lookups)) ++
+                  passed
+                    .filter(next => seen.contains(next))
+                    .map(next => repeated(next -> access, forwarding))
+
+            val next = passed.distinct.filterNot(next => visited(next) || seen.contains(next))
+            follow(
+              next.map(_ -> names) ++ rest,
+              visited ++ next,
+              Followed(name, passed, results) :: found
+            )
+
+      val followed = follow(List(id -> Set.empty), Set(id), Nil)
+      val names    = followed.map(_.name).toSet
+
+      /** The followed names that a result leads back to, as for a conditional between them. None if
+        * the result has a value from elsewhere.
+        */
+      def backTo(result: OriginResult): Option[Set[String]] =
+        val lookups = names.map(_ -> access)
+        val only    = result.known.isEmpty && !result.unknown && result.backEdges.nonEmpty
+        Option.when(only && result.backEdges.subsetOf(lookups))(result.backEdges.map(_._1))
+
+      /** The names that receive a value from elsewhere, directly or from another one of them. */
+      @scala.annotation.tailrec
+      def supplied(known: Set[String]): Set[String] =
+        val next = followed.filter { binding =>
+          (binding.passed ++ binding.results.flatMap(backTo).flatten).exists(known)
+        }
+        val added = next.map(_.name).toSet -- known
+        if added.isEmpty then known else supplied(known ++ added)
+
+      val direct = followed.filter(_.results.exists(backTo(_).isEmpty)).map(_.name).toSet
+      // Only code outside the module can call a function that nothing but itself calls.
+      val isOpen = !names.forall(supplied(direct))
+      val joined = followed.flatMap(_.results).foldLeft(OriginResult(Nil, unknown = isOpen))(_ ++ _)
+
+      joined.backEdges
+        .filterNot(forwarding)
+        .foldLeft(joined)(_.closeForwarding(_))
+
+    /** The binding that an expression only names. */
+    def forwarded(value: Term): Option[String] = value match
+      case _ if !recovery.isAvailable(value) => none
+      case Expr(terms = List(term)) => forwarded(term)
+      case group: TermGroup => forwarded(group.inner)
+      case ref:   Ref if ref.qualifier.isEmpty => ref.resolvedId
+      case _ => none
 
     def resolve(
       value:       Term,
       access:      Access,
       seen:        Set[String],
       environment: Map[String, LexicalValue],
-      forwarding:  Set[String]
+      forwarding:  Set[Lookup]
     ): OriginResult =
       value match
 
@@ -208,42 +320,25 @@ final case class CallableValues private (
 
         case ref @ Ref(qualifier = Some(struct)) =>
           val field = access.field(fieldId(ref))
-          access.retain(ref, resolve(struct, field, seen, environment, Set.empty))
+          access.retain(ref, resolve(struct, field, seen, environment, forwarding))
 
         case ref: Ref =>
           val result = ref.resolvedId.fold(unknownOrigins) { id =>
-            if seen.contains(id) then
-              if closeForwardingCycles && access.steps.isEmpty && forwarding.contains(id) then
-                OriginResult(Nil, unknown = false, backEdges = Set(id))
-              else unknownOrigins
+            if seen.contains(id) then repeated(id -> access, forwarding)
             else
-              val nextForwarding =
-                if closeForwardingCycles && access.steps.isEmpty then forwarding + id
-                else Set.empty[String]
-              val origins = environment.get(id) match
+              environment.get(id) match
 
                 case Some(source) =>
                   val callerSeen = if exactCalls then source.seen else seen + id
                   resolve(source.value, access, callerSeen, source.environment, Set.empty)
 
-                case None if access.fromSlot && externalParameters(id) => unknownOrigins
-
-                case None =>
-                  val sources = bindingValues.getOrElse(
-                    id,
-                    index.lookup(id).collect { case bnd: Bnd => bnd.value }.toList
-                  )
-                  sources
-                    .map(resolve(_, access, seen + id, environment, nextForwarding))
-                    .reduceOption(_ ++ _)
-                    .getOrElse(unknownOrigins)
-
-              origins.closeForwarding(id)
+                case None => incoming(id, access, seen, environment, forwarding)
           }
           access.retain(ref, result)
 
         case app: App =>
-          // Calls and field projections start a new forwarding path: their results may differ.
+          // The result of a call can differ from its arguments, so it starts a new forwarding path.
+          // Reading an element or a constructor's field passes a value along.
           stages(app).lastOption.fold(unknownOrigins) { stage =>
             val calleeId = stage.callee match
               case ref: Ref => ref.resolvedId
@@ -262,7 +357,7 @@ final case class CallableValues private (
               else
                 def argument(value: LexicalValue, rest: Access): OriginResult =
                   val prior = if exactCalls then value.seen else seen
-                  resolve(value.value, rest, prior, value.environment, Set.empty)
+                  resolve(value.value, rest, prior, value.environment, forwarding)
 
                 val operation = IntrinsicBody.operation(origin.lambda)
                 if operation.exists(_.readsElement) then
@@ -280,7 +375,9 @@ final case class CallableValues private (
                   val key = stage.resultType
                     .flatMap(TypeQueries.asArray(_, index))
                     .flatMap(array => ConcreteTypeKey.from(array.element, index).toOption)
-                  key.fold(unknownOrigins)(elementOrigins(_, access.tail, seen, environment))
+                  key.fold(unknownOrigins)(
+                    elementOrigins(_, access.tail, seen, environment, forwarding)
+                  )
                 else
                   constructorField(origin.lambda, access, supplied) match
                     case Some(value) => argument(value, access.tail)
@@ -312,15 +409,23 @@ final case class CallableValues private (
 
   /** True when `lambdas` returns every function that the term can be. */
   def hasOnlyKnownLambdas(term: Term): Boolean =
-    val result = resolveOrigins(term, bindings, exactCalls = false)
-    !result.unknown && result.known.nonEmpty && result.known.forall(_.supplied.isEmpty)
+    val result = resolveOrigins(term, bindings, exactCalls = false, closeForwardingCycles = true)
+    result.complete && result.known.nonEmpty && result.known.forall(_.supplied.isEmpty)
 
-  /** Possible lambda values of a term. A scalar cannot hold a function. Following every caller of a
-    * scalar parameter would revisit both branches at each level of a branching call chain.
+  /** Possible lambda values of a term. A term of another known type has none. Following every
+    * caller of such a parameter would revisit each argument at every level of a branching call
+    * chain.
     */
   def lambdas(term: Term): List[Lambda] =
-    if TypeQueries.valueType(term, index).exists(TypeMemoryQueries.copiesByValue(_, index)) then Nil
+    if TypeQueries.valueType(term, index).exists(excludesFunction) then Nil
     else origins(term).collect { case Origin(lambda, Nil, _) => lambda }
+
+  /** True for a resolved type that is neither a function nor a type variable. */
+  private def excludesFunction(tpe: Type): Boolean =
+    TypeQueries.canonical(tpe, index).exists {
+      case _: (TypeFn | TypeVariable) => false
+      case _ => true
+    }
 
   /** A proof requires every lexical alternative; observed call arguments cannot close a formal. */
   def provenLambdas(term: Term): Option[List[Lambda]] =

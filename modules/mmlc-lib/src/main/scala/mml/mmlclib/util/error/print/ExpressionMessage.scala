@@ -79,6 +79,9 @@ def expressionMessage(error: ExpressionError): String = error match
     "A borrowed array element cannot escape or supply ownership. Clone the element first."
   case OwnershipError.InvalidArrayInitializer =>
     "An array initializer must be reusable and supply an independent owned value for each slot."
+  case ErrorFromCall(error, call) =>
+    val position = s"[${call.start.line}:${call.start.col}]"
+    s"${expressionMessage(error)} The call at $position causes this error."
   case OwnershipError.CloneReturnsBorrowed =>
     "Clone must return an independently owned value; returning its borrowed input is invalid"
   case DestructionError.MissingFieldDestructor(field) =>

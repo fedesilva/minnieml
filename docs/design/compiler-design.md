@@ -489,7 +489,8 @@ preserves annotation ownership without repeating parenthesized subexpressions.
 
 `NoCut` contains nested commitments within selectable terms, allowing grouped lambda values
 without a field-selection suffix and malformed terms to reach enclosing expression recovery.
-The sequence lookahead also contains cuts because it only probes for another expression.
+A sequence also contains cuts, so that a semicolon without an expression after it ends the
+sequence. Each statement is parsed once.
 Field selections retain their qualifier tree and final-field annotation; successful source
 spans end at the owned closer or field name, independently of a following annotation.
 
@@ -1562,10 +1563,11 @@ immediate bodies, retaining returned alias identities without executing uncalled
 Parameter alternatives must agree before they authorize consuming arguments. A known target
 beside an unresolved alternative cannot supply a parameter contract; it remains available for
 flow propagation. A complete lexical proof can resolve conservative cycles in observed flow.
-For parameter contracts, a recursive forwarding edge refers back to the same binding's
-incoming sources. The cycle closes when those sources establish callable origins; unknown
-incoming alternatives and cycles without a concrete source remain unresolved. Calls and field
-projections interrupt forwarding because their results may differ from their operands.
+For parameter contracts and the known targets of a function value, a recursive forwarding edge
+refers back to the same binding's incoming sources. The cycle closes when those sources establish
+callable origins; unknown incoming alternatives and cycles without a concrete source remain
+unresolved. Reading an element or a constructor's field passes a value along. The result of a
+call interrupts forwarding because it may differ from the call's operands.
 This cycle handling does not turn observed callers into lexical invocation proofs.
 Entirely unknown targets retain the default non-consuming argument behavior.
 Return contracts, allocation detection, and static-result proofs describe the final completed
@@ -2026,27 +2028,63 @@ array to `main` and destroys it after the call.
 `ArrayBorrowAnalysis` tracks paths from binding IDs through declared fields and
 index-independent element projections. A write expires earlier loans below a slot.
 The analysis follows global aliases and runs after ownership inserts cleanup calls,
-so a user-defined element destructor can invalidate a borrow in its caller. Each call
-substitutes actual arguments and captures before checking effects in evaluation order.
+so a user-defined element destructor can invalidate a borrow in its caller.
 A partial application binds operands and runs its operation when invoked.
 
-A recursive call reuses the summary of an active call when its arguments and captures
-overlap in the same way, whatever their storage is called. Otherwise the body is checked
-again. Each summary holds the writes and returned paths, and evaluation repeats until it
-stops growing. Two approximations bound the number of summaries. When the inputs of a
-recursive call reach the same field twice relative to each other, each path is cut before
-its second entry to a field and covers everything below. When a closure captures earlier
-copies of itself, the copies are merged and share their captures. A call to a captured
-copy then counts as a recursive call. A closure that captures merged closures joins them
-when they already hold one of its lambdas.
+A function body is evaluated with its parameters and captures as unknown inputs. The
+result is a summary of what one call does:
+
+- The returned value, the writes, the errors and the moves between owners.
+- Conditions. A condition is a use that is an error for some callers only. An example is a
+  borrow from one parameter that is used after a write through another parameter. The use is
+  an error when both are the same array.
+- Unknown calls. An unknown call runs a function that the caller supplies. It keeps its
+  arguments, and its result is one more unknown of the summary.
+
+A call replaces the inputs of the summary with its arguments and captures. It then makes the
+unknown calls whose function is known. Each condition becomes an error, is dropped, or passes on
+to the summary of the current function. An error that a call causes names that call. Two parts of
+one value are separate storage unless native code supplies the value, so a borrow of one part and
+a write to another also give a condition. A
+parameter for which the module supplies no function counts as an unknown function, which can
+write every slot that it receives. A body has one summary for each combination of argument
+properties that change its checks, such as an owned or a borrowed struct.
+
+Functions can call each other, so the summaries start empty and are computed again until none
+changes. A new result is added to the earlier one. A call that completes unknown calls has an entry of its own in this computation,
+because the supplied functions can lead back to it. These rules keep the number of values
+finite:
+
+- In a recursive call, a path that enters one field twice is cut at the argument that it
+  starts with. It then covers everything below that argument.
+- A result has one name for all rounds of a recursion.
+- Local arrays of one binding count as one array when a condition or an unknown call mentions
+  them in exactly the same places. The others have numbers that keep them apart.
+- Closures that contain a closure of their own lambda share one set of captures for each lambda.
+
+An array that a closure owns has one name in every function, made from the captured binding. A
+closure in a struct or an array is found by lookup, so its creating function and its caller
+could not agree on another name. Only a closure that owns its captures can be stored or
+returned, so no other name of the array is in use. All closures of one lambda share the name,
+and count as owners of one array.
+
+A closure in an array slot is in use until its call returns. Replacing the slot destroys what
+the closure captured, so a call that can write any slot of that array is an error. The rule
+does not apply when every function that the call can run is known there and has no captures.
+A function parameter counts as one that can have captures.
+
+`ArrayBorrowAnalysis.escapes` uses the moves in the summaries to find the parameters and new
+values that can outlive their function. No phase uses the answer yet.
 
 Native calls write every slot reachable from their array arguments and invoke every
 function that they receive. Those functions can receive the other arguments. A function
 argument with known targets runs those targets. A function in a struct field or an array
 slot is found by type, and so is a function argument that can be an unknown function. The
-call then applies the writes to module values of every function of that type that the
-module uses as a value. The analysis computes those writes once per type. One such function
-can make another native call, so the computation repeats until no type gains a write.
+call then applies the writes of every function of that type that the module uses as a value,
+if they reach module values, native storage or arrays that closures own. A function that
+runs this way can receive a function that the module does not show, which writes every array
+that it receives. The analysis computes those writes once per type. One such function can
+make another native call, so the computation repeats until no type gains a write.
 
 Results that native calls do not allocate share one native storage path and the paths of
 the arguments. A result also borrows the array elements that it could be part of. A raw

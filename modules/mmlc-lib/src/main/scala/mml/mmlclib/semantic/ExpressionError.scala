@@ -37,6 +37,13 @@ enum OwnershipError extends ExpressionError:
   case ElementEscape
   case InvalidArrayInitializer
 
+/** An ownership error inside a function that only some of its callers cause.
+  *
+  * @param call
+  *   The first call that causes it.
+  */
+final case class ErrorFromCall(error: OwnershipError, call: SrcSpan) extends ExpressionError
+
 enum DestructionError extends ExpressionError:
   case MissingStructFieldDestructor
   case MissingElementDestructor(element: Type)
