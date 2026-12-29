@@ -1319,8 +1319,8 @@ Storage that native code shares, keeps or returns is covered by
 covers the stack overflow on long expressions and literals.
 
 [Integer arithmetic](defined-int-arithmetic.md) and the
-[bounds check calls](array-bounds-check-freeze.md) are implemented on this branch. Their
-task files still describe the work as open.
+[bounds check calls](array-bounds-check-freeze.md) are complete, with their evidence in those
+task files.
 
 ### Limitations and related work
 
