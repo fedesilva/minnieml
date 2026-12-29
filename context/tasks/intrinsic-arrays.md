@@ -30,20 +30,20 @@
       [Results](#review-of-the-corrections).
    5. [x] **complete** — Fix [open findings](#open-findings) 4, 7, 8, 9, 11, 17 and 18.
       [Results](#open-findings-fixed).
-4. [ ] **in_progress** — Replace call handling in the borrow analysis with
+4. [x] **complete** — Replace call handling in the borrow analysis with
    [function summaries](#function-summaries-for-the-borrow-analysis).
    1. [x] **complete** — Settle the design in the
       [spec](../../docs/brainstorming/language/array-borrow-checker.md).
-   2. [ ] **in_progress** — Implement function summaries and replace the call handling, following
+   2. [x] **complete** — Implement function summaries and replace the call handling, following
       the [plan](#implementation-plan).
-   3. [ ] **in_progress** — Close open finding 13: the analysis ends on the three confirmed
-      shapes and on the program that crashes, each with a test. Implemented, with tests.
-   4. [ ] **in_progress** — Close open finding 14: a recursive function can call the functions
-      in an array parameter, with a test. Implemented, with tests.
-   5. [ ] **in_progress** — Close open findings 5 and 17, each with a test: analysis time stays
-      bounded on repeated calls, and a refused write gives one error. Implemented, with tests.
-      Finding 5 has two other causes that stay open.
-   6. [ ] **in_progress** — Compare verdicts with the current compiler over the review programs
+   3. [x] **complete** — Close open finding 13: the analysis ends on the three confirmed
+      shapes and on the program that crashes, each with a test.
+   4. [x] **complete** — Close open finding 14: a recursive function can call the functions
+      in an array parameter, with a test.
+   5. [x] **complete** — Close open findings 5 and 17, each with a test: analysis time stays
+      bounded on repeated calls, and a refused write gives one error. Finding 5 has other causes,
+      which the Author accepted.
+   6. [x] **complete** — Compare verdicts with the current compiler over the review programs
       and generated programs, and list every difference. [Results](#comparison-with-a472b33c).
 5. [ ] **in_progress** — Verify compiler behavior and ownership, review, and obtain signoff.
 6. [ ] **design** — [Optimize storage placement](#storage-placement-optimization) after the heap-backed implementation.
@@ -249,8 +249,8 @@ time on the exponential and non-terminating cases.
 
 #### Implementation plan
 
-- **Approval:** granted, for all checkpoints without a stop between them. The Author reviews the
-  result at the end. Commits are not authorized.
+- **Approval:** granted, for all checkpoints without a stop between them.
+- **Signoff:** granted by the Author on 2026-12-29, after the open risks were decided one by one.
 
 **Progress.**
 
@@ -432,9 +432,9 @@ macOS arm64, 2026-12-29.
   54. `make -C benchmark clean` and `make -C benchmark mml` built 27 targets.
 - Linux AArch64, in a container: 828 of 828 selected tests. Emulated Linux x86-64: the same 828 in
   batches of 559, 54, 26, 60, 45 and 84.
-- Four rounds of `code-review`, the last three only for corrections. The last one found no wrong
-  program that the change newly accepts. Its low findings are corrected. Those last edits changed
-  comments, tests and one redundant expression, and had no review of their own.
+- Five rounds of `code-review`, the last four only for corrections. The fourth found no wrong
+  program that the change newly accepts, and its low findings are corrected. The fifth reviewed
+  those corrections and is clean. It named one comment line of 101 characters, which is corrected.
 
 The new code replaces the old code in place. There is never a second analysis behind a switch.
 Between checkpoints A and C some tests fail; each checkpoint lists which ones and why. No
@@ -698,10 +698,8 @@ spec gives no answer, the choice never accepts a wrong program.
       nothing is used afterwards. This program runs without an error today, because the closure
       reads `n` before the callback. Its environment is released while it runs.
     - **Cost:** a handler in an array cannot replace itself or another handler of that array.
-      Functions without captures can, with two exceptions that `a472b33c` accepts. One is a call
-      through a parameter, such as `dispatch table.[0]`, where the function counts as unknown. The
-      other is an array whose element type another array uses for closures with captures, as in
-      [open finding 1](#open-findings).
+      Functions without captures can, with the exceptions in
+      [open finding 22](#open-findings), which `a472b33c` accepts.
     - **Alternative:** refuse it only if the closure uses an array or a string that it owns after the
       write. A captured number then depends on the order in which the generated code reads it.
 
@@ -726,7 +724,7 @@ through aliases and calls while allowing fresh reads.
 ### Host and installed compiler
 
 These runs were made on 2026-12-28, before function summaries. The
-[checks of the function summaries](#checks-of-the-function-summaries) cover the working copy.
+[checks of the function summaries](#checks-of-the-function-summaries) cover the current code.
 The full host run, the smoke checks, the installed compiler, the memory fixtures and the
 benchmark build are for the code of `a472b33c`. The focused run, the language
 server checks and every bullet after the benchmark build were made on an earlier build.
@@ -980,8 +978,8 @@ The working copy fixes these open findings, each with a test unless noted.
 ### Open findings
 
 No finding below reads or writes invalid memory in MML code alone. Finding 15 depends on
-what native code does. Findings 13, 14 and 17 describe the compiler of `a472b33c`. The working
-copy corrects them with [function summaries](#function-summaries-for-the-borrow-analysis), and
+what native code does. Findings 13, 14 and 17 describe the compiler of `a472b33c`. They are
+corrected with [function summaries](#function-summaries-for-the-borrow-analysis), and
 the part of finding 5 that concerns calls and recursions.
 
 Findings that predate the array work are [QA misses](qa-misses.md).
@@ -1114,13 +1112,12 @@ Findings that predate the array work are [QA misses](qa-misses.md).
    which removes the call and recursion causes. A chain of functions that wraps a callback twice
    per level stays exponential, by decision 6 of the
    [spec](../../docs/brainstorming/language/array-borrow-checker.md#decisions). Two more causes
-   stay, also in the working copy:
+   stay:
 
    - An error inside nested array literals: `let a = [[[ ... [not 1] ... ]]];` with 20 levels takes
      more than 60 s.
    - A chain such as `let k2 = if x > 0 then k1; else k1;;` over one callback. Each line doubles
-     the time. Ownership analysis of ten lines takes 3.4 s in the working copy and 2.2 s in
-     `a472b33c`. Samples show `ReturnOwnershipAnalysis` and `CallableValues.Origin.hashCode`,
+     the time. Ownership analysis of ten lines takes 3.4 s, and 2.2 s in `a472b33c`. Samples show `ReturnOwnershipAnalysis` and `CallableValues.Origin.hashCode`,
      which goes through the same nested values again and again. The borrow analysis now spends
      more time in the second one.
 
@@ -1316,7 +1313,7 @@ Findings that predate the array work are [QA misses](qa-misses.md).
     | Two closures made by one function each own an array. A write to one array ends a borrow from the other | Both arrays have one name | 10 |
     | `fs.[0] { fs.[0] = count 2; }`: a closure in an array replaces its own slot, or another slot, and does not use its captures afterwards | A call uses its closure until it returns | 11 |
 
-    Choice 11 also refuses functions without captures in two cases. `table.[0] 1` alone compiles:
+    Choice 11 also refuses functions without captures in three cases. `table.[0] 1` alone compiles:
 
     ```mml
     let table: Array (Int -> Unit) = [first];
@@ -1333,6 +1330,14 @@ Findings that predate the array work are [QA misses](qa-misses.md).
     ;
     pub fn main(): Unit = table.[0] 1; other 2;;    // refused: `table` could hold that closure
     ```
+
+    ```mml
+    let h = fs.[0];                          // fs = [plain], and `plain` has no captures
+    h { fs.[0] = other; };                   // accepted
+    let run = { h { fs.[0] = other; }; };    // refused: a captured `h` counts as unknown
+    ```
+
+    **Accepted** by the Author, as tracked limits.
 
 Storage that native code shares, keeps or returns is covered by
 [Metal safety](metal-safety.md). [Compiler stack safety](compiler-stack-safety-and-traversal-cost.md)
@@ -1382,10 +1387,9 @@ was observed. A separate decision is needed on limiting the loop to the grid hei
 
 ## Signoff
 
-- Workstream signoff: granted for checklist steps 3.1 to 3.5 and 4.1. Pending for the rest.
+- Workstream signoff: granted for checklist steps 3 and 4. Pending for the rest.
 - Tracked item completion: pending.
-- Commit authorization: granted for the current state of the branch, with sync. It does
-  not cover completion of the task or of a checklist step.
+- Commit authorization: granted for checklist step 4. Not granted for the remaining steps.
 
 ## Task Working Memory
 
@@ -1411,7 +1415,8 @@ that belong to this step, those of the [review of the corrections](#review-of-th
 and the [open findings](#open-findings-fixed) of step 3 are fixed in commit
 `a472b33c`. The host, smoke, memory, benchmark and Linux checks pass on it.
 
-The Author accepted findings 2 and 3 as known limits, kept the name in 18, and left 13 for
-function summaries and 19 for a later task. The next action is the implementation plan for the
-approved [function summaries](#function-summaries-for-the-borrow-analysis) design. Storage
-placement needs a separate plan.
+The Author accepted findings 2, 3, 5 and 22 as known limits, kept the name in 18, and left 19 for
+a later task. Findings 20 and 21 are out of scope and only tracked. The
+[function summaries](#function-summaries-for-the-borrow-analysis) are finished and signed off.
+[Choices](#choices-for-the-author) 1 to 11 are open for discussion. The next action is the
+Author's choice between steps 1, 2 and 5. Storage placement needs a separate plan.

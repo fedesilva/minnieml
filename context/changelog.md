@@ -2,6 +2,16 @@
 
 Durable product changes belong here. Current task state belongs in task files.
 
+## 2026-12-29
+
+- Check array element borrows across calls with one summary for each function. Recursions that
+  exchange arrays or structs, and callbacks that capture each other, now get an answer. An error
+  inside a function names the call that causes it.
+- Refuse a call that can replace the array slot of the closure that it runs.
+- Let a recursive function call the functions in an array parameter.
+- Parse each statement of a sequence once. Blocks with many `let` bindings parse much faster.
+- Add `mml/samples/array-borrows.mml`, which shows what the borrow checker accepts and refuses.
+
 ## 2026-12-27
 
 - Compile Rust benchmarks with `-C target-cpu=native`, like the C and MML versions.

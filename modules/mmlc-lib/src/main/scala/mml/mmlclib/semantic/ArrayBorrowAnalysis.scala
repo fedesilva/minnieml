@@ -526,8 +526,8 @@ private[semantic] object ArrayBorrowAnalysis:
       else
         val number = creationNumbers.get(TermIdentity(site))
 
-        // An array or a struct without a name still is one owner everywhere in the callee. The ID of
-        // the parameter cannot name it: in a recursion, that is the storage of the caller's own
+        // An array or a struct without a name still is one owner everywhere in the callee. The ID
+        // of the parameter cannot name it: in a recursion, that is the storage of the caller's own
         // parameter.
         val arguments = lambda.params.zipWithIndex.map { (param, position) =>
           val value   = args.lift(position).getOrElse(BorrowValue())
