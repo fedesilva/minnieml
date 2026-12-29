@@ -146,6 +146,27 @@ class ParenthesizedExpressionWorkTests extends BaseEffFunSuite:
 
     measuredClean(source)(assertSelectedGroups(source, _))
 
+  // A let contains the rest of its block, so parsing a statement twice doubles the work at each
+  // let.
+  List(
+    "calls" -> ((i: Int) => s"show $i; let a$i = $i;"),
+    "array writes" -> ((i: Int) => s"xs.[$i] = $i; let a$i = xs.[$i];"),
+    "closures" -> ((i: Int) => s"run { show $i; let b$i = $i; show b$i; }; let a$i = $i;"),
+    "conditionals" -> ((i: Int) =>
+      s"if ready then show $i; let b$i = $i; show b$i; else show 0;; let a$i = $i;"
+    )
+  ).foreach: (name, step) =>
+    test(s"alternating statements and bindings parse within a linear work budget: $name"):
+      val steps = (1 to 14).toList
+      val source =
+        s"fn value() =\n${steps.map(i => s"  ${step(i)}\n").mkString}  show 99;\n;\n"
+
+      measuredClean(source): value =>
+        val names = TermTraversal
+          .collect(value) { case App(fn = scope: Lambda) => scope.params.map(_.name) }
+          .flatten
+        assertEquals(names.filter(_.startsWith("a")), steps.map(i => s"a$i"))
+
   List(
     "member" -> "let value = item: Int: String; let after = 77;",
     "function" -> "fn value() = item: Int: String;; let after = 77;"

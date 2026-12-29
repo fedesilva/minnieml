@@ -137,8 +137,7 @@ private[parser] def requiredExprP(info: SourceInfo)(using P[Any]): P[Expr] =
 
 private def sequencedExprP(info: SourceInfo, first: => P[Expr])(using P[Any]): P[Expr] =
   P(
-    first ~
-      (semiKw ~ &(NoCut(!"/*" ~ exprNoSeqP(info))) ~ exprNoSeqP(info)).rep
+    first ~ (semiKw ~ NoCut(!"/*" ~ exprNoSeqP(info))).rep
   ).map { case (head, tail) =>
     if tail.isEmpty then head else mkStatementChain(head, tail.toList)
   }
