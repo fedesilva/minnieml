@@ -13,35 +13,34 @@
 
 1. [ ] **in_progress** — Implement the [heap-backed array plan](#implementation-stages).
 2. [ ] **in_progress** — Migrate programs and entry points, then remove the native array families.
-3. [ ] **in_progress** — Settle the
+3. [x] **complete** — Settle the
    [last review](#review-of-the-callback-recursion-and-native-struct-checks) before the
    borrow analysis is redesigned.
-   1. [ ] **ready_for_signoff** — Install the corrected compiler. Run the smoke checks, the
+   1. [x] **complete** — Install the corrected compiler. Run the smoke checks, the
       memory fixtures and the benchmark build with it.
       [Results](#host-and-installed-compiler).
-   2. [ ] **ready_for_signoff** — Run the Linux suites on AArch64 and x86-64.
+   2. [x] **complete** — Run the Linux suites on AArch64 and x86-64.
       [Results](#linux-execution).
-   3. [ ] **ready_for_signoff** — Add the missing tests: the rule that a function stays unknown when
+   3. [x] **complete** — Add the missing tests: the rule that a function stays unknown when
       one of its alternatives is unknown, and the two compile-time corrections. Show that the
       tests for a conditional with a nested callback fail without that behavior.
       [Evidence](#tests-added-after-the-review).
-   4. [ ] **ready_for_signoff** — Review the corrections independently before function summaries
+   4. [x] **complete** — Review the corrections independently before function summaries
       replace the call handling, and fix what the review confirms.
       [Results](#review-of-the-corrections).
-   5. [ ] **ready_for_signoff** — Fix [open findings](#open-findings) 4, 7, 8, 9, 11, 17 and 18.
+   5. [x] **complete** — Fix [open findings](#open-findings) 4, 7, 8, 9, 11, 17 and 18.
       [Results](#open-findings-fixed).
-4. [ ] **design** — Replace call handling in the borrow analysis with
-   [function summaries](#function-summaries-for-the-borrow-analysis). Subtasks 2 to 6 start
-   when the design is approved.
-   1. [ ] **design** — Settle the [open points](#open-points) and get the design approved.
+4. [ ] **planned** — Replace call handling in the borrow analysis with
+   [function summaries](#function-summaries-for-the-borrow-analysis).
+   1. [x] **complete** — Settle the design in the
+      [spec](../../docs/brainstorming/language/array-borrow-checker.md).
    2. [ ] **planned** — Implement function summaries and replace the call handling.
    3. [ ] **planned** — Close open finding 13: the analysis ends on the three confirmed
       shapes and on the program that crashes, each with a test.
    4. [ ] **planned** — Close open finding 14: a recursive function can call the functions
       in an array parameter, with a test.
-   5. [ ] **planned** — Close open findings 5, 17 and 19, each with a test: analysis time stays
-      bounded on repeated calls, a refused write gives one error, and a value that is an
-      element in one branch and new in the other is accepted.
+   5. [ ] **planned** — Close open findings 5 and 17, each with a test: analysis time stays
+      bounded on repeated calls, and a refused write gives one error.
    6. [ ] **planned** — Compare verdicts with the current compiler over the review programs
       and generated programs, and list every difference.
 5. [ ] **in_progress** — Verify compiler behavior and ownership, review, and obtain signoff.
@@ -145,8 +144,12 @@ The editor grammar reads `Array X` types, array literals, `xs.[i]` and `xs.![i]`
 
 ### Function summaries for the borrow analysis
 
-- **Status:** design. The approach is chosen. The design needs approval before implementation
-  planning.
+- **Status:** planned. The design is approved. The implementation needs a plan and its approval.
+- **Spec:** [Array borrow checker](../../docs/brainstorming/language/array-borrow-checker.md). It
+  expands this section with examples and expected verdicts. Where the two differ, the spec
+  decides. It differs on how applications are told apart, where a growing path is cut, how
+  nested closures share a name, which checks get conditions and how functions without a known
+  caller are handled.
 
 **Problem.** The [borrow analysis](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ArrayBorrowAnalysis.scala)
 evaluates a function body once per call, with the values of that call's arguments.
@@ -227,14 +230,13 @@ do not change.
 
 #### Open points
 
-- Whether a diagnostic also names the call that decided a condition.
-- Whether a fixed limit on path length backs the cut at repeated fields.
+The [decisions table](../../docs/brainstorming/language/array-borrow-checker.md#decisions)
+of the spec holds the settled points, and its
+[open questions](../../docs/brainstorming/language/array-borrow-checker.md#12-open-questions) are
+for the implementation to answer. This also remains:
+
 - The programs that change verdict. Verification lists each one with a test. A valid
   program that becomes rejected needs a correction or the Author's decision.
-- How a value that is owned in one branch and borrowed in the other records the storage it
-  owns, for [open finding 19](#open-findings).
-- Whether a summary records that an array escapes, for
-  [storage placement](#storage-placement-optimization).
 
 **Verification.** Keep the expectations of `ArrayBorrowTests`. Compare verdicts with the
 current compiler over the review programs and over generated programs, and explain every
@@ -796,7 +798,8 @@ Findings that predate the array work are [QA misses](qa-misses.md).
 
     A correct fix records, for each branch, which storage the value owns there, and keeps that
     through moves. Dropping only the error is not enough: the element could then be used after
-    the new value is released. **Decided:** this waits for the function summaries.
+    the new value is released. **Decided:** the program stays refused in the function summaries
+    work. The [tracker](../tracker.md#future-task-candidates) lists it as a future task.
 
 Storage that native code shares, keeps or returns is covered by
 [Metal safety](metal-safety.md). [Compiler stack safety](compiler-stack-safety-and-traversal-cost.md)
@@ -846,7 +849,7 @@ was observed. A separate decision is needed on limiting the loop to the grid hei
 
 ## Signoff
 
-- Workstream signoff: pending.
+- Workstream signoff: granted for checklist steps 3.1 to 3.5 and 4.1. Pending for the rest.
 - Tracked item completion: pending.
 - Commit authorization: granted for the current state of the branch, with sync. It does
   not cover completion of the task or of a checklist step.
@@ -872,10 +875,10 @@ and the bounds check calls one cold failure function.
 
 The findings of the [last review](#review-of-the-callback-recursion-and-native-struct-checks)
 that belong to this step, those of the [review of the corrections](#review-of-the-corrections)
-and the [open findings](#open-findings-fixed) of step 3 are fixed in the working copy.
-Nothing of it is committed. The host, smoke, memory, benchmark and Linux checks pass on it.
+and the [open findings](#open-findings-fixed) of step 3 are fixed in commit
+`a472b33c`. The host, smoke, memory, benchmark and Linux checks pass on it.
 
-The Author accepted findings 2 and 3 as known limits, kept the name in 18, and left 13 and 19
-for function summaries. The next action is the Author's: signoff of subtasks 3.1 to 3.5.
-Approval of the [function summaries](#function-summaries-for-the-borrow-analysis) design
-follows. Storage placement needs a separate plan.
+The Author accepted findings 2 and 3 as known limits, kept the name in 18, and left 13 for
+function summaries and 19 for a later task. The next action is the implementation plan for the
+approved [function summaries](#function-summaries-for-the-borrow-analysis) design. Storage
+placement needs a separate plan.

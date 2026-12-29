@@ -190,6 +190,17 @@ not shown, assume the behavior in the description.
 - A function that C supplies and a module `let` holds may lose its tie to its argument.
 - A function parameter of a callback stands only for MML callers.
 
+### Holes in the escape rule
+
+The [array borrow checker](../../docs/brainstorming/language/array-borrow-checker.md#escapes)
+states that nothing that borrows a value can let the borrow escape. MML code is checked.
+Native code is not:
+
+- C can keep an array or a function that it borrows, as in entry 3. If a later optimization
+  puts such an array on the stack, C holds a pointer to dead memory after the caller returns.
+- A value that moves to C counts as escaping. A declaration cannot state that C only uses it
+  during the call.
+
 ## Open questions
 
 - What does a declaration need to state? The cases above suggest: whether C writes to an
