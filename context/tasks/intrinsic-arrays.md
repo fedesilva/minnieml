@@ -11,8 +11,8 @@
 
 ## Execution Checklist
 
-1. [ ] **in_progress** — Implement the [heap-backed array plan](#implementation-stages).
-2. [ ] **in_progress** — Migrate programs and entry points, then remove the native array families.
+1. [x] **complete** — Implement the [heap-backed array plan](#implementation-stages).
+2. [x] **complete** — Migrate programs and entry points, then remove the native array families.
 3. [x] **complete** — Settle the
    [last review](#review-of-the-callback-recursion-and-native-struct-checks) before the
    borrow analysis is redesigned.
@@ -45,7 +45,7 @@
       which the Author accepted.
    6. [x] **complete** — Compare verdicts with the current compiler over the review programs
       and generated programs, and list every difference. [Results](#comparison-with-a472b33c).
-5. [ ] **in_progress** — Verify compiler behavior and ownership, review, and obtain signoff.
+5. [x] **complete** — Verify compiler behavior and ownership, review, and obtain signoff.
 6. [ ] **design** — [Optimize storage placement](#storage-placement-optimization) after the heap-backed implementation.
 
 ## Problem
@@ -1378,8 +1378,8 @@ and the [open findings](#open-findings-fixed) of step 3 are fixed in commit
 `a472b33c`. The [checks of the function summaries](#checks-of-the-function-summaries) cover the
 current code.
 
-All committed work is signed off, with the [choices](#choices-for-the-author) as implemented.
-The Author has decided every known problem, and none blocks closure.
+Steps 1 to 5 are complete and signed off, with the [choices](#choices-for-the-author) as
+implemented. The Author has decided every known problem.
 
-The next action is to close the heap-backed arrays, the migration and their verification, on the
-Author's command. Storage placement needs a separate plan.
+The next action is step 6, [stack-allocated arrays](#storage-placement-optimization). The design
+is open and there is no plan yet.

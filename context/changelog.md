@@ -12,8 +12,25 @@ Durable product changes belong here. Current task state belongs in task files.
 - Parse each statement of a sequence once. Blocks with many `let` bindings parse much faster.
 - Add `mml/samples/array-borrows.mml`, which shows what the borrow checker accepts and refuses.
 
+## 2026-12-28
+
+- Correct array borrow checks that accepted reads of freed elements or refused valid programs.
+- Report a function and a top-level `let` with the same name as a duplicate definition.
+- Highlight `Array T` types, array literals, `xs.[i]` and `xs.![i]` in Zed.
+- Keep the planets of the n-body benchmarks in `Array Body`.
+
 ## 2026-12-27
 
+- Replace `IntArray`, `StringArray`, `FloatArray` and `DoubleArray` with the generic `Array T`.
+  Build arrays with literals, `array_init` or `array_new`, and get the slot count with `length xs`.
+- Read and replace elements with `xs.[i]` and `xs.[i] = value`. Skip the bounds check with
+  `xs.![i]` and `xs.![i] = value`.
+- Refuse the use of a borrowed element after a write to its array.
+- Define `Int` arithmetic for every operand. Addition, subtraction, multiplication and negation
+  wrap, and shifts use the low five bits of the count. Division and remainder by zero panic, and
+  so does `-2147483648 / -1`.
+- Check array bounds with one unsigned comparison. LLVM removes it from the checked matrix
+  multiplication loops.
 - Compile Rust benchmarks with `-C target-cpu=native`, like the C and MML versions.
 
 ## 2026-12-25

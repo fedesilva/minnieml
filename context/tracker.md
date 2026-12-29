@@ -26,8 +26,8 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
 - **Status:** in_progress
-- **Current focus:** All committed work is signed off. Close the heap-backed arrays and the
-  migration. Storage placement follows separately.
+- **Current focus:** Stack-allocated arrays, step 6 of the task. The design is open and there is
+  no plan yet.
 
 
 ### Library output
