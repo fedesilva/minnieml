@@ -29,9 +29,28 @@ The rewriter stops collecting arguments at `-` and rejects the next parenthesize
 argument. The type checker also asks for an annotation on `-` and reports a signature
 mismatch on the final `* solar_mass`. Neither message explains the grouping failure.
 
+A wrong argument has the same effect on an operator, although the call is grouped correctly:
+
+```mml
+fn read(x: Int): Int = x;;
+pub fn main(): Unit = println (int_to_str (read true + 1));;
+```
+
+```
+Type mismatch: expected Int, got Bool (expected by read)
+No signature of '+' matches the arguments and expected type
+```
+
+The first error is right. The second is noise, because `read` returns an `Int` for every argument.
+An array read with a wrong index, `xs.[true] + 1` with `xs: Array Int`, gives the same two
+errors. `read true` alone gives only the first.
+
+An unknown type in an argument annotation, `read 1: NoSuch`, also gives two errors:
+"Undefined type: 'NoSuch'" and "Cannot resolve type for argument".
+
 ## Outcome
 
-Report the actionable grouping problem once. Preserve independent errors in the
+Report the actionable problem once. Preserve independent errors in the
 same expression and elsewhere in the program.
 
 ## Scope
@@ -45,14 +64,17 @@ Cover diagnostic recovery in the compiler and editor. The
 Trace the failed expression from
 [ExpressionRewriter](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/ExpressionRewriter.scala#L157)
 through [TypeChecker](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/TypeChecker.scala#L793).
-Identify which constraints depend on the lost call structure. Propose a bounded
-repair and regression tests for approval.
+Identify which constraints depend on the lost call structure. Trace the wrong argument
+separately, because its cause can differ. Propose a bounded repair and regression tests
+for approval.
 
 ## Verification
 
 `mmlc ast benchmark/nbody-safe.mml` with the edit above reported all three errors.
+`mmlc ast` reported both errors for `read true + 1` and for `xs.[true] + 1`.
 Add a minimal failing case, its parenthesized control and a case with a separate
-type error. Check messages and source locations in the CLI and editor.
+type error. Add both wrong-argument cases, each with one expected error. Check messages
+and source locations in the CLI and editor.
 
 ## Risks / Notes
 

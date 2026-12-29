@@ -1,7 +1,7 @@
 # Array borrow checker: function summaries
 
-Status: **Design approved** on 2026-12-28. Implemented on 2026-12-29, and not accepted by the Author
-yet. The choices made during the implementation are in the
+Status: **Design approved** on 2026-12-28. Implemented and signed off by the Author on 2026-12-29.
+The choices made during the implementation are in the
 [task file](../../../context/tasks/intrinsic-arrays.md#choices-for-the-author).
 
 This document describes how the array borrow checker should handle calls. It expands the

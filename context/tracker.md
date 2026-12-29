@@ -18,8 +18,7 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 - Accept a value that is an array element in one branch and new in the other, as in
   `let y = if b then xs.[0]; else int_to_str 1;;`. It needs a record of what the value owns in
-  each branch. Do it after the function summaries of the borrow analysis. See open finding 19
-  of [Intrinsic arrays](tasks/intrinsic-arrays.md#open-findings).
+  each branch. See open finding 19 of [Intrinsic arrays](tasks/intrinsic-arrays.md#open-findings).
 
 ## Active Tasks
 
@@ -27,8 +26,8 @@ Narrow fixes that do not address the underlying problem are to be shunned.
 
 - **Tracker:** [Intrinsic arrays](tasks/intrinsic-arrays.md)
 - **Status:** in_progress
-- **Current focus:** Verification and signoff of the remaining steps. The function summaries of the
-  borrow analysis are finished. Storage placement follows separately.
+- **Current focus:** All committed work is signed off. Close the heap-backed arrays and the
+  migration. Storage placement follows separately.
 
 
 ### Library output

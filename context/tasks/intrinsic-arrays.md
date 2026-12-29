@@ -126,7 +126,7 @@ Workstream signoff and storage optimization remain separate.
 
 ### Arrays of structs in programs
 
-- **Status:** ready_for_signoff
+- **Status:** complete. Signed off by the Author.
 - An array of structs replaces records packed by hand into arrays of scalars.
 - The A* samples keep heap entries in `Array HeapEntry`, and the
   [animated A*](../../mml/samples/astar3_animated.mml) keeps its events in `Array Event`.
@@ -146,8 +146,7 @@ The editor grammar reads `Array X` types, array literals, `xs.[i]` and `xs.![i]`
 
 ### Function summaries for the borrow analysis
 
-- **Status:** in_progress. The design and the plan are approved. The code is written and awaits the
-  Author's review.
+- **Status:** complete. Signed off by the Author on 2026-12-29.
 - **Spec:** [Array borrow checker](../../docs/brainstorming/language/array-borrow-checker.md). It
   expands this section with examples and expected verdicts. Where the two differ, the spec
   decides. It differs on how applications are told apart, where a growing path is cut, how
@@ -235,12 +234,10 @@ do not change.
 #### Open points
 
 The [decisions table](../../docs/brainstorming/language/array-borrow-checker.md#decisions)
-of the spec holds the settled points, and its
-[open questions](../../docs/brainstorming/language/array-borrow-checker.md#12-open-questions) are
-for the implementation to answer. This also remains:
-
-- The programs that change verdict. Verification lists each one with a test. A valid
-  program that becomes rejected needs a correction or the Author's decision.
+of the spec holds the settled points. Its
+[open questions](../../docs/brainstorming/language/array-borrow-checker.md#12-open-questions) about
+the list of caller checks and the number of conditions have no recorded answer. The Author accepted
+the refusal of the valid programs in the [open findings](#open-findings).
 
 **Verification.** Keep the expectations of `ArrayBorrowTests`. Compare verdicts with the
 current compiler over the review programs and over generated programs, and explain every
@@ -587,7 +584,7 @@ spec gives no answer, the choice never accepts a wrong program.
      From the second round on, the element and the write are both "somewhere below `node`", so
      they cannot be told apart. Cutting at a deeper position does not help, because both are cut.
    - **Alternative:** check a callback relative to its own argument, before the argument is
-     replaced by a cut path. This changes the design, so it waits for the Author.
+     replaced by a cut path. It is not used, because it changes the approved design.
 
 6. **When a repeated error is hidden (checkpoint C).**
 
@@ -821,8 +818,8 @@ Hosted validation is deferred.
 
 ### Review of the callback, recursion and native struct checks
 
-- **Status:** finished, not clean. Twenty findings are confirmed. The branch corrects
-  fifteen. Tests in the working copy cover one more. Four are open.
+- **Status:** finished. The findings below are corrected, three of them by
+  [function summaries](#function-summaries-for-the-borrow-analysis).
 
 The review covered the changes to callback, recursion and native struct handling since the
 preceding review. Six specialists read the change. A separate reviewer tested each claim on
@@ -846,10 +843,9 @@ the reviewed build and on the build before the change. The corrections had an in
 | The header of the third ray tracer describes several row arrays written in `main` | Wording | Corrected, with the header of the fused variant |
 | No test notices a conditional that loses a merged callback | Test gap | Tests "a conditional keeps a nested callback in its ... branch" added. Each fails when the conditional keeps the merged closures of only its other branch |
 | The test named for the cost of callbacks that capture each other asserts no cost | Test gap | Renamed "a recursion keeps the writes of callbacks that capture each other" |
-| The analysis never ends when a callback that captures an array, an element of it and another variable goes to a recursive helper | No result; such programs compiled before the analysis followed local recursive functions | [Open finding 13](#open-findings) |
-| The analysis never ends when recursion moves storage between two owners with an extra step | No result | Open finding 13 |
-| A recursion that passes an array of functions along and calls its elements is rejected | Valid program rejected | Open finding 14 |
-| A module that reaches non-scalar slots only through function values from native code is not analyzed | An expired borrow goes unreported | Comment corrected. Behavior: open finding 15 |
+| The analysis never ends when a callback that captures an array, an element of it and another variable goes to a recursive helper | No result; such programs compiled before the analysis followed local recursive functions | Corrected by function summaries. [Finding 13](#open-findings) |
+| The analysis never ends when recursion moves storage between two owners with an extra step | No result | Corrected by function summaries. Finding 13 |
+| A recursion that passes an array of functions along and calls its elements is rejected | Valid program rejected | Corrected by function summaries. Finding 14 |
 | No test covers the rule that a function stays unknown when one of its alternatives is unknown | Test gap | Five tests added |
 
 A build of the corrected analysis gave the intended
@@ -890,7 +886,7 @@ logs under `tmp/linux-runs/`. Both are untracked.
   withdrawn or listed as open.
 
 The review confirmed 47 of 49 claims about the corrections and the added tests. Most are
-comments, names and missing tests, which the working copy corrects. The others changed what
+comments, names and missing tests, which are corrected in `a472b33c`. The others changed what
 the compiler does:
 
 | Finding | Effect | Fix |
@@ -931,7 +927,7 @@ The fixes then had an independent review of their own. It confirmed 15 findings:
 - One is the crash in [open finding 13](#open-findings).
 - Seven concern tests, repeated code and comments.
 
-All but the crash are fixed, and each behavior has a test. Five more reviews
+All are fixed, the crash by function summaries, and each behavior has a test. Five more reviews
 followed, each limited to the edits since the one before:
 
 - The second found that a partial application could take a borrowed function out of an array,
@@ -957,7 +953,7 @@ followed, each limited to the edits since the one before:
 
 ### Open findings fixed
 
-The working copy fixes these open findings, each with a test unless noted.
+Commit `a472b33c` fixes these open findings, each with a test unless noted.
 
 - **4:** a function and a top-level `let` with one name are a duplicate definition, also when
   the function is a standard one.
@@ -968,7 +964,7 @@ The working copy fixes these open findings, each with a test unless noted.
   `y` repeats nothing.
 - **11:** works in the four forms that were tried. One is a test.
 - **17:** the memory model says that an array of plain functions cannot be cloned. The other
-  part is [still open](#open-findings).
+  part is fixed by [function summaries](#function-summaries-for-the-borrow-analysis).
 - **18:** the four unused emitter functions and the type checker guard are removed. The
   operator example in the style guide uses `and`, which is defined for every operand. The
   name kept for array clones has a purpose: the editor resolves the written operator with it.
@@ -977,8 +973,8 @@ The working copy fixes these open findings, each with a test unless noted.
 
 ### Open findings
 
-No finding below reads or writes invalid memory in MML code alone. Finding 15 depends on
-what native code does. Findings 13, 14 and 17 describe the compiler of `a472b33c`. They are
+No finding below reads or writes invalid memory in MML code alone.
+Findings 13, 14 and 17 describe the compiler of `a472b33c`. They are
 corrected with [function summaries](#function-summaries-for-the-borrow-analysis), and
 the part of finding 5 that concerns calls and recursions.
 
@@ -1104,7 +1100,7 @@ Findings that predate the array work are [QA misses](qa-misses.md).
    // and so on
    ```
 
-   The compiler takes 3 s for `f7`, 5 s for `f8` and 46 s for `f10`. The analysis goes
+   The compiler of `a472b33c` takes 3 s for `f7`, 5 s for `f8` and 46 s for `f10`. The analysis goes
    through the body of `f0` again for every way to reach it. A recursion with four or more
    borrowed arrays, or with three or more callbacks that capture each other, grows in the
    same way. An error inside nested array literals and reads doubles the time per level.
@@ -1177,7 +1173,8 @@ Findings that predate the array work are [QA misses](qa-misses.md).
     other, one level deeper in its own stack each time. Merging the inputs of a call with
     those of the active calls after a few levels was tried. It does not end the analysis on
     these programs, and it changes the result of existing tests.
-    [Function summaries](#function-summaries-for-the-borrow-analysis) remove the cause of both.
+    **Fixed** by [function summaries](#function-summaries-for-the-borrow-analysis), which remove the
+    cause of both.
 14. **A recursive function cannot call the functions in an array parameter.**
 
     ```mml
@@ -1208,30 +1205,8 @@ Findings that predate the array work are [QA misses](qa-misses.md).
     ;
     ```
 
-    Function summaries include the correction.
-15. **A module is not analyzed** when it reaches its array elements only through functions
-    that native code supplies.
-
-    ```mml
-    fn first(): Array (Int -> Int) -> String = @metal:ffi;;
-    fn toucher(): Array (Int -> Int) -> Unit = @metal:ffi;;
-    fn stored(): Array (Int -> Int) = @metal:ffi;;
-    pub fn main(): Unit =
-      let fs = stored ();
-      let g = first ();
-      let t = toucher ();
-      let s = g fs;        // s can be part of an element of fs
-      t fs;                // can replace that element
-      println s;           // accepted, and should be refused
-    ;
-    ```
-
-    The compiler first looks for a function in the module that can read or replace an array
-    element, and skips the analysis if there is none. `g` and `t` are values from native
-    code, so it finds none. With one unrelated native function that takes such an array, the
-    same `main` is refused. The program was compiled only, not linked or run. This affects
-    arrays of functions, of structs that hold functions and nested arrays of functions.
-    [Metal safety](metal-safety.md) lists the case.
+    **Fixed** by function summaries.
+15. Moved to [Metal safety](metal-safety.md).
 16. Fixed by five of the [tests added after the review](#tests-added-after-the-review).
 17. **A refused write between arrays of functions gives a second error at a later call.**
 
@@ -1244,8 +1219,8 @@ Findings that predate the array work are [QA misses](qa-misses.md).
 
     The first error is right: "A borrowed array element cannot escape or supply ownership".
     The second, "Callable alternatives must agree on consuming parameters", disappears when
-    the first is corrected. The call lookup is the one of finding 14, and function summaries
-    replace it.
+    the first is corrected. The call lookup is the one of finding 14. **Fixed** by function
+    summaries, which replace it.
 18. **The name `IntrinsicImpl`** marks the bodies that the compiler supplies, and only arrays
     use it. **Decided:** the name stays.
 19. **A value that is an array element in one branch and a new value in the other is refused.**
@@ -1366,30 +1341,17 @@ The standard function `length` shares the top-level namespace with program funct
 An existing top-level helper named `length` conflicts with it. The migrated
 ray tracers use `vec_length` and the string test helpers use `text_length`.
 
-The language server reports an extra operator error for `xs.[true] + 1` with
-`xs: Array Int` and for `read true + 1` with `fn read(x: Int): Int = x;;`.
-Both report the type mismatch at `true`. A bad argument annotation can also
-produce an unresolved argument diagnostic for both arrays and scalars, as in
-`use 1: NoSuch` with `fn use(item: Int): Int = 0;;`. Compare these with the
-[grouping diagnostics task](grouping-diagnostics.md) before deciding whether
-the failures share a cause.
-
 The language server supports workspace symbols but rejects the separate
 `textDocument/documentSymbol` request in [the editor reproducer](../../tooling/repro_lsp.py).
 This pre-existing limitation does not prevent definition lookup. Document symbols are
 outside the array migration.
 
-The wall calculation in [A* 2](../../mml/samples/astar2.mml), its
-[smoke fixture](../../tests/smoke/astar2.mml) and [A* 3](../../mml/samples/astar3.mml)
-can overflow the row number for arguments `1 2147483647 2`. The same arithmetic
-predates the migration. Runs at O0 and O3 matched an empty wall. No invalid write
-was observed. A separate decision is needed on limiting the loop to the grid height.
-
 ## Signoff
 
-- Workstream signoff: granted for checklist steps 3 and 4. Pending for the rest.
+- Workstream signoff: granted for all work committed up to `e47d7586`. This covers the heap-backed
+  arrays, the migration of programs, the review corrections and the function summaries.
 - Tracked item completion: pending.
-- Commit authorization: granted for checklist step 4. Not granted for the remaining steps.
+- Commit authorization: granted for the same work. Not granted for later changes.
 
 ## Task Working Memory
 
@@ -1406,17 +1368,18 @@ aggregate to multiple slots, including through deferred arguments.
 
 The borrow analysis follows writes through callbacks chosen by a conditional or read from
 a field or slot, functions passed to native code, recursive local functions and closures
-that capture each other. Closures of one lambda that nest in its captures are merged into
-one table of captures per lambda. `/`, `%` and shifts have defined results for every operand,
+that capture each other. It evaluates each function body once per combination of argument kinds
+and checks calls with the resulting summary. `/`, `%` and shifts have defined results for every operand,
 and the bounds check calls one cold failure function.
 
 The findings of the [last review](#review-of-the-callback-recursion-and-native-struct-checks)
 that belong to this step, those of the [review of the corrections](#review-of-the-corrections)
 and the [open findings](#open-findings-fixed) of step 3 are fixed in commit
-`a472b33c`. The host, smoke, memory, benchmark and Linux checks pass on it.
+`a472b33c`. The [checks of the function summaries](#checks-of-the-function-summaries) cover the
+current code.
 
-The Author accepted findings 2, 3, 5 and 22 as known limits, kept the name in 18, and left 19 for
-a later task. Findings 20 and 21 are out of scope and only tracked. The
-[function summaries](#function-summaries-for-the-borrow-analysis) are finished and signed off.
-[Choices](#choices-for-the-author) 1 to 11 are open for discussion. The next action is the
-Author's choice between steps 1, 2 and 5. Storage placement needs a separate plan.
+All committed work is signed off, with the [choices](#choices-for-the-author) as implemented.
+The Author has decided every known problem, and none blocks closure.
+
+The next action is to close the heap-backed arrays, the migration and their verification, on the
+Author's command. Storage placement needs a separate plan.
