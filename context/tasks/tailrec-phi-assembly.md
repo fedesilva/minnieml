@@ -13,7 +13,9 @@
 
 1. [ ] **planned** — Specify function-section assembly and state preservation.
 2. [ ] **planned** — Generate completed PHIs from back edges and remove text substitution.
-3. [ ] **planned** — Verify control flow, parameter counts, closure entries, and compiler checks.
+3. [ ] **planned** — Build the [closure pair](#unused-closure-pair) in a loop header only when the
+   body uses the function as a value.
+4. [ ] **planned** — Verify control flow, parameter counts, closure entries, and compiler checks.
 
 ## Problem
 
@@ -39,18 +41,40 @@ failure: the keys are non-overlapping. Unspecified iteration order is not random
 
 This is a maintainability and robustness issue, not a demonstrated miscompilation.
 
+### Unused closure pair
+
+A tail-recursive function with captures starts each round by building its own closure value:
+
+```llvm
+loop.header:
+  %6 = phi i32 [ %0, %entry ], [ %11, %tailrec.then.10 ]
+  %7 = insertvalue { ptr, ptr } undef, ptr @matmuloptsafe_zero_matrix_loop_67, 0
+  %8 = insertvalue { ptr, ptr } %7, ptr %1, 1
+```
+
+The recursive call is a branch to `loop.header`, so nothing reads `%8`. In
+`benchmark/mat-mul-opt-safe.mml`, all six loops have such a pair. LLVM removes them, so programs
+are not slower. The cost is larger IR and work for the optimizer.
+
+`emitRecursiveSelfClosure` in
+[ExpressionCompiler.scala](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/codegen/emitter/ExpressionCompiler.scala)
+emits the pair. `lambdaReferencesBinding` there tells whether a body refers to its function. It does
+not tell a tail call, which becomes a branch, from a use as a value, which needs the pair.
+
 ## Outcome
 
 Reserve PHI registers before compiling the body, retain the collected back edges, and render
 finished PHI instructions afterward. Assemble entry, loop header, and body in their required
 order. PHI completion requires no placeholder strings, replacement map, or substring scan.
+A loop header has a closure pair only when the body uses the function as a value.
 
 ## Scope
 
 - In scope: tail-recursive function assembly, PHI incoming values and predecessor labels,
   plain and closure entry paths, and focused regression coverage.
-- In scope: preserving register allocation, entry prologue placement, captures, self-closure
-  setup, deferred definitions, metadata, and state merging.
+- In scope: preserving register allocation, entry prologue placement, captures, deferred
+  definitions, metadata, and state merging.
+- In scope: building the self-closure pair only when the body uses the function as a value.
 - Out of scope: replacing the text emitter with a general structured IR or mutable IR builder,
   changing tail-recursion eligibility, and unrelated naming or attribute cleanup.
 
@@ -63,6 +87,8 @@ order. PHI completion requires no placeholder strings, replacement map, or subst
   back-edge arguments. Keep PHIs before other loop-header instructions.
 - [ ] Assemble the sections with existing function rendering/state merging and remove the
   replacement map and `replacePlaceholders` helper when unused.
+- [ ] Emit the self-closure pair only when the body uses the function as a value, and not for its
+  tail calls alone.
 - [ ] Verify the resulting control flow and observable behavior, then run applicable compiler
   checks and review before handoff.
 
@@ -88,6 +114,8 @@ Pending regression coverage:
 
 - Zero/one parameter, four/five parameters, and multi-digit PHI IDs; include erased Unit params.
 - Plain direct entries and closure entries with captures and recursive self references.
+- No closure pair when a loop only calls itself in tail position. A pair when the body passes,
+  stores or returns the function, or calls it outside tail position.
 - Multiple recursive branches and argument/pre-statement conditionals that change the
   actual back-edge predecessor block.
 - Nested local functions and entry-allocated borrow environments.

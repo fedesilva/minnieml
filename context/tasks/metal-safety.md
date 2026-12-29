@@ -167,14 +167,15 @@ not shown, assume the behavior in the description.
     ```
 
 21. **A closure in a slot that code outside the module calls.** The closure replaces its own slot,
-    and then reads a string that it owned. A direct call `kept.[0] ()` is refused. The same holds
-    for `f kept.[0]`, where `f` is a parameter that a C caller supplies.
+    and then reads a string that it owned. A direct call `kept.[0] ()` is refused. The same program
+    is accepted with `f kept.[0]`, where `f` is a parameter that a C caller supplies.
 
     ```mml
+    fn fire(f: Unit -> Unit): Unit = @metal:ffi;;
     fn other(n: Int): Unit -> Unit = ~{ println (int_to_str n); };;
     fn swap(~s: String): Unit -> Unit = ~{ kept.[0] = other 1; println s; };;
     let kept: Array (Unit -> Unit) = [swap (int_to_str 1)];
-    pub fn main(): Unit = fire kept.[0];;    // fn fire(f: Unit -> Unit): Unit
+    pub fn main(): Unit = fire kept.[0];;    // accepted
     ```
 
 22. **Code outside the module passes a function inside a struct.** `fire h` can call `h.run` with a
@@ -182,24 +183,59 @@ not shown, assume the behavior in the description.
     module puts into a `Cb`. With the function as a direct parameter of the closure it is refused.
 
     ```mml
-    ~{ c: Cb -> c.put ys; }    // stored in h.run, struct Cb { put: Array String -> Unit }
-    // elsewhere, with `s` borrowed from `ys`:
-    fire h;                    // fn fire(h: Holder): Unit
-    println s;                 // accepted
+    struct Cb { put: Array String -> Unit };
+    struct Holder { run: Cb -> Unit };
+    fn fire(h: Holder): Unit = @metal:ffi;;
+    fn make(): Cb -> Unit =
+      let ys = ["a"];
+      ~{ c: Cb -> c.put ys; };
+    ;
+    let h = Holder (make ());
+    fn peek(a: Array String): Unit =
+      let s = a.[0];
+      fire h;         // can run a `put` from C that replaces the element
+      println s;      // accepted
+    ;
+    pub fn main(): Unit = h.run (Cb peek);;
     ```
 
-23. **Code outside the module passes a function that returns a function.** The closure in `h.run`
-    is `~{ g: (Unit -> (Array String -> Unit)) -> let w = g (); w words; }`. If the module supplies
-    a function for `g`, only its result counts for `w`.
+23. **Code outside the module passes a function that returns a function.** The module supplies
+    `pick` for `g`, so only the result of `pick` counts for `w`. C can pass another function.
+
+    ```mml
+    struct Holder { run: (Unit -> (Array String -> Unit)) -> Unit };
+    fn fire(h: Holder): Unit = @metal:ffi;;
+    fn make(): (Unit -> (Array String -> Unit)) -> Unit =
+      let ys = ["a"];
+      ~{ g: (Unit -> (Array String -> Unit)) -> let w = g (); w ys; };
+    ;
+    let kept = Holder (make ());
+    fn peek(a: Array String): Unit =
+      let s = a.[0];
+      fire kept;      // can run a function from C that replaces the element
+      println s;      // accepted
+    ;
+    fn pick(u: Unit): Array String -> Unit = peek;;
+    pub fn main(): Unit = kept.run pick;;
+    ```
 
 24. **An error inside a closure that native code finds in a struct.** Passed directly, the closure
     is refused. In a struct it is accepted when the module also calls it with a function that only
     reads.
 
     ```mml
-    ~{ g: (Array String -> Unit) -> let s = ys.[0]; g ys; println s; }    // stored in h.run
-    h.run see;
-    fire h;            // C can pass a function that writes
+    struct Holder { run: (Array String -> Unit) -> Unit };
+    fn see(a: Array String): Unit = println a.[0];;
+    fn fire(h: Holder): Unit = @metal:ffi;;
+    fn make(): (Array String -> Unit) -> Unit =
+      let ys = ["a"];
+      ~{ g: (Array String -> Unit) -> let s = ys.[0]; g ys; println s; };
+    ;
+    pub fn main(): Unit =
+      let h = Holder (make ());
+      h.run see;
+      fire h;         // accepted. C can pass a function that writes
+    ;
     ```
 
 ### Accepted, and leaks

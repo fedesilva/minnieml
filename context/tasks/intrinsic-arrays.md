@@ -1123,6 +1123,8 @@ Findings that predate the array work are [QA misses](qa-misses.md).
      `a472b33c`. Samples show `ReturnOwnershipAnalysis` and `CallableValues.Origin.hashCode`,
      which goes through the same nested values again and again. The borrow analysis now spends
      more time in the second one.
+
+   **Accepted** by the Author. These causes stay here as a note, with no correction in this task.
 6. Moved to [QA-016](qa-misses.md#qa-016-a-partially-applied-lambda-literal-takes-an-argument-it-only-borrows).
 7. Fixed. See [open findings fixed](#open-findings-fixed).
 8. Fixed. See [open findings fixed](#open-findings-fixed).
@@ -1277,6 +1279,60 @@ Findings that predate the array work are [QA misses](qa-misses.md).
     through moves. Dropping only the error is not enough: the element could then be used after
     the new value is released. **Decided:** the program stays refused in the function summaries
     work. The [tracker](../tracker.md#future-task-candidates) lists it as a future task.
+
+20. **A module whose file name starts with a digit does not build.** Out of scope: it has nothing
+    to do with arrays. `pub fn main(): Unit = println "x";;` in `1st.mml` passes every compiler
+    phase, and then LLVM stops:
+
+    ```
+    llvm-as: 1st-arm64-apple-macosx.ll:71:24: error: expected '(' in function argument list
+    define internal void @1st_op.write.2(i8* %0, %struct.String %1) #0 {
+    ```
+
+    The module name is the start of each symbol, and an LLVM name without quotes cannot start with
+    a digit. The same text in `st1.mml` builds.
+21. **`array_new` refuses a valid closure because of another call.** Out of scope: `a472b33c`
+    refuses it too, so function summaries did not cause it.
+
+    ```mml
+    fn inc(x: Int): Int = x + 1;;
+    fn other(): Array (Int -> Int) = array_new 2 inc;;
+    fn make(n: Int): Array (Int -> Int) = array_new 2 ~{ x: Int -> x + n; };;    // refused
+    ```
+
+    The error is "An array initializer must be reusable and supply an independent owned value for
+    each slot". Without `other`, `make` compiles. It also compiles with
+    `array_init 2 { i: Int -> ~{ x: Int -> x + n; }; }`. Suspected cause: `array_new` receives a
+    function without captures in one call and a closure that owns its captures in the other, and
+    the compiler asks for one kind.
+22. **Valid programs that `a472b33c` accepts and the function summaries refuse.** All give "This
+    array element borrow expired". The limit never accepts a wrong program. The programs are in the
+    [choices](#choices-for-the-author):
+
+    | Program | Why it is refused | Choice |
+    |---|---|---|
+    | A recursion borrows from an array that a supplied function returns, calls itself, and then uses the borrow | The results of all rounds have one name, so the release of a deeper round's array counts for this one | 4 |
+    | A recursion passes a callback that writes `m.words` and then goes to `m.children` | From the second round on, both are "somewhere below `node`" | 5 |
+    | Two closures made by one function each own an array. A write to one array ends a borrow from the other | Both arrays have one name | 10 |
+    | `fs.[0] { fs.[0] = count 2; }`: a closure in an array replaces its own slot, or another slot, and does not use its captures afterwards | A call uses its closure until it returns | 11 |
+
+    Choice 11 also refuses functions without captures in two cases. `table.[0] 1` alone compiles:
+
+    ```mml
+    let table: Array (Int -> Unit) = [first];
+    fn second(n: Int): Unit = println (int_to_str n);;
+    fn first(n: Int): Unit = table.[0] = second; println (int_to_str n);;
+    fn dispatch(f: Int -> Unit, n: Int): Unit = f n;;
+    pub fn main(): Unit = dispatch table.[0] 1;;    // refused: `f` counts as unknown
+    ```
+
+    ```mml
+    fn other(k: Int): Unit =
+      let fs = [~{ n: Int -> println (int_to_str (n + k)); }];    // same element type
+      println "other";
+    ;
+    pub fn main(): Unit = table.[0] 1; other 2;;    // refused: `table` could hold that closure
+    ```
 
 Storage that native code shares, keeps or returns is covered by
 [Metal safety](metal-safety.md). [Compiler stack safety](compiler-stack-safety-and-traversal-cost.md)
