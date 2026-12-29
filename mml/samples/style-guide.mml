@@ -116,7 +116,7 @@ let operator_add_result = 1 + 2;
 let operator_neg_result = -5;
 let operator_precedence_result = x * sum + cache_size;
 
-op %% (a: Int, b: Int): Int 80 left = @metal:tpl["srem %type %operand1, %operand2"];;
+op &&& (a: Int, b: Int): Int 70 left = @metal:tpl["and %type %operand1, %operand2"];;
 
 fn doc_ctpop(x: Int): Int = @metal:tpl["call i32 @llvm.ctpop.i32(i32 %operand)"];;
 

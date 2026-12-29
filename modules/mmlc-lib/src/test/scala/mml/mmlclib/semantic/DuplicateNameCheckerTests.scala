@@ -70,6 +70,20 @@ class DuplicateNameCheckerTests extends BaseEffFunSuite:
       assert(duplicateMember.source.spanOpt.exists(_.start.line > 0))
     }
 
+  for (name, code, duplicate) <- List(
+      ("a function and a later let", "fn foo(): Int = 1;; let foo = 7;", "foo"),
+      ("a let and a later function", "let foo = 7; fn foo(): Int = 1;;", "foo"),
+      ("a standard function and a let", "let length = 7;", "length")
+    )
+  do
+    test(s"$name with one name are duplicates"):
+      for
+        result <- semState(code)
+        _ <- semNotFailed(code.replace(s"let $duplicate", "let other"))
+      yield
+        val names = result.errors.collect { case e: SemanticError.DuplicateName => e.name }
+        assertEquals(names, List(duplicate))
+
   test("synthetic duplicates stay synthetic and never fabricate source spans"):
     val module = Module(
       source     = SourceOrigin.Synth,

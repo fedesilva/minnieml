@@ -812,8 +812,7 @@ leaves retain their parser identity for accumulating type resolution.
 **Behavior**:
 - Groups declarations by `(name, kind)` key using `BindingMeta`:
   - Operators: grouped by `(originalName, arity)` - allows unary and binary with same symbol
-  - Functions: grouped by name
-  - Bindings without meta: grouped by name
+  - Functions and bindings without meta: grouped together by name
 - Allows **unary and binary operators** with the same name (e.g., unary `-` and binary `-`)
 - Does not allow functions to have the same name as operators
 - First occurrence is kept valid, duplicates are wrapped in `DuplicateMember` nodes
@@ -2038,16 +2037,21 @@ stops growing. Two approximations bound the number of summaries. When the inputs
 recursive call reach the same field twice relative to each other, each path is cut before
 its second entry to a field and covers everything below. When a closure captures earlier
 copies of itself, the copies are merged and share their captures. A call to a captured
-copy then counts as a recursive call.
+copy then counts as a recursive call. A closure that captures merged closures joins them
+when they already hold one of its lambdas.
 
 Native calls write every slot reachable from their array arguments and invoke every
-function that they receive. Those functions can receive the other arguments. Functions in
-a struct field or an array slot of an argument are found by type: the call applies the
-writes to module values of every function of that type that the module uses as a value.
+function that they receive. Those functions can receive the other arguments. A function
+argument with known targets runs those targets. A function in a struct field or an array
+slot is found by type, and so is a function argument that can be an unknown function. The
+call then applies the writes to module values of every function of that type that the
+module uses as a value. The analysis computes those writes once per type. One such function
+can make another native call, so the computation repeats until no type gains a write.
+
 Results that native calls do not allocate share one native storage path and the paths of
 the arguments. A result also borrows the array elements that it could be part of. A raw
-pointer that a native call returns has no paths or borrows. One read from a field of a
-returned struct keeps the borrows of that struct. Releasing a closure applies the writes
+pointer returned by itself has no paths or borrows. A raw pointer read from a field of a
+returned struct has the borrows of that struct. Releasing a closure applies the writes
 of its captures' destructors.
 
 A call through an array element requires a known receiver and compatible targets.

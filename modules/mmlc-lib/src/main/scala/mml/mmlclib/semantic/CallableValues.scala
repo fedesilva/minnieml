@@ -109,7 +109,9 @@ final case class CallableValues private (
 
       case _ =>
         NativeTypeQueries.resolveNativeType(struct, index).toList.flatMap {
+
           case native: NativeStruct => native.fields.map((name, _) => name.some)
+
           case _ => Nil
         }
 
@@ -123,7 +125,7 @@ final case class CallableValues private (
       selected <- access.steps.headOption.collect { case Projection.Field(id) => id }
       marker <- lambda.body.terms.collectFirst { case dc: DataConstructor => dc }
       struct <- marker.typeSpec
-      argument <- supplied.lift(fieldIds(struct).indexOf(selected.some))
+      (_, argument) <- fieldIds(struct).zip(supplied).find((id, _) => id.contains(selected))
     yield argument
 
   /** Resolve callable targets and aliases through the selected fields and array elements. Exact
@@ -204,11 +206,9 @@ final case class CallableValues private (
           resolve(cond.ifTrue, access, seen, environment, forwarding) ++
             resolve(cond.ifFalse, access, seen, environment, forwarding)
 
-        case ref: Ref if ref.qualifier.isDefined =>
-          val result = ref.qualifier.fold(unknownOrigins)(
-            resolve(_, access.field(fieldId(ref)), seen, environment, Set.empty)
-          )
-          access.retain(ref, result)
+        case ref @ Ref(qualifier = Some(struct)) =>
+          val field = access.field(fieldId(ref))
+          access.retain(ref, resolve(struct, field, seen, environment, Set.empty))
 
         case ref: Ref =>
           val result = ref.resolvedId.fold(unknownOrigins) { id =>

@@ -48,8 +48,8 @@ module.exports = grammar({
     ),
     where_clause: $ => seq('where', commaSep1($.type_variable_constraints)),
     type_variable_constraints: $ => seq(
-      field('variable', $.type_variable), ':', field('protocol', $.type_identifier),
-      repeat(seq('&', field('protocol', $.type_identifier))),
+      field('variable', $.type_variable), ':', field('protocol', $._type_name),
+      repeat(seq('&', field('protocol', $._type_name))),
     ),
     function_signature: $ => seq(
       'fn', field('name', $.identifier), $.parameters, $.type_ascription, optional($.where_clause), ';',
@@ -73,10 +73,14 @@ module.exports = grammar({
       choice($._type, $.native_type), ';',
     ),
     type_ascription: $ => seq(':', $._type),
-    _type: $ => choice($.type_identifier, $.type_variable, $.grouped_type, $.function_type),
+    _type: $ => choice($._type_atom, $.array_type, $.function_type),
+    _type_atom: $ => choice($.type_identifier, $.type_variable, $.grouped_type),
+    array_type: $ => seq($._array_name, field('element', $._type_atom)),
+    _array_name: $ => alias('Array', $.type_identifier),
+    _type_name: $ => choice($.type_identifier, $._array_name),
     grouped_type: $ => seq('(', $._type, ')'),
     function_type: $ => prec.dynamic(1, prec.right(seq(
-      optional('=>'), choice($.type_identifier, $.type_variable, $.grouped_type), '->', $._type,
+      optional('=>'), choice($._type_atom, $.array_type), '->', $._type,
     ))),
 
     link_directive: $ => seq('@link', '[', commaSep1($.string), ']', ';'),
@@ -84,7 +88,7 @@ module.exports = grammar({
       seq($.native_attributes, optional($.fields)), $.fields,
     )),
     native_expression: $ => choice(
-      seq('@metal:ffi', optional($.native_attributes)),
+      prec.right(seq('@metal:ffi', optional($.native_attributes))),
       seq('@metal:tpl', $.native_template_attributes),
     ),
     native_template_attributes: $ => seq('[', $.string, repeat(seq(',', $.native_attribute)), ']'),
@@ -107,13 +111,20 @@ module.exports = grammar({
       // Preserve longer operators even where a by-name marker can begin a lambda.
       alias(token(/=>[=!#$%^&*+<>?\/\\|.\-]+/), $.operator),
       $.integer, $.float, $.double, $.string,
-      $.boolean, $.unit, $.hole, $.placeholder, $.group, $.tuple,
-      $.lambda, $.conditional, $.selection, $.native_expression,
+      $.boolean, $.unit, $.hole, $.placeholder, $.group, $.tuple, $.array,
+      $.lambda, $.conditional, $.selection, $.index, $.native_expression,
     ),
     group: $ => seq('(', optional($.body), $.expression, ')'),
     tuple: $ => seq('(', $.expression, repeat1(seq(',', $.expression)), ')'),
+    array: $ => seq('[', optional(commaSep1($.expression)), ']'),
+    _selectable: $ => choice(
+      $.identifier, $.type_identifier, $.group, $.array, $.selection, $.index,
+    ),
+    index: $ => prec.left(2, seq(
+      field('value', $._selectable), choice('.[', '.!['), field('index', $.expression), ']',
+    )),
     selection: $ => prec.left(2, seq(
-      field('value', choice($.identifier, $.type_identifier, $.group, $.selection)),
+      field('value', $._selectable),
       token.immediate('.'), field('field', alias(token.immediate(/[a-z][a-zA-Z0-9_]*/), $.identifier)),
     )),
     lambda: $ => seq(

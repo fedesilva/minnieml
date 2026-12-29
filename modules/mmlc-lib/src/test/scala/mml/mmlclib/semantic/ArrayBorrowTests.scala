@@ -1,6 +1,11 @@
 package mml.mmlclib.semantic
 
+import cats.effect.IO
+import mml.mmlclib.ast.Module
 import mml.mmlclib.test.BaseEffFunSuite
+import mml.mmlclib.util.error.print.diagnosticMessage
+
+import scala.concurrent.duration.*
 
 class ArrayBorrowTests extends BaseEffFunSuite:
 
@@ -11,6 +16,12 @@ class ArrayBorrowTests extends BaseEffFunSuite:
       }
       assert(errors.contains(expected), s"Expected $expected, found ${state.errors}")
     }
+
+  /** Checks a valid program whose analysis is quick only if it shares work between calls. Repeating
+    * the work takes minutes, or never ends. The limit leaves room for a slow machine.
+    */
+  private def analyzedInTime(source: String): IO[Module] =
+    semNotFailed(source).timeoutAndForget(20.seconds)
 
   /** The start and end of each reported error of one kind. */
   private def ranges(errors: List[SemanticError], problem: OwnershipError) =
@@ -1335,13 +1346,255 @@ fn example(cell: Cell): Array Cell =
     )
   }
 
-  test("a borrowed element passed to a consuming parameter is reported at the call") {
+  for (name, call) <- List(
+      "a consuming parameter" -> "sink OPERAND;",
+      "an alias of a consuming function" -> "let s = sink; s OPERAND;",
+      "a struct" -> "let b = Box OPERAND;",
+      "an array literal" -> "let ys = [OPERAND];",
+      "a slot" -> "xs.[1] = OPERAND;"
+    )
+  do
+    test(s"a borrowed element given to $name has one error, at the operand"):
+      def example(operand: String): String = s"""
+        struct Box { s: String };
+        fn sink(~s: String): Unit = println s;;
+        fn test(xs: Array String): Unit = ${call.replace("OPERAND", operand)} println "end";;
+      """
+      val source = example("xs.[0]")
+      val start  = source.indexOf("xs.[0]")
+      for
+        _ <- reportsOnly(source, OwnershipError.ElementEscape, List(start -> (start + 6)))
+        _ <- semNotFailed(example("(^(xs.[0]))"))
+      yield ()
+
+  test("a new struct cannot hold a borrowed element that needs no cleanup"):
+    def example(cell: String): String = s"""
+      struct Cell { n: Int };
+      struct Box { cell: Cell };
+      fn test(xs: Array Cell): Int = let b = Box $cell; b.cell.n;;
+    """
+    val source = example("xs.[0]")
+    val start  = source.indexOf("xs.[0]")
+    for
+      _ <- reportsOnly(source, OwnershipError.ElementEscape, List(start -> (start + 6)))
+      _ <- semNotFailed(example("(Cell 1)"))
+    yield ()
+
+  test("each borrowed element of one call has its own error"):
+    val source = """
+      fn two(~a: String, ~b: String): Unit = println a;;
+      fn test(xs: Array String): Unit = two xs.[0] xs.[1];;
+    """
+    val sites =
+      List("xs.[0]", "xs.[1]").map(source.indexOf(_)).map(start => start -> (start + 6))
+    reportsOnly(source, OwnershipError.ElementEscape, sites)
+
+  for (name, statements, message) <- List(
+      (
+        "passed on",
+        "sink x;",
+        "Cannot pass borrowed value 'x' to consuming parameter 's'"
+      ),
+      (
+        "captured by a move closure",
+        "let f = ~{ println x; }; f ();",
+        "Cannot capture borrowed heap binding 'x' in a closure"
+      )
+    )
+  do
+    test(s"a named element that is $name has one error, which names it"):
+      val source = s"""
+        fn sink(~s: String): Unit = println s;;
+        fn test(xs: Array String): Unit = let x = xs.[0]; $statements;
+      """
+      for
+        _ <- rejected(source, OwnershipError.ElementEscape)
+        result <- semVisibleState(source)
+      yield assertEquals(result.errors.map(diagnosticMessage), List(message))
+
+  test("a rejected statement does not hide an escape after it"):
     val source = """
       fn sink(~s: String): Unit = println s;;
-      fn test(xs: Array String): Unit = sink xs.[0];;
+      fn first(xs: Array String, y: String): String = sink y; xs.[0];;
     """
-    reportsAt(source, OwnershipError.ElementEscape, List(source.indexOf("sink xs.[0]")))
-  }
+    semVisibleState(source).map { result =>
+      assertEquals(ranges(result.errors, OwnershipError.ElementEscape).size, 1)
+      assertEquals(result.errors.size, 2, result.errors.toString)
+    }
+
+  test("a borrowed element in one branch of an operand has one error, at the branch"):
+    val source = """
+      fn sink(~s: String): Unit = println s;;
+      fn test(xs: Array String, b: Bool): Unit = sink (if b then xs.[0]; else int_to_str 1;);;
+    """
+    val start  = source.indexOf("xs.[0]")
+    reportsOnly(source, OwnershipError.BorrowedSink, List(start -> (start + 6)))
+
+  test("a field of a borrowed element has one error as an operand"):
+    val source = """
+      struct Box { s: String };
+      fn sink(~s: String): Unit = println s;;
+      fn test(xs: Array Box): Unit = sink xs.[0].s;;
+    """
+    val start  = source.indexOf("xs.[0].s")
+    reportsOnly(source, OwnershipError.ElementEscape, List(start -> (start + 8)))
+
+  test("a partial application of a borrowed element has one error"):
+    val source = """
+      fn two(~a: String, n: Int): Unit = println a;;
+      fn test(xs: Array String): Unit = let x = xs.[0]; let g = two x; g 1;;
+    """
+    semVisibleState(source).map { result =>
+      val message = "Cannot capture borrowed heap binding 'x' in a closure"
+      assertEquals(result.errors.map(diagnosticMessage), List(message))
+    }
+
+  for (name, source) <- List(
+      "a function of the module" -> "let xs = [hello];",
+      "a function that native code can supply" ->
+        "let f = if b then supply 1; else hello;; let xs = [f];"
+    )
+  do
+    for (callee, call) <- List("a function" -> "two x", "a constructor" -> "Pair x") do
+      test(s"a partial application of $callee cannot take a borrowed element that is $name"):
+        val program = s"""
+          struct Pair { f: Unit -> Unit, n: Int };
+          fn hello(): Unit = println "hello";;
+          fn two(~k: Unit -> Unit, n: Int): Unit = k ();;
+          fn supply(n: Int): Unit -> Unit = @metal:ffi[mem=alloc];;
+          fn test(b: Bool): Unit =
+            $source
+            let x = xs.[0];
+            let g = $call;
+            println "end";
+          ;
+        """
+        rejected(program, OwnershipError.ElementEscape)
+
+  test("a partial application inside a function cannot take that function's borrowed element"):
+    rejected(
+      """
+        fn two(~k: Int -> Unit, n: Int): Unit = k n;;
+        fn test(xs: Array String): Unit =
+          let x = xs.[0];
+          fn loop(n: Int): Unit =
+            if n > 0 then
+              let g = two loop;
+              g (n - 1);
+            else println x;
+            ;
+          ;
+          loop 1;
+        ;
+      """,
+      OwnershipError.ElementEscape
+    )
+
+  test("a partial application that borrows an element keeps the borrow"):
+    def example(first: String, second: String): String = s"""
+      fn show(s: String, n: Int): Unit = println s;;
+      fn test(xs: Array String): Unit = let x = xs.[0]; let g = show x; $first; $second;;
+    """
+    val write = "xs.[0] = \"new\""
+    for
+      _ <- semNotFailed(example("g 1", write))
+      _ <- rejected(example(write, "g 1"), OwnershipError.InvalidatedElement)
+    yield ()
+
+  for (name, other, expired) <- List(
+      ("an array element", "xss.[0]", OwnershipError.ElementEscape),
+      ("another array", "words", OwnershipError.InvalidatedElement),
+      ("an array from native code", "supply ()", OwnershipError.ElementEscape)
+    )
+  do
+    def program(body: String): String = s"""
+      fn supply(): Array String = @metal:ffi;;
+      fn test(xss: Array (Array String), words: Array String, b: Bool): Unit =
+        ${body.replace("VALUE", s"if b then $other; else [int_to_str 1];")}
+      ;
+    """
+
+    test(s"an element of $name or a new one cannot be used after the scope of that array"):
+      val alias = "let r = (let ys = VALUE; let zs = ys; zs.[0]); println r;"
+      for
+        _ <- rejected(program("let r = (let ys = VALUE; ys.[0]); println r;"), expired)
+        _ <- rejected(program(alias), expired)
+      yield ()
+
+    test(s"an element of $name or a new one cannot be used after that array moves"):
+      val moved =
+        "let ys = VALUE; let e = ys.[0]; let n = (let zs = ys; println zs.[0]; 1); println e;"
+      rejected(program(moved), OwnershipError.InvalidatedElement)
+
+  for (name, other) <- List(
+      "another array" -> "words",
+      "an array from native code" -> "supply ()"
+    )
+  do
+    test(s"an element of $name or a new one can be used and cloned in the scope of that array"):
+      semNotFailed(s"""
+        fn supply(): Array String = @metal:ffi;;
+        fn test(words: Array String, b: Bool): Unit =
+          let r = (let ys = if b then $other; else [int_to_str 1];; println ys.[0]; ^(ys.[0]));
+          println r;
+        ;
+      """)
+
+  test("an element of an array that is always from native code can leave a scope"):
+    semNotFailed("""
+      fn supply(): Array String = @metal:ffi;;
+      fn test(): Unit = let r = (let ys = supply (); ys.[0]); println r;;
+    """)
+
+  test("an escape of one element leaves the borrow of another"):
+    val source = """
+      fn test(xs: Array String, b: Bool): Unit =
+        let r = (let ys = [int_to_str 1]; if b then ys.[0]; else xs.[0];);
+        xs.[0] = "new";
+        println r;
+      ;
+    """
+    semVisibleState(source).map { result =>
+      assertEquals(ranges(result.errors, OwnershipError.ElementEscape).size, 1)
+      assertEquals(ranges(result.errors, OwnershipError.InvalidatedElement).size, 1)
+    }
+
+  test("a caller can use a function whose result is reported as an escape"):
+    val source = """
+      type Holder = @metal:repr { run: Unit -> Unit };
+      fn poke(): Unit = println "poke";;
+      fn make(): Holder = let holders = [Holder poke]; holders.[0];;
+      pub fn main(): Unit = let h = make (); h.run ();;
+    """
+    val start  = source.indexOf("holders.[0]")
+    reportsOnly(source, OwnershipError.ElementEscape, List(start -> (start + 11)))
+
+  test("a struct that moves inside a recursive call cannot be used after it"):
+    def example(next: String): String = s"""
+      struct Pair { x: Int, y: Int };
+      fn put(~p: Pair, n: Int): Int =
+        if n > 0 then
+          let r = put p (n - 1);
+          r + $next.x;
+        else
+          let ps = [p];
+          ps.[0].y;
+        ;
+      ;
+    """
+    for
+      _ <- rejected(example("p"), OwnershipError.MovedIntoArray)
+      _ <- semNotFailed(example("(Pair 1 2)"))
+    yield ()
+
+  test("a callee that consumes an element has no error of its own"):
+    val source = """
+      struct Holder { run: Unit -> Unit };
+      fn go(~h: Holder): Unit = h.run ();;
+      fn test(hs: Array Holder): Unit = go hs.[0];;
+    """
+    val start  = source.indexOf("hs.[0]")
+    reportsOnly(source, OwnershipError.ElementEscape, List(start -> (start + 6)))
 
   for (name, source) <- List(
       "a literal's result" -> "fn test(): String = let xs = [int_to_str 1]; xs.[0];;",
@@ -1412,6 +1665,23 @@ fn example(cell: Cell): Array Cell =
         show v.p; show ps.[0]; show w.p; show q; use pair.p;
       ;
     """)
+
+  for (name, field) <- List("a string" -> "s: String", "a native handle" -> "b: Buffer") do
+    test(s"a raw pointer ends with the native struct that also holds $name"):
+      def example(write: String): String = s"""
+        struct View { p: CharPtr, $field };
+        fn view(s: String): View = @metal:ffi;;
+        fn show(p: CharPtr): Unit = @metal:ffi;;
+        fn test(xs: Array String, ys: Array String): Unit =
+          let w = view xs.[0];
+          $write.[0] = "new";
+          show w.p;
+        ;
+      """
+      for
+        _ <- rejected(example("xs"), OwnershipError.InvalidatedElement)
+        _ <- semNotFailed(example("ys"))
+      yield ()
 
   test("a pointer read from an element's field ends when the element is replaced"):
     def example(write: String): String = s"""
@@ -1900,6 +2170,107 @@ fn example(cell: Cell): Array Cell =
         _ <- semNotFailed(example("println m.words.[0];"))
       yield ()
 
+  for (branch, choice) <- List(
+      "else" -> "if b then { i: Int -> int_to_str i; }; else OTHER;",
+      "then" -> "if b then OTHER; else { i: Int -> int_to_str i; };"
+    )
+  do
+    test(s"an initializer stays unknown with a public parameter in its $branch branch"):
+      def example(other: String): String = s"""
+        pub fn test(k: Int -> String, b: Bool): Array String =
+          let g = ${choice.replace("OTHER", other)};
+          array_init 2 g;
+        ;
+      """
+      for
+        _ <- rejected(example("k"), OwnershipError.InvalidArrayInitializer)
+        _ <- semNotFailed(example("int_to_str"))
+      yield ()
+
+  test("an initializer of functions stays unknown with a public parameter in one branch"):
+    def example(other: String): String = s"""
+      fn hello(): Unit = println "hello";;
+      pub fn test(k: Int -> (Unit -> Unit), b: Bool): Array (Unit -> Unit) =
+        let g = if b then { i: Int -> hello; }; else $other;;
+        array_init 2 g;
+      ;
+    """
+    for
+      _ <- rejected(example("k"), OwnershipError.InvalidArrayInitializer)
+      _ <- semNotFailed(example("{ i: Int -> hello; }"))
+    yield ()
+
+  for (name, step, initializer) <- List(
+      ("through a new closure", "k i", "{ i: Int -> k i; }"),
+      ("directly", "k (i + 1)", "k")
+    )
+  do
+    test(s"an initializer that a recursion wraps supplies functions $name"):
+      def example(supplied: String): String = s"""
+        fn hello(): Unit = println "hello";;
+        fn make(k: Int -> (Unit -> Unit), n: Int): Array (Unit -> Unit) =
+          if n > 0 then make { i: Int -> $step; } (n - 1);
+          else array_init 2 $initializer;
+          ;
+        ;
+        pub fn main(): Unit =
+          let fs = make { i: Int -> $supplied } 2;
+          println (int_to_str (length fs));
+        ;
+      """
+      for
+        _ <- semNotFailed(example("hello;"))
+        _ <- rejected(
+          example("let t = int_to_str i; ~{ println t; };"),
+          OwnershipError.InvalidArrayInitializer
+        )
+      yield ()
+
+  test("a call that can reach a public parameter can replace any slot it receives"):
+    def example(other: String): String = s"""
+      pub fn test(k: Array String -> Unit, b: Bool, xs: Array String): Unit =
+        let f = if b then $other; else { a: Array String -> println "known"; };;
+        let old = xs.[0];
+        f xs;
+        println old;
+      ;
+    """
+    for
+      _ <- rejected(example("k"), OwnershipError.InvalidatedElement)
+      _ <- semNotFailed(example("""{ a: Array String -> println "other"; }"""))
+    yield ()
+
+  for (source, choice) <- List(
+      "a function in its else branch" -> """
+        let f = if b then { println "known"; }; else HOLDERS.[0].run;;""",
+      "a function in its then branch" -> """
+        let f = if b then HOLDERS.[0].run; else { println "known"; };;""",
+      "the struct that holds the function" -> """
+        let h = if b then hs.[0]; else HOLDERS.[0];;
+        let f = h.run;"""
+    )
+  do
+    test(s"a called function stays unknown when a cloned array supplies $source"):
+      def example(holders: String): String = s"""
+        struct Holder { run: Unit -> Unit };
+        let xs = ["x"];
+        fn quiet(): Unit = println "known";;
+        fn poke(): Unit = xs.[0] = "new";;
+        instance Clone Holder =
+          op ^(h) = Holder poke;;
+        ;
+        fn test(b: Bool): Unit =
+          let hs = [Holder quiet];
+          let gs = ^hs;
+          ${choice.replace("HOLDERS", holders)}
+          f ();
+        ;
+      """
+      for
+        _ <- rejected(example("gs"), OwnershipError.ParameterOwnershipMismatch)
+        _ <- semNotFailed(example("hs"))
+      yield ()
+
   for (result, read) <- List("String" -> "r", "View" -> "r.s") do
     test(s"a $result that a native function value returns can lead into its argument"):
       def example(last: String): String = s"""
@@ -2080,7 +2451,11 @@ fn example(cell: Cell): Array Cell =
       ;
       fn walk(k: (Array String -> Unit) -> Unit, n: Int): Unit =
         if n > 0 then
-          walk { g: Array String -> Unit -> g xs; k { a: Array String -> a.[0] = "new"; }; } (n - 1);
+          walk {
+            g: Array String -> Unit ->
+              g xs;
+              k { a: Array String -> a.[0] = "new"; };
+          } (n - 1);
           println "back";
         else spin { h: ((Array String -> Unit) -> Unit) -> Unit -> (); } k 2;
         ;
@@ -2134,6 +2509,31 @@ fn example(cell: Cell): Array Cell =
       _ <- rejected(example("fs.[0]"), OwnershipError.ParameterOwnershipMismatch)
     yield ()
 
+  for (name, holder, call) <- List(
+      ("directly", "type Holder = @metal:repr", "hs.[0].run ();"),
+      ("through an alias", "type Holder = @metal:repr", "let h = hs.[0]; h.run ();"),
+      ("through a native function", "struct Holder", "let h = pick hs; h.run ();"),
+      ("by a native function's caller", "struct Holder", "let h = same hs.[0]; h.run ();")
+    )
+  do
+    test(s"a function cannot be called from a struct that is read from an array $name"):
+      def example(call: String): String = s"""
+        $holder { run: Unit -> Unit };
+        let xs = ["x"];
+        fn poke(): Unit = xs.[0] = "new";;
+        fn pick(hs: Array Holder): Holder = @metal:ffi;;
+        fn same(h: Holder): Holder = @metal:ffi;;
+        pub fn main(): Unit =
+          let hs = [Holder poke];
+          $call
+          println xs.[0];
+        ;
+      """
+      for
+        _ <- rejected(example(call), OwnershipError.ParameterOwnershipMismatch)
+        _ <- semNotFailed(example("let h = Holder poke; h.run ();"))
+      yield ()
+
   for (name, call) <- List(
       "directly" -> "h.run ();",
       "through an alias" -> "let run = h.run; run ();",
@@ -2158,23 +2558,209 @@ fn example(cell: Cell): Array Cell =
         _ <- semNotFailed(example("xs.[0]"))
       yield ()
 
-  test("a native call runs only functions that the module uses as values"):
+  for (name, declared, use) <- List(
+      ("a module function", "fn reset(): Unit = xs.[0] = \"r\";;", "reset ();"),
+      ("a local function", "", "fn reset(): Unit = xs.[0] = \"r\";; reset ();"),
+      ("a local closure", "", "let reset = { xs.[0] = \"r\"; }; reset ();")
+    )
+  do
+    test(s"a native call does not run $name that the module only calls"):
+      def example(held: String): String = s"""
+        struct Handler { run: Unit -> Unit };
+        fn fire(h: Handler): Unit = @metal:ffi;;
+        let xs = ["x"];
+        fn hello(): Unit = println "hello";;
+        fn poke(): Unit = xs.[0] = "new";;
+        $declared
+        pub fn main(): Unit =
+          let old = xs.[0];
+          fire (Handler $held);
+          println old;
+          poke ();
+          $use
+        ;
+      """
+      for
+        _ <- semNotFailed(example("hello"))
+        _ <- rejected(example("poke"), OwnershipError.InvalidatedElement)
+      yield ()
+
+  test("a native call does not run the scope of a generated binding"):
     def example(held: String): String = s"""
-      struct Handler { run: Unit -> Unit };
+      struct Handler { run: String -> Unit };
       fn fire(h: Handler): Unit = @metal:ffi;;
       let xs = ["x"];
-      fn hello(): Unit = println "hello";;
-      fn poke(): Unit = xs.[0] = "new";;
-      fn reset(n: Int): Unit = println "reset"; xs.[0] = int_to_str n;;
+      fn hello(s: String): Unit = println "hello";;
+      fn poke(s: String): Unit = xs.[0] = ^s;;
+      fn other(n: Int): Unit = poke (int_to_str n);;
       pub fn main(): Unit =
         let old = xs.[0];
         fire (Handler $held);
         println old;
-        poke ();
-        reset 2;
+        other 3;
       ;
     """
     for
       _ <- semNotFailed(example("hello"))
       _ <- rejected(example("poke"), OwnershipError.InvalidatedElement)
     yield ()
+
+  test("a native call does not run a closure that the module only calls and releases"):
+    def example(held: String, use: String = ""): String = s"""
+      struct Handler { run: Unit -> Unit };
+      fn fire(h: Handler): Unit = @metal:ffi;;
+      fn note(k: Unit -> Unit): Unit = @metal:ffi;;
+      let xs = ["x"];
+      fn hello(): Unit = println "hello";;
+      fn poke(): Unit = xs.[0] = "poke";;
+      pub fn main(): Unit =
+        let name = int_to_str 1;
+        let reset = ~{ println name; xs.[0] = "reset"; };
+        $use
+        let old = xs.[0];
+        fire (Handler $held);
+        println old;
+        reset ();
+      ;
+    """
+    for
+      _ <- semNotFailed(example("hello"))
+      _ <- rejected(example("hello", "note reset;"), OwnershipError.InvalidatedElement)
+      _ <- rejected(example("poke"), OwnershipError.InvalidatedElement)
+    yield ()
+
+  test("a native call runs the functions that its functions pass to other native calls"):
+    def example(last: String): String = s"""
+      struct Handler { run: Unit -> Unit };
+      struct Later { run: Int -> Unit };
+      fn fire(h: Handler): Unit = @metal:ffi;;
+      fn after(h: Later): Unit = @metal:ffi;;
+      let xs = ["x"];
+      fn quiet(n: Int): Unit = println "quiet";;
+      fn poke(n: Int): Unit = xs.[0] = int_to_str n;;
+      fn start(): Unit = after (Later $last);;
+      pub fn main(): Unit =
+        let old = xs.[0];
+        fire (Handler start);
+        println old;
+      ;
+    """
+    for
+      _ <- semNotFailed(example("quiet"))
+      _ <- rejected(example("poke"), OwnershipError.InvalidatedElement)
+    yield ()
+
+  for (place, count) <- List("in one function" -> 6, "by each other" -> 7) do
+    test(s"$count functions registered with native code $place are analyzed in time"):
+      def register(i: Int): String = s"add_button (Button (^(names.[$i])) h$i);"
+      val indices = (0 until count).toList
+      val nested = place == "by each other"
+      val functions = indices.map { i =>
+        val next = if nested then register((i + 1) % count) else ""
+        s"fn h$i(): Unit = println names.[$i]; $next;"
+      }
+      val first = if nested then List(0) else indices
+      analyzedInTime(s"""
+        struct Button { label: String, on_click: Unit -> Unit };
+        fn add_button(b: Button): Unit = @metal:ffi;;
+        fn run_window(): Unit = @metal:ffi;;
+        let names = [${indices.map(i => s"\"h$i\"").mkString(", ")}];
+        ${functions.mkString("\n")}
+        pub fn main(): Unit =
+          println "starting";
+          ${first.map(register).mkString("\n")}
+          run_window ();
+        ;
+      """).void
+
+  for (name, recursion) <- List(
+      "twice" -> "loop (n - 1) { run { run { loop 0 k; }; }; };",
+      "from a write to the array it receives" ->
+        "loop (n - 1) { run { run { ys.[0] = \"in\"; loop 0 k; }; }; };"
+    )
+  do
+    test(s"a closure that a helper runs $name can re-enter the recursion"):
+      def example(old: String): String = s"""
+        fn run(f: Unit -> Unit): Unit = f ();;
+        fn loop(n: Int, k: Unit -> Unit): Unit =
+          let ys = [int_to_str n];
+          if n > 0 then
+            $recursion
+            println ys.[0];
+          else k ();
+          ;
+        ;
+        pub fn main(): Unit =
+          let xs = [int_to_str 11];
+          let old = $old;
+          loop 2 { xs.[0] = "new"; };
+          println old;
+        ;
+      """
+      for
+        _ <- analyzedInTime(example("^(xs.[0])"))
+        _ <- rejected(example("xs.[0]"), OwnershipError.InvalidatedElement)
+      yield ()
+
+  test("a closure that a helper runs can re-enter a local recursion"):
+    def example(old: String): String = s"""
+      fn run(f: Unit -> Unit): Unit = f ();;
+      pub fn main(): Unit =
+        let xs = [int_to_str 11];
+        let old = $old;
+        fn loop(n: Int, k: Unit -> Unit): Unit =
+          if n > 0 then
+            loop (n - 1) { run { loop 0 k; }; };
+            println "back";
+          else k ();
+          ;
+        ;
+        loop 2 { xs.[0] = "new"; };
+        println old;
+      ;
+    """
+    for
+      _ <- analyzedInTime(example("^(xs.[0])"))
+      _ <- rejected(example("xs.[0]"), OwnershipError.InvalidatedElement)
+    yield ()
+
+  test("a closure that calls a callback inside another closure is analyzed in time"):
+    analyzedInTime("""
+      fn loop(n: Int, k: Unit -> Unit): Unit =
+        if n > 0 then
+          loop (n - 1) { loop 0 { k (); }; };
+          println "back";
+        else k ();
+        ;
+      ;
+      pub fn main(): Unit =
+        let xs = [int_to_str 11];
+        loop 2 { println "leaf"; };
+        println xs.[0];
+      ;
+    """).void
+
+  test("a chain of ten conditionals over one nested callback is analyzed in time"):
+    val chain = (1 to 10)
+      .map(n => s"let k$n = if x > 0 then k${n - 1}; else k${n - 1};;")
+      .mkString("\n")
+    val program = s"""
+      fn loop(xs: Array String, n: Int, k0: Int -> Unit): Unit =
+        if n > 0 then
+          let next = { x: Int ->
+            xs.[0] = int_to_str x;
+            $chain
+            k10 x;
+          };
+          loop xs (n - 1) next;
+          println "back";
+        else k0 0;
+        ;
+      ;
+      pub fn main(): Unit =
+        let xs = ["a"];
+        loop xs 3 { x: Int -> println (int_to_str x); };
+        println xs.[0];
+      ;
+    """
+    analyzedInTime(program).void

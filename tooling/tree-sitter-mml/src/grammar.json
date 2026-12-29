@@ -633,7 +633,7 @@
           "name": "protocol",
           "content": {
             "type": "SYMBOL",
-            "name": "type_identifier"
+            "name": "_type_name"
           }
         },
         {
@@ -650,7 +650,7 @@
                 "name": "protocol",
                 "content": {
                   "type": "SYMBOL",
-                  "name": "type_identifier"
+                  "name": "_type_name"
                 }
               }
             ]
@@ -990,6 +990,23 @@
       "members": [
         {
           "type": "SYMBOL",
+          "name": "_type_atom"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "array_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "function_type"
+        }
+      ]
+    },
+    "_type_atom": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
           "name": "type_identifier"
         },
         {
@@ -999,10 +1016,45 @@
         {
           "type": "SYMBOL",
           "name": "grouped_type"
+        }
+      ]
+    },
+    "array_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_array_name"
+        },
+        {
+          "type": "FIELD",
+          "name": "element",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type_atom"
+          }
+        }
+      ]
+    },
+    "_array_name": {
+      "type": "ALIAS",
+      "content": {
+        "type": "STRING",
+        "value": "Array"
+      },
+      "named": true,
+      "value": "type_identifier"
+    },
+    "_type_name": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "type_identifier"
         },
         {
           "type": "SYMBOL",
-          "name": "function_type"
+          "name": "_array_name"
         }
       ]
     },
@@ -1049,15 +1101,11 @@
               "members": [
                 {
                   "type": "SYMBOL",
-                  "name": "type_identifier"
+                  "name": "_type_atom"
                 },
                 {
                   "type": "SYMBOL",
-                  "name": "type_variable"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "grouped_type"
+                  "name": "array_type"
                 }
               ]
             },
@@ -1162,25 +1210,29 @@
       "type": "CHOICE",
       "members": [
         {
-          "type": "SEQ",
-          "members": [
-            {
-              "type": "STRING",
-              "value": "@metal:ffi"
-            },
-            {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "native_attributes"
-                },
-                {
-                  "type": "BLANK"
-                }
-              ]
-            }
-          ]
+          "type": "PREC_RIGHT",
+          "value": 0,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "@metal:ffi"
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "native_attributes"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              }
+            ]
+          }
         },
         {
           "type": "SEQ",
@@ -1499,6 +1551,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "array"
+        },
+        {
+          "type": "SYMBOL",
           "name": "lambda"
         },
         {
@@ -1508,6 +1564,10 @@
         {
           "type": "SYMBOL",
           "name": "selection"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "index"
         },
         {
           "type": "SYMBOL",
@@ -1577,6 +1637,123 @@
         }
       ]
     },
+    "array": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "["
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "expression"
+                },
+                {
+                  "type": "REPEAT",
+                  "content": {
+                    "type": "SEQ",
+                    "members": [
+                      {
+                        "type": "STRING",
+                        "value": ","
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "expression"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "]"
+        }
+      ]
+    },
+    "_selectable": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "type_identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "group"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "array"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "selection"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "index"
+        }
+      ]
+    },
+    "index": {
+      "type": "PREC_LEFT",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "value",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_selectable"
+            }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": ".["
+              },
+              {
+                "type": "STRING",
+                "value": ".!["
+              }
+            ]
+          },
+          {
+            "type": "FIELD",
+            "name": "index",
+            "content": {
+              "type": "SYMBOL",
+              "name": "expression"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "]"
+          }
+        ]
+      }
+    },
     "selection": {
       "type": "PREC_LEFT",
       "value": 2,
@@ -1587,25 +1764,8 @@
             "type": "FIELD",
             "name": "value",
             "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "identifier"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "type_identifier"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "group"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "selection"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_selectable"
             }
           },
           {

@@ -775,12 +775,25 @@ object TypeChecker:
     expectedType: Option[Type],
     localUses:    => List[ProtocolSelection.UseEvidence] = Nil
   ): Check[Expr] =
+    // An expression with an undefined name keeps its terms side by side. A generic function among
+    // them is not applied, and the undefined name is the reason that its type is unknown.
+    val failures =
+      if expr.terms.size > 1 then expr.terms.flatMap(context.knownRootsOf).distinct.toVector
+      else Vector.empty
+    def unapplied(term: Term): Boolean = term match
+      case ref: Ref =>
+        failures.nonEmpty && ref.explicitTypeArgs.isEmpty && functionTemplate(ref, context)
+          .exists(_.typeParams.nonEmpty)
+      case _ => false
+
     expr.terms.zipWithIndex
       .traverse { (term, index) =>
         val expected =
           if index == expr.terms.size - 1 then expr.typeAsc.orElse(expectedType) else None
         for
-          checked <- checkTerm(term, context, expected, localUses)
+          checked <-
+            if unapplied(term) then invalidResult(term, failures).pure[Check]
+            else checkTerm(term, context, expected, localUses)
           validated <- validateTermAscription(checked, context)
         yield validated
       }
@@ -993,12 +1006,12 @@ object TypeChecker:
                 applications.isEmpty && ref.explicitTypeArgs.isEmpty && expectedType.isEmpty
               val operation = IntrinsicBody.operation(lambda)
               val missing = failure match
-                case _: GenericInference.Failure.MissingArguments => true
-                case _ => false
-              val untypedEmpty = missing && operation.contains(ArrayOp.Empty)
+                case GenericInference.Failure.MissingArguments(parameters) => parameters
+                case _ => Nil
+              val untypedEmpty = missing.nonEmpty && operation.contains(ArrayOp.Empty)
 
               val causes =
-                if !missing then Vector.empty
+                if missing.isEmpty then Vector.empty
                 else if needsContext then context.enclosingFailure
                 else if ref.source.isFromSource then Vector.empty
                 else operation.toVector.flatMap(arrayElementCauses(_, applications, context))
@@ -1011,11 +1024,11 @@ object TypeChecker:
                 case _ => applications.headOption
               // Without an element type, `[]` and a written `array_empty ()` both ask for an
               // annotation.
-              val arrayError = for
-                op <- operation if untypedEmpty || !ref.source.isFromSource
-                site <- site
-              yield TypeError.ArrayInferenceFailed(site, op, failure, phaseName)
-              val error =
+              def inferenceError(failure: GenericInference.Failure): TypeError =
+                val arrayError = for
+                  op <- operation if untypedEmpty || !ref.source.isFromSource
+                  site <- site
+                yield TypeError.ArrayInferenceFailed(site, op, failure, phaseName)
                 arrayError.getOrElse(TypeError.GenericInferenceFailed(ref, failure, phaseName))
 
               // Empty arrays rely entirely on their expected type. If that type has already
@@ -1024,15 +1037,46 @@ object TypeChecker:
                 if untypedEmpty then expectedType.toVector.flatMap(context.causes.provenRootsOfType)
                 else Vector.empty
 
+              // A failed argument can be the reason that a type parameter of its input is missing.
+              // Its error then explains that parameter. Parameters that no failed argument could
+              // supply keep the inference error.
+              val unsolved = lambda.typeParams.flatMap(_.resolvedId).toSet
+              val inputs   = callable.paramTypes.toList.map(_.some).padTo(probes.size, none)
+              def supplies(input: Type, parameter: TypeVariable): Boolean =
+                !solved(input, parameter.resolvedId.toSet)
+
+              val failedArguments = probes.zip(inputs).map { (probe, input) =>
+                input
+                  .filter(tpe => probe.hasOwnError && missing.exists(supplies(tpe, _)))
+                  .map { tpe =>
+                    seedCallbackParameters(probe.original, tpe, unsolved, context)
+                      .getOrElse(probe.original)
+                  }
+              }
+
               for
+                arguments <- failedArguments.traverse(
+                  _.traverse(checkExpr(_, context.independent, None))
+                )
+                explained = arguments.zip(inputs).flatMap { (argument, input) =>
+                  argument.map(context.provenRootsOf).filter(_.nonEmpty).product(input)
+                }
+                unexplained = missing.filterNot(p => explained.exists((_, tpe) => supplies(tpe, p)))
+                knownRoots  = (expectedRoots ++ explained.flatMap((roots, _) => roots)).distinct
                 roots <-
-                  if expectedRoots.nonEmpty then expectedRoots.pure[Check]
-                  else report(error, causes)
+                  if explained.isEmpty then
+                    if knownRoots.nonEmpty then knownRoots.pure[Check]
+                    else report(inferenceError(failure), causes)
+                  else if unexplained.isEmpty then knownRoots.pure[Check]
+                  else
+                    val rest = GenericInference.Failure.MissingArguments(unexplained)
+                    report(inferenceError(rest), causes).map(knownRoots ++ _)
                 result <- checkApplicationChain(
                   Checked[Callee](ref, roots),
                   applications,
                   context,
-                  unsolved = lambda.typeParams.flatMap(_.resolvedId).toSet
+                  arguments,
+                  unsolved
                 )
               yield result
 
@@ -1271,7 +1315,8 @@ object TypeChecker:
     untypedArrays:     List[CompilationError],
     knownType:         Option[Type],
     reusable:          Boolean
-  )
+  ):
+    def hasOwnError: Boolean = independentErrors.nonEmpty || untypedArrays.nonEmpty
 
   private case class SelectionTrial(
     bindingId:   String,
@@ -1478,7 +1523,13 @@ object TypeChecker:
           expected.forall(tpe => value.typeSpec.exists(areTypesCompatible(tpe, _, context.module)))
         }
         .fold(checkOperand(operand, callee, expected, context))(_.pure[Check])
-      result <- validateApplication(app.copy(fn = fn.value, arg = arg), callee, expected, context)
+      result <- validateApplication(
+        app.copy(fn = fn.value, arg = arg),
+        callee,
+        expected,
+        context,
+        inferenceFailed = unsolved.nonEmpty
+      )
     yield result
 
   private def trySelection(
@@ -2042,8 +2093,13 @@ object TypeChecker:
     context:      CheckContext
   ): Check[Checked[Callee]] =
     // When no candidate supplies the element type of an empty array, that array is the mistake.
+    // With a missing instance another operand or the expected type fixes the type already, and no
+    // annotation helps.
+    val untypedArrays = error match
+      case _: ProtocolError.MissingInstance => Nil
+      case _ => probes.flatMap(_.untypedArrays)
     val argumentErrors = probes.flatMap(_.independentErrors) match
-      case Nil => probes.flatMap(_.untypedArrays)
+      case Nil => untypedArrays
       case errors => errors
     // A failed annotation explains missing evidence, but not a concrete argument mismatch.
     val expectedRoots = error match
@@ -2404,14 +2460,15 @@ object TypeChecker:
     yield checked
 
   /** Checks one argument against the callee and types the application. No expected type means that
-    * the callee is not a function, or that inference left its parameter type unsolved. The
-    * inference error already covers the second case.
+    * the callee is not a function, or that inference left its parameter type unsolved. After failed
+    * inference the callee's roots already name the mistake, so its name gets no error.
     */
   private def validateApplication(
-    app:      App,
-    callee:   ApplicationPrefix,
-    expected: Option[Type],
-    context:  CheckContext
+    app:             App,
+    callee:          ApplicationPrefix,
+    expected:        Option[Type],
+    context:         CheckContext,
+    inferenceFailed: Boolean
   ): Check[Checked[App]] =
 
     val fn           = callee.checked
@@ -2433,20 +2490,14 @@ object TypeChecker:
       missingFn <-
         if fnAvailable then Vector.empty[DiagnosticId].pure[Check]
         else
-          val error = fn.value match
+          fn.value match
+            case _:   Ref if inferenceFailed => fnRoots.pure[Check]
             case ref: Ref =>
-              TypeError.UnresolvableType(
-                ref,
-                UnresolvableTypeContext.NamedValue(ref.name).some,
-                phaseName
-              )
+              val name = UnresolvableTypeContext.NamedValue(ref.name)
+              report(TypeError.UnresolvableType(ref, name.some, phaseName), fnRoots)
             case _ =>
-              TypeError.UnresolvableType(
-                typedApp,
-                UnresolvableTypeContext.Function.some,
-                phaseName
-              )
-          report(error, fnRoots)
+              val function = UnresolvableTypeContext.Function
+              report(TypeError.UnresolvableType(typedApp, function.some, phaseName), fnRoots)
       missingArg <-
         if argAvailable then Vector.empty[DiagnosticId].pure[Check]
         else
@@ -2455,8 +2506,7 @@ object TypeChecker:
             context.provenRootsOf(app.arg)
           )
       constraintErrors <-
-        if !argAvailable || (fnType.isDefined && expected.isEmpty) then
-          Vector.empty[DiagnosticId].pure[Check]
+        if !argAvailable then Vector.empty[DiagnosticId].pure[Check]
         else
           (expected, app.arg.typeSpec) match
             // A declared parameter constrains an argument even when the function body failed.

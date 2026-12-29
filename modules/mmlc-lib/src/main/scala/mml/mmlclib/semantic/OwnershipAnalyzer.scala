@@ -1268,6 +1268,56 @@ object OwnershipAnalyzer:
         case _ => None
     case _ => None
 
+  /** The location of an ownership error of one kind at a written expression. */
+  private def expressionSite(error: SemanticError, problem: OwnershipError): Option[SrcSpan] =
+    error match
+      case SemanticError.InvalidExpression(expr, `problem`, _) => expr.spanOpt
+      case _ => None
+
+  /** The location of a rejected transfer whose error names no written value. */
+  private def unnamedTransferSite(error: SemanticError): Option[SrcSpan] = error match
+    case SemanticError.BorrowedValuePassedToConsumingParam(_, ref, _) =>
+      ref.spanOpt.filterNot(_ => ref.source.isFromSource)
+    case _ => expressionSite(error, OwnershipError.BorrowedSink)
+
+  /** The places that supply the value of a term: the term itself, the end of a block, each branch
+    * of a conditional and the captures of a closure. Earlier statements of a block are left out.
+    */
+  private def valueSites(term: Term): List[SrcSpan] =
+    val suppliers = term match
+      case expr:  Expr => expr.terms.lastOption.toList
+      case group: TermGroup => List(group.inner)
+      case cond:  Cond => List(cond.ifTrue, cond.ifFalse)
+      case App(fn = scope: Lambda) => List(scope.body)
+      case closure: Lambda => closure.captures.map(_.ref)
+      case _ => Nil
+    term.spanOpt.toList ++ suppliers.flatMap(valueSites)
+
+  /** Errors of this analysis that explain an escaping array element: a rejected transfer or capture
+    * of the same value. They name the value or the branch that is at fault.
+    */
+  private def transferCauses(
+    error:   SemanticError,
+    records: Vector[DiagnosticRecord],
+    module:  Module
+  ): Vector[DiagnosticId] =
+    expressionSite(error, OwnershipError.ElementEscape).toVector.flatMap { area =>
+      // This analysis can bind an operand to a temporary, so look at the operand as written.
+      val written = module.members.collect { case binding: Bnd => binding.value }.flatMap {
+        TermTraversal.collect(_) { case term if term.spanOpt.contains(area) => term }
+      }
+      val sites = written.flatMap(valueSites).toSet
+
+      records.flatMap { record =>
+        val source = record.error match
+          case SemanticError.BorrowedValuePassedToConsumingParam(_, ref, _) => ref.spanOpt
+          case SemanticError.CapturedBorrowedHeapBinding(ref, _) => ref.spanOpt
+          case error: SemanticError => expressionSite(error, OwnershipError.BorrowedSink)
+          case _ => None
+        source.filter(sites).as(record.id)
+      }
+    }
+
   private case class MoveSite(ownerId: String, source: SrcSpan, movedAt: SourceOrigin)
 
   private def moveSite(error: SemanticError.UseAfterMove): Option[MoveSite] =
@@ -2881,16 +2931,24 @@ object OwnershipAnalyzer:
             )
           (newMember :: membersAcc, errors.reverse_:::(errorsAcc), nextIds)
 
-    val newModule   = ResolvablesIndexer.refresh(module.copy(members = newMembersRev.reverse))
-    val errors      = allErrorsRev.reverse
+    val newModule    = ResolvablesIndexer.refresh(module.copy(members = newMembersRev.reverse))
+    val borrowErrors = ArrayBorrowAnalysis.check(newModule, ReturnOwnershipAnalysis.discover)
+
+    // Both analyses can reject the same transfer. For an array element, ArrayBorrowAnalysis says
+    // what to do instead.
+    val escapes = borrowErrors.flatMap(expressionSite(_, OwnershipError.ElementEscape)).toSet
+    val errors = allErrorsRev.reverse.filterNot { diagnostic =>
+      unnamedTransferSite(OwnershipDiagnostic.error(diagnostic)).exists(escapes)
+    }
     val diagnostics = recordErrors(errors, state.diagnostics, callableValues, module)
     // ArrayBorrowAnalysis repeats these errors for callees that it also tracks. Keep the first.
-    val reported = errors.flatMap(e => borrowedCallSite(OwnershipDiagnostic.error(e))).toSet
-    val arrayErrors = ArrayBorrowAnalysis
-      .check(newModule, ReturnOwnershipAnalysis.discover)
-      .filterNot(error => borrowedCallSite(error).exists(reported))
-    state
+    val reported    = errors.flatMap(e => borrowedCallSite(OwnershipDiagnostic.error(e))).toSet
+    val arrayErrors = borrowErrors.filterNot(error => borrowedCallSite(error).exists(reported))
+    val analyzed = state
       .copy(bindingIds = finalIds, diagnostics = diagnostics)
       .withModule(newModule)
       .addErrors(cloneErrors)
-      .addErrors(arrayErrors)
+    arrayErrors.foldLeft(analyzed) { (current, error) =>
+      val causes = transferCauses(error, diagnostics.records, module)
+      current.copy(diagnostics = current.diagnostics.emit(error, causes)._1)
+    }

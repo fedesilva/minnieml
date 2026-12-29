@@ -15,8 +15,7 @@ pub fn main(args: Array String): Int =
     println "Usage: nbody-safe <nonnegative iteration count>";
     1;
   else
-    let bodies = array_new size 0.0D;
-    initialize bodies;
+    let bodies = make_bodies ();
     offset_momentum bodies 0 0.0D 0.0D 0.0D;
 
     println (to_str_fixed (energy bodies 0 0.0D) 9);
@@ -31,13 +30,19 @@ let solar_mass = 4.0D * pi * pi;
 let days_per_year = 365.24D;
 let dt = 0.01D;
 
-// Each body occupies seven consecutive doubles (x, y, z, vx, vy, vz, mass).
-let stride = 7;
-let size = 5 * stride;
+struct Body {
+  x: Double,
+  y: Double,
+  z: Double,
+  vx: Double,
+  vy: Double,
+  vz: Double,
+  mass: Double
+};
 
 // Update both velocities once per pair. Move the bodies only after all pairs
 // have used the positions from the start of the step.
-fn simulate(bodies: Array Double, steps: Int): Unit =
+fn simulate(bodies: Array Body, steps: Int): Unit =
   if steps > 0 then
     advance_velocities bodies 0;
     advance_positions bodies 0;
@@ -45,15 +50,12 @@ fn simulate(bodies: Array Double, steps: Int): Unit =
   ;
 ;
 
-fn energy(bodies: Array Double, i: Int, total: Double): Double =
-  if i < size then
-    let vx = bodies.[i + 3];
-    let vy = bodies.[i + 4];
-    let vz = bodies.[i + 5];
-    let mass = bodies.[i + 6];
-    let kinetic = 0.5D * mass * length_squared vx vy vz;
-    let next = pair_energy bodies i (i + stride) (total + kinetic);
-    energy bodies (i + stride) next;
+fn energy(bodies: Array Body, i: Int, total: Double): Double =
+  if i < length bodies then
+    let body = bodies.[i];
+    let kinetic = 0.5D * body.mass * length_squared body.vx body.vy body.vz;
+    let next = pair_energy bodies i (i + 1) (total + kinetic);
+    energy bodies (i + 1) next;
   else
     total;
   ;
@@ -61,153 +63,150 @@ fn energy(bodies: Array Double, i: Int, total: Double): Double =
 
 // Set the Sun's velocity to cancel the planets' momentum. The Sun starts
 // at rest at index zero, so it contributes nothing to the initial sum.
-fn offset_momentum(bodies: Array Double, i: Int, px: Double, py: Double, pz: Double): Unit =
-  if i < size then
-    let mass = bodies.[i + 6];
+fn offset_momentum(bodies: Array Body, i: Int, px: Double, py: Double, pz: Double): Unit =
+  if i < length bodies then
+    let body = bodies.[i];
     offset_momentum
       bodies
-      (i + stride)
-      (px + bodies.[i + 3] * mass)
-      (py + bodies.[i + 4] * mass)
-      (pz + bodies.[i + 5] * mass)
+      (i + 1)
+      (px + body.vx * body.mass)
+      (py + body.vy * body.mass)
+      (pz + body.vz * body.mass)
     ;
   else
-    bodies.[3] = -px / solar_mass;
-    bodies.[4] = -py / solar_mass;
-    bodies.[5] = -pz / solar_mass;
+    let sun = bodies.[0];
+    bodies.[0] =
+      Body
+        sun.x
+        sun.y
+        sun.z
+        (-px / solar_mass)
+        (-py / solar_mass)
+        (-pz / solar_mass)
+        sun.mass
+      ;
   ;
 ;
 
-fn initialize(bodies: Array Double): Unit =
-  // Sun
-  set_body bodies 0 0.0D 0.0D 0.0D 0.0D 0.0D 0.0D solar_mass;
+fn make_bodies(): Array Body =
+  let sun = Body 0.0D 0.0D 0.0D 0.0D 0.0D 0.0D solar_mass;
+  let jupiter =
+    Body
+      4.84143144246472090D
+      (-1.16032004402742839D)
+      (-0.103622044471123109D)
+      (0.00166007664274403694D * days_per_year)
+      (0.00769901118419740425D * days_per_year)
+      (-0.0000690460016972063023D * days_per_year)
+      (0.000954791938424326609D * solar_mass)
+    ;
+  let saturn =
+    Body
+      8.34336671824457987D
+      4.12479856412430479D
+      (-0.403523417114321381D)
+      (-0.00276742510726862411D * days_per_year)
+      (0.00499852801234917238D * days_per_year)
+      (0.0000230417297573763929D * days_per_year)
+      (0.000285885980666130812D * solar_mass)
+    ;
+  let uranus =
+    Body
+      12.8943695621391310D
+      (-15.1111514016986312D)
+      (-0.223307578892655734D)
+      (0.00296460137564761618D * days_per_year)
+      (0.00237847173959480950D * days_per_year)
+      (-0.0000296589568540237556D * days_per_year)
+      (0.0000436624404335156298D * solar_mass)
+    ;
+  let neptune =
+    Body
+      15.3796971148509165D
+      (-25.9193146099879641D)
+      0.179258772950371181D
+      (0.00268067772490389322D * days_per_year)
+      (0.00162824170038242295D * days_per_year)
+      (-0.0000951592254519715870D * days_per_year)
+      (0.0000515138902046611451D * solar_mass)
+    ;
+  [sun, jupiter, saturn, uranus, neptune];
+;
 
-  // Jupiter
-  set_body
-    bodies
-    stride
-    4.84143144246472090D
-    (-1.16032004402742839D)
-    (-0.103622044471123109D)
-    (0.00166007664274403694D * days_per_year)
-    (0.00769901118419740425D * days_per_year)
-    (-0.0000690460016972063023D * days_per_year)
-    (0.000954791938424326609D * solar_mass)
-  ;
-
-  // Saturn
-  set_body
-    bodies
-    (2 * stride)
-    8.34336671824457987D
-    4.12479856412430479D
-    (-0.403523417114321381D)
-    (-0.00276742510726862411D * days_per_year)
-    (0.00499852801234917238D * days_per_year)
-    (0.0000230417297573763929D * days_per_year)
-    (0.000285885980666130812D * solar_mass)
-  ;
-
-  // Uranus
-  set_body
-    bodies
-    (3 * stride)
-    12.8943695621391310D
-    (-15.1111514016986312D)
-    (-0.223307578892655734D)
-    (0.00296460137564761618D * days_per_year)
-    (0.00237847173959480950D * days_per_year)
-    (-0.0000296589568540237556D * days_per_year)
-    (0.0000436624404335156298D * solar_mass)
-  ;
-
-  // Neptune
-  set_body
-    bodies
-    (4 * stride)
-    15.3796971148509165D
-    (-25.9193146099879641D)
-    0.179258772950371181D
-    (0.00268067772490389322D * days_per_year)
-    (0.00162824170038242295D * days_per_year)
-    (-0.0000951592254519715870D * days_per_year)
-    (0.0000515138902046611451D * solar_mass)
+fn advance_velocities(bodies: Array Body, i: Int): Unit =
+  if i < length bodies then
+    advance_pairs bodies i (i + 1);
+    advance_velocities bodies (i + 1);
   ;
 ;
 
-fn advance_velocities(bodies: Array Double, i: Int): Unit =
-  if i < size then
-    advance_pairs bodies i (i + stride);
-    advance_velocities bodies (i + stride);
+fn advance_positions(bodies: Array Body, i: Int): Unit =
+  if i < length bodies then
+    let body = bodies.[i];
+    bodies.[i] =
+      Body
+        (body.x + dt * body.vx)
+        (body.y + dt * body.vy)
+        (body.z + dt * body.vz)
+        body.vx
+        body.vy
+        body.vz
+        body.mass
+      ;
+    advance_positions bodies (i + 1);
   ;
 ;
 
-fn advance_positions(bodies: Array Double, i: Int): Unit =
-  if i < size then
-    let vx = bodies.[i + 3];
-    let vy = bodies.[i + 4];
-    let vz = bodies.[i + 5];
-    bodies.[i] = bodies.[i] + dt * vx;
-    bodies.[i + 1] = bodies.[i + 1] + dt * vy;
-    bodies.[i + 2] = bodies.[i + 2] + dt * vz;
-    advance_positions bodies (i + stride);
-  ;
-;
-
-// Update the velocities of the bodies at offsets i and j. Keep i fixed
-// and advance j by one stride to visit each later body once.
-fn advance_pairs(bodies: Array Double, i: Int, j: Int): Unit =
-  if j < size then
-    let dx = bodies.[i] - bodies.[j];
-    let dy = bodies.[i + 1] - bodies.[j + 1];
-    let dz = bodies.[i + 2] - bodies.[j + 2];
+// Update the velocities of bodies i and j. Keep i fixed and advance j to visit
+// each later body once.
+fn advance_pairs(bodies: Array Body, i: Int, j: Int): Unit =
+  if j < length bodies then
+    let a = bodies.[i];
+    let b = bodies.[j];
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    let dz = a.z - b.z;
     let d2 = length_squared dx dy dz;
     let mag = dt / (d2 * sqrt d2);
-    let mi = bodies.[i + 6];
-    let mj = bodies.[j + 6];
 
-    bodies.[i + 3] = bodies.[i + 3] - dx * mj * mag;
-    bodies.[i + 4] = bodies.[i + 4] - dy * mj * mag;
-    bodies.[i + 5] = bodies.[i + 5] - dz * mj * mag;
+    let next_a =
+      Body
+        a.x
+        a.y
+        a.z
+        (a.vx - dx * b.mass * mag)
+        (a.vy - dy * b.mass * mag)
+        (a.vz - dz * b.mass * mag)
+        a.mass
+      ;
+    let next_b =
+      Body
+        b.x
+        b.y
+        b.z
+        (b.vx + dx * a.mass * mag)
+        (b.vy + dy * a.mass * mag)
+        (b.vz + dz * a.mass * mag)
+        b.mass
+      ;
+    bodies.[i] = next_a;
+    bodies.[j] = next_b;
 
-    bodies.[j + 3] = bodies.[j + 3] + dx * mi * mag;
-    bodies.[j + 4] = bodies.[j + 4] + dy * mi * mag;
-    bodies.[j + 5] = bodies.[j + 5] + dz * mi * mag;
-
-    advance_pairs bodies i (j + stride);
+    advance_pairs bodies i (j + 1);
   ;
 ;
 
-// For the body at offset i, subtract each pair's potential energy from the
-// running total in body order, starting with the body at offset j.
-fn pair_energy(bodies: Array Double, i: Int, j: Int, total: Double): Double =
-  if j < size then
-    let dx = bodies.[i] - bodies.[j];
-    let dy = bodies.[i + 1] - bodies.[j + 1];
-    let dz = bodies.[i + 2] - bodies.[j + 2];
-    let distance = sqrt (length_squared dx dy dz);
-    let mi = bodies.[i + 6];
-    let mj = bodies.[j + 6];
-    pair_energy bodies i (j + stride) (total - mi * mj / distance);
+// For body i, subtract each pair's potential energy from the
+// running total in body order, starting with body j.
+fn pair_energy(bodies: Array Body, i: Int, j: Int, total: Double): Double =
+  if j < length bodies then
+    let a = bodies.[i];
+    let b = bodies.[j];
+    let distance = sqrt (length_squared (a.x - b.x) (a.y - b.y) (a.z - b.z));
+    pair_energy bodies i (j + 1) (total - a.mass * b.mass / distance);
   else
     total;
   ;
 ;
 
 fn length_squared(x: Double, y: Double, z: Double): Double = x * x + y * y + z * z;;
-
-fn set_body(
-  bodies: Array Double, i: Int,
-  x: Double, y: Double, z: Double,
-  vx: Double, vy: Double, vz: Double,
-  mass: Double
-): Unit =
-  // This mimics an array of structs using field offsets.
-  bodies.[i] = x;
-  bodies.[i + 1] = y;
-  bodies.[i + 2] = z;
-  bodies.[i + 3] = vx;
-  bodies.[i + 4] = vy;
-  bodies.[i + 5] = vz;
-  bodies.[i + 6] = mass;
-;

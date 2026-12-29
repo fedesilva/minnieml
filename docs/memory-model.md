@@ -739,19 +739,35 @@ The write installs the replacement before destroying the displaced value.
 
 The compiler cannot inspect a native function. A call to one ends the element borrows
 of every array it receives, including arrays in struct fields. It can also call any
-function it receives, and pass it storage from its other arguments. Functions inside a
-struct or an array are not followed one by one: the call counts as running every function
-of that type that the module uses as a value. Unless the native
-function allocates its result, a returned array, string or function may share storage
-with the arguments and with other native results. It may also be part of an array
-element, so replacing a slot in an array that the function received ends its use.
+function it receives, and pass it storage from its other arguments. When the compiler
+cannot tell which function the native code receives, the call counts as running every
+function of that type that the module uses as a value. This applies to functions inside a
+struct or an array, and to a function argument that can come from outside the module.
+
+Unless the native function allocates its result, a returned array, string or function may
+share storage with the arguments and with other native results. It may also be part of an
+array element, so replacing a slot in an array that the function received ends its use.
 
 The compiler does not track a raw pointer that a native function returns, such as a
 `RawPtr` or `CharPtr`. Only native code can read through it, and that code must not use
-it after the array element or string it points to is replaced, moved or released. A raw
-pointer in a returned struct is tracked only when the struct also holds a string, an array
-or a function. The struct can then be part of an array element, and a pointer read from it
-ends with the struct.
+it after the array element or string it points to is replaced, moved or released.
+
+A raw pointer in a returned struct is tracked only when the struct also holds a value that
+MML would have to destroy, such as a string, an array, a function or a `Buffer`. The
+struct can then be part of an array element, and a pointer read from it ends with the
+struct:
+
+```mml
+struct View { p: CharPtr, s: String };
+fn view(s: String): View = @metal:ffi;;
+fn show(p: CharPtr): Unit = @metal:ffi;;
+
+fn test(xs: Array String): Unit =
+  let v = view xs.[0];
+  xs.[0] = "new";
+  show v.p;            // rejected: v can be part of the old element
+;
+```
 
 The compiler assumes that a native function does not return an array that is itself an
 element of an array it stores.
@@ -766,9 +782,33 @@ that array's elements. When the compiler does not know which closure is released
 example one stored in an array, it applies the destructors of every closure that owns
 its captures.
 
-The compiler does not follow functions through a cloned array. Calling one read from
-`^handlers` is rejected. Clone each element instead, as in
-`array_init (length handlers) { i -> ^(handlers.[i]) }`.
+The compiler does not follow functions through a cloned array. When the elements of
+`handlers` are structs that hold a function, calling a function read from `^handlers` is
+rejected. Clone each element instead, as in
+`array_init (length handlers) { i -> ^(handlers.[i]) }`. An array of plain functions cannot
+be cloned, because functions have no `Clone` instance.
+
+For a call through an array element, the compiler considers every function that the
+module puts into any array with the same element type, not only the functions in that
+array. A closure that consumes a captured value can be called once, by its owner. When
+some array holds such a closure, a call through a slot of another array of that element
+type is rejected, even if that array holds only reusable functions:
+
+```mml
+fn stash(~s: String): Unit =
+  let ys = [~{ x: Int -> (take s) + x }];   // can be called once
+  println "stashed";
+;
+
+fn run(): Int =
+  let xs = [plus1];                         // reusable
+  xs.[0] 1;                                 // rejected because of ys
+;
+```
+
+Call modes, a design option in the
+[types, modes and effects discussion](brainstorming/mem/types-modes-effects-discussion.md),
+could remove this restriction.
 
 A function without captures has no environment, so `array_init` and `array_new` can
 place the same one in every slot. A function with captures must be created for each slot.

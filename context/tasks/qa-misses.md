@@ -167,6 +167,92 @@ Completed findings and their resolution evidence are in
   review completed all four dedicated checks with no actionable findings. Executable behavior is
   unchanged by these corrections. Author signoff is granted with S4–S6.
 
+### QA-016: A partially applied lambda literal takes an argument it only borrows
+
+- **Status:** planned
+- **Source:** [DirectLambdaApplication](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/DirectLambdaApplication.scala),
+  [PartialApplicationElaborator](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/PartialApplicationElaborator.scala)
+  and [OwnershipAnalyzer](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/semantic/OwnershipAnalyzer.scala).
+- **Problem:** A lambda written in place and given only its first argument is rejected,
+  although its parameter `a` borrows. The same lambda is accepted when it has a name.
+
+  ```mml
+  pub fn main(): Unit =
+    let xs = [1, 2];
+    let get = { a: Array Int, i: Int -> a.[i]; } xs;   // rejected
+    println (int_to_str (get 0));
+    println (int_to_str xs.[1]);
+  ;
+  ```
+
+  The compiler reports "Cannot return borrowed value 'a' from a function that returns a heap
+  type" at the `a` in `a.[i]`. These three forms of the same program are accepted:
+
+  ```mml
+  fn at(a: Array Int, i: Int): Int = a.[i];;
+  let get = at xs;                                        // a named function
+
+  let at = { a: Array Int, i: Int -> a.[i]; };
+  let get = at xs;                                        // the lambda bound first
+
+  let n = { a: Array Int, i: Int -> a.[i]; } xs 0;        // both arguments at once
+  ```
+
+  A `String` parameter gives the same error, as in `{ a: String, i: Int -> a.length + i; } s`.
+- **Evidence:** All five programs were run on the compiler built from commit `b5b6480c`. The
+  defect predates the [intrinsic arrays](intrinsic-arrays.md) work.
+- **Expected outcome:** The partial application of a lambda literal borrows the argument as
+  a named function does, with a test for arrays, strings and structs.
+
+### QA-018: The editor finds no type written after a bare name or a literal
+
+- **Status:** planned
+- **Source:** [AstLookup](../../modules/mmlc-lib/src/main/scala/mml/mmlclib/lsp/AstLookup.scala),
+  `findInTerm` and `writtenRefTypes`.
+- **Problem:** A type can be written after an expression, as `NumA` is here:
+
+  ```mml
+  type NumA = Int;
+  fn total(xs: Array NumA): NumA = xs.[0];;
+  fn test(x: NumA, xs: Array NumA): NumA =
+    let ys = [x: NumA, x];        // after a bare name
+    let zs = [1: NumA, x];        // after a literal
+    total xs: Array NumA;
+  ;
+  ```
+
+  With the cursor on `NumA` after the name `x`, or on `Array NumA` after `xs`, hover shows
+  nothing, while go to definition and find references work. With the cursor on `NumA`
+  after the literal `1`, hover, go to definition and find references all find nothing, and
+  the references of `NumA` leave that use out. `[(1): NumA, x]` works. Semantic tokens skip
+  both kinds of type, and a test pins the missing highlighting.
+- **Evidence:** Confirmed by the review of the [intrinsic arrays](intrinsic-arrays.md) work on
+  an earlier build, on forms like these. The lookup predates that work. This program was not
+  run on the current language server.
+- **Expected outcome:** Hover, definition, references and semantic tokens find a written type
+  after a name and after a literal, with the navigation test extended to both.
+
+### QA-019: A module named `mml` can collide with runtime link names
+
+- **Status:** planned
+- **Source:** [mml_runtime.c](../../modules/mmlc-lib/src/main/resources/mml_runtime.c),
+  `mml_args_to_array`. [Module naming](module-name-collisions.md) covers symbol and
+  output-name collisions between modules.
+- **Problem:** A function gets the link name `<module>_<name>`. In a file named `mml.mml`,
+  `args_to_array` becomes `mml_args_to_array`, which the runtime also defines:
+
+  ```mml
+  pub fn args_to_array(n: Int): Int = n + 1;;
+  pub fn main(): Unit = println (to_str (args_to_array 41));;
+  ```
+
+  The build fails in `llvm-link` with "Linking globals named 'mml_args_to_array': symbol
+  multiply defined!", and the compiler gives no diagnostic of its own.
+- **Evidence:** The program was run on the compiler built from commit `b5b6480c`. The
+  collision predates the [intrinsic arrays](intrinsic-arrays.md) work.
+- **Expected outcome:** The module naming rules exclude the collision, or the compiler
+  reports it at the definition.
+
 ## Working memory
 
 QA-012 and QA-013 are planned toolchain cleanup items; implementation plans remain to be selected.

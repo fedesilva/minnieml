@@ -15,12 +15,17 @@ private[semantic] object ArrayBorrowAnalysis:
   private type Paths       = Set[OwnershipPath]
   private type Environment = Map[String, Value]
 
+  /** Module and native storage that the functions of each type can write to. */
+  private type WritesByType = Map[ConcreteTypeKey, Paths]
+
   /** One lifetime identifies a borrowed element or an aggregate available for transfer. A fresh
     * read of the same path starts a separate lifetime. Aliases share the original.
     */
   private final class Lifetime(val path: OwnershipPath)
 
-  /** A callable and the values bound to its captures when the closure was created. */
+  /** A callable and the values bound to its captures when the closure was created. Inside a Folded
+    * environment it only names the callable, and its captures are empty.
+    */
   private case class Target(id: CallableIdentity, captures: Environment)
 
   /** Storage owned by native code. Two calls can return the same array, so all native results share
@@ -32,10 +37,15 @@ private[semantic] object ArrayBorrowAnalysis:
     * elements, including captures. Owners identify transferable aggregates without cleanup. A
     * borrowed aggregate cannot transfer its storage even when no element loan is active.
     *
+    * @param targets
+    *   Closures that hold their own captures.
     * @param folded
-    *   Closures merged by foldCopies.
+    *   Closures that share merged captures, because closures of one lambda nested in them.
     * @param opaque
     *   The value can be a function that neither targets nor folded lists.
+    * @param fromSlot
+    *   The value can be a borrowed array element or a part of one. The loans of a closure do not
+    *   show this, because they include the loans of its captures.
     */
   private case class Value(
     paths:    Paths         = Set.empty,
@@ -44,28 +54,39 @@ private[semantic] object ArrayBorrowAnalysis:
     folded:   Folded        = Folded(),
     owners:   Set[Lifetime] = Set.empty,
     borrowed: Boolean       = false,
-    opaque:   Boolean       = false
+    opaque:   Boolean       = false,
+    fromSlot: Boolean       = false
   ):
     /** The functions that calling this value can run. */
-    def callees: List[Target] = targets ++ folded.targets
+    def callees: List[Target] = targets ++ folded.callees
 
-    /** The closures whose captures this value can reach. */
+    def calleeIds: List[CallableIdentity] = (targets.map(_.id) ++ folded.ids).distinct
+
+    /** The targets, and one closure for each lambda that the folded closures can reach. Use these
+      * only to look through captures. To call a function, take it from callees: the captures of a
+      * folded closure name other closures without their captures.
+      */
     def closures: List[Target] = targets ++ folded.closures
+
+    /** A value that no longer refers to an element, after a move or a reported escape. */
+    def withoutElement: Value = copy(loans = Set.empty, fromSlot = false)
 
     /** A value that can be either one. It keeps one closure per lambda, whose captures hold what
       * the closures of both values captured.
       */
     def union(other: Value): Value =
-      val merged = mergedCaptures(targets ++ other.targets)
+      val both   = targets ++ other.targets
+      val merged = mergedCaptures(both)
 
       Value(
         paths ++ other.paths,
         loans ++ other.loans,
-        (targets ++ other.targets).map(_.id).distinct.map(id => Target(id, merged(id))),
+        both.map(_.id).distinct.map(id => Target(id, merged(id))),
         folded.union(other.folded),
         owners ++ other.owners,
         borrowed || other.borrowed,
-        opaque || other.opaque
+        opaque || other.opaque,
+        fromSlot || other.fromSlot
       )
 
     /** Storage that calling this value can reach through the captures of its closures. */
@@ -97,7 +118,7 @@ private[semantic] object ArrayBorrowAnalysis:
         loans   = lifetimes(loans),
         owners  = lifetimes(owners),
         targets = targets.map(target => target.copy(captures = environment(target.captures))),
-        folded  = folded.copy(captures = folded.captures.view.mapValues(environment).toMap)
+        folded  = folded.copy(environments = folded.environments.view.mapValues(environment).toMap)
       )
 
     /** True when the value is a borrowed element that cannot leave the array's scope. Native
@@ -112,7 +133,7 @@ private[semantic] object ArrayBorrowAnalysis:
       * whole value, and the component's type decides whether it is borrowed.
       */
     def project(step: Projection): Value =
-      Value(paths = paths.map(_.project(step)), loans = loans)
+      Value(paths = paths.map(_.project(step)), loans = loans, fromSlot = fromSlot)
 
     /** Starts a path at the given binding when the value has none, as for a fresh array. An alias
       * keeps the paths of its source.
@@ -138,6 +159,8 @@ private[semantic] object ArrayBorrowAnalysis:
     * equal keys can receive different storage, or different depths of one structure. Checking the
     * first one covers the others.
     *
+    * @param functions
+    *   The places that hold a function, with the function's lambda.
     * @param local
     *   One set for each owner of local storage, with the places and the steps where it occurs. The
     *   owner has no name here, so owners that occur in the same places count once. Steps shared by
@@ -146,11 +169,11 @@ private[semantic] object ArrayBorrowAnalysis:
     *   Module and native storage. It keeps its names because a body can also reach it directly.
     */
   private case class Call(
-    id:       CallableIdentity,
-    closures: Set[Place],
-    borrowed: Set[Place],
-    local:    Set[Set[(Place, OwnershipPath)]],
-    module:   Set[(Place, OwnershipPath)]
+    id:        CallableIdentity,
+    functions: Set[Place],
+    borrowed:  Set[Place],
+    local:     Set[Set[(Place, OwnershipPath)]],
+    module:    Set[(Place, OwnershipPath)]
   ):
     /** True when a path passes through the same field twice, so recursion can extend it forever. */
     def repeatsField: Boolean =
@@ -171,64 +194,70 @@ private[semantic] object ArrayBorrowAnalysis:
   private def bounded(path: OwnershipPath): OwnershipPath =
     beforeRepeat(path).fold(path)(steps => path.copy(projections = steps).below)
 
-  /** Closures whose captures can hold closures of the same lambdas, to any depth.
+  /** Closures whose captures can hold closures of the same lambdas, to any depth. Without ids there
+    * are no environments either.
     *
     * @param ids
-    *   The lambdas that calling the value can run.
-    * @param captures
-    *   One environment for each lambda that these closures can reach, merged from all its closures.
+    *   The lambdas that calling these closures can run.
+    * @param environments
+    *   The captures of each lambda that these closures can reach, merged from all its closures.
     *   Values in an environment name their closures without captures, because the map has them.
     */
   private case class Folded(
-    ids:      List[CallableIdentity]             = Nil,
-    captures: Map[CallableIdentity, Environment] = Map.empty
+    ids:          List[CallableIdentity]             = Nil,
+    environments: Map[CallableIdentity, Environment] = Map.empty
   ):
+    /** Closures that can be either one. A lambda in both keeps what both captured. */
     def union(other: Folded): Folded =
       if other.ids.isEmpty then this
       else if ids.isEmpty then other
       else Folded((ids ++ other.ids).distinct, mergedCaptures(closures ++ other.closures))
 
     /** One closure for each lambda in the map. */
-    def closures: List[Target] = captures.map(Target(_, _)).toList
+    def closures: List[Target] = environments.map(Target(_, _)).toList
 
     /** The closures to call. The closures in their captures are folded. */
-    def targets: List[Target] = ids.map { id =>
-      val environment = captures(id).view.mapValues { value =>
+    def callees: List[Target] = ids.map { id =>
+      val captures = environments(id).view.mapValues { value =>
         if value.targets.isEmpty then value
-        else value.copy(targets = Nil, folded = Folded(value.targets.map(_.id), captures))
+        else value.copy(targets = Nil, folded = Folded(value.targets.map(_.id), environments))
       }
-      Target(id, environment.toMap)
+      Target(id, captures.toMap)
     }
 
-  /** Merges closures of one lambda that nest in its captures. A recursion can capture its previous
-    * closure on every call, and its key would then never repeat. The merged closures share their
-    * captures, and calling a nested one starts over at the first. That call takes the effects of an
-    * active call when its inputs overlap as they do in that call.
+  /** Folds the closures of a value when closures of one lambda nest in the captures of its targets.
+    * The result has no targets: its folded closures share one merged environment per lambda. Any
+    * other value stays as it is.
+    *
+    * A recursion can capture its previous closure on every call. The nesting would grow each time,
+    * and no call would repeat the key of an active one.
     */
   private def foldCopies(value: Value): Value =
 
-    def repeats(value: Value, outer: Set[CallableIdentity]): Boolean =
-      value.folded.captures.keysIterator.exists(outer) || value.targets.exists { target =>
-        outer(target.id) || target.captures.valuesIterator.exists(repeats(_, outer + target.id))
+    def repeats(closure: Target, outer: Set[CallableIdentity]): Boolean =
+      val lambdas = outer + closure.id
+      outer(closure.id) || closure.captures.valuesIterator.exists { captured =>
+        captured.folded.environments.keysIterator.exists(lambdas) ||
+        captured.targets.exists(repeats(_, lambdas))
       }
 
     def nested(target: Target): List[Target] =
       target :: target.captures.values.toList.flatMap(_.closures).flatMap(nested)
 
-    if !repeats(value, Set.empty) then value
-    else
-      val captures = mergedCaptures(value.closures.flatMap(nested)).view.mapValues {
-        _.view
-          .mapValues { captured =>
-            val ids = (captured.targets.map(_.id) ++ captured.folded.ids).distinct
-            captured.copy(targets = ids.map(Target(_, Map.empty)), folded = Folded())
-          }
-          .toMap
+    /** Leaves only the names of the closures in the captures, as Folded requires. */
+    def named(captures: Environment): Environment =
+      captures.view.mapValues { captured =>
+        captured.copy(
+          targets = captured.calleeIds.map(Target(_, Map.empty)),
+          folded  = Folded()
+        )
       }.toMap
-      value.copy(
-        targets = Folded(value.targets.map(_.id).distinct, captures).targets,
-        folded  = if value.folded.ids.isEmpty then Folded() else Folded(value.folded.ids, captures)
-      )
+
+    if !value.targets.exists(repeats(_, Set.empty)) then value
+    else
+      val merged       = mergedCaptures(value.closures.flatMap(nested))
+      val environments = merged.view.mapValues(named).toMap
+      value.copy(targets = Nil, folded = Folded(value.calleeIds, environments))
 
   /** Describes a call by its function and by how its inputs overlap. */
   private def identify(id: CallableIdentity, inputs: List[Value], global: String => Boolean): Call =
@@ -267,12 +296,10 @@ private[semantic] object ArrayBorrowAnalysis:
 
     Call(
       id,
-      closures = values.flatMap { (place, value) =>
-        (value.targets.map(_.id) ++ value.folded.ids).map(_ :: place)
-      }.toSet,
-      borrowed = values.collect { case (place, value) if value.borrowed => place }.toSet,
-      local    = owners.toSet,
-      module   = module.toSet
+      functions = values.flatMap((place, value) => value.calleeIds.map(_ :: place)).toSet,
+      borrowed  = values.collect { case (place, value) if value.borrowed => place }.toSet,
+      local     = owners.toSet,
+      module    = module.toSet
     )
 
   /** Evaluating a term yields a value, writes to storage, diagnostics and recursive calls. Moving a
@@ -362,14 +389,16 @@ private[semantic] object ArrayBorrowAnalysis:
 
   /** Lexical bindings, the lifetimes ended by earlier writes, active calls and the owners of
     * storage supplied to the innermost call. While the module values are being computed, globals
-    * holds the ones already known.
+    * holds the ones already known. While the writes of functions used as values are being computed,
+    * writesByType holds the ones already found.
     */
   private case class Scope(
-    bindings: Environment         = Map.empty,
-    expired:  Set[Lifetime]       = Set.empty,
-    calls:    Map[Call, Summary]  = Map.empty,
-    incoming: Set[String]         = Set.empty,
-    globals:  Option[Environment] = None
+    bindings:     Environment          = Map.empty,
+    expired:      Set[Lifetime]        = Set.empty,
+    calls:        Map[Call, Summary]   = Map.empty,
+    incoming:     Set[String]          = Set.empty,
+    globals:      Option[Environment]  = None,
+    writesByType: Option[WritesByType] = None
   ):
     /** Names the storage of a local binding. A recursive call can receive storage from the same
       * binding in several of its callers, so take the first name that none of them uses.
@@ -398,8 +427,9 @@ private[semantic] object ArrayBorrowAnalysis:
     }
     val analysis = Analysis(module, bindings, discover)
     // Analyze a module only if one of its functions can produce or replace a borrowed element.
-    // A function value that native code supplies is not one of them, so a module that reaches
-    // such slots only through one is skipped.
+    // FIXME: a function value from native code can also replace one. A module that reaches array
+    // slots only through such a value is skipped, and a use of an ended borrow is accepted.
+    // See finding 15 in context/tasks/intrinsic-arrays.md.
     // Intrinsics have no body to check. Check array_new at each call: its by-name argument belongs
     // to that call, and the function alone would mix initializers from unrelated calls.
     if bindings.exists(analysis.needsLoans) then
@@ -542,23 +572,18 @@ private[semantic] object ArrayBorrowAnalysis:
           signature.exists(_.paramTypes.exists(slots(_).nonEmpty))
 
     /** Retain captured lifetimes and callable targets. A reusable closure borrows a captured
-      * aggregate on each invocation, even when that aggregate needs no cleanup. A closure inside a
-      * recursive function can capture that function, which has no binding there.
+      * aggregate on each invocation, even when that aggregate needs no cleanup.
       */
     private def closure(lambda: Lambda, scope: Scope): Value =
-      def enclosing(ref: Ref): Option[Value] =
-        values
-          .lambdas(ref)
-          .filter(encloses(_, lambda))
-          .map(closure(_, scope))
-          .reduceOption(_.union(_))
       val captures = lambda.captures.flatMap { capture =>
         for
           id <- capture.ref.resolvedId
-          value <- scope.bindings.get(id).orElse(enclosing(capture.ref))
+          value <- capturedValue(lambda, capture.ref, scope)
         yield
           val transferred = lambda.meta.exists(_.transferredCaptures.contains(id))
-          if !transferred && capture.ref.typeSpec.exists(aggregateWithoutCleanup) then
+          // A partial application cannot take a borrowed element. Its creation reports the escape.
+          if takesElement(lambda, id, value) then id -> value.withoutElement
+          else if !transferred && capture.ref.typeSpec.exists(aggregateWithoutCleanup) then
             id -> value.copy(borrowed = true)
           else id -> value
       }.toMap
@@ -568,10 +593,31 @@ private[semantic] object ArrayBorrowAnalysis:
         targets = List(Target(CallableIdentity(lambda), captures))
       )
 
+    /** The value behind a capture. A closure inside a recursive function can capture that function,
+      * which has no binding there. Its value is then the closure of the enclosing function.
+      */
+    private def capturedValue(lambda: Lambda, ref: Ref, scope: Scope): Option[Value] =
+      def enclosing: Option[Value] =
+        values
+          .lambdas(ref)
+          .filter(encloses(_, lambda))
+          .map(closure(_, scope))
+          .reduceOption(_.union(_))
+
+      ref.resolvedId.flatMap(scope.bindings.get).orElse(enclosing)
+
+    /** True when a partial application would own an element that the captured value borrows. */
+    private def takesElement(lambda: Lambda, captureId: String, value: Value): Boolean =
+      value.borrowsElement && lambda.meta.exists { meta =>
+        meta.forwardsCall && meta.transferredCaptures.contains(captureId)
+      }
+
     private def encloses(outer: Lambda, inner: Lambda): Boolean =
       nestedLambdas.get(CallableIdentity(outer)).exists(_.contains(CallableIdentity(inner)))
 
-    /** The lambdas in the body of each function. */
+    /** The lambdas at any depth in the body of each function, including those inside its bindings.
+      * The scope of a binding is not a function, so it has no entry of its own.
+      */
     private lazy val nestedLambdas: Map[CallableIdentity, Set[CallableIdentity]] =
       def lambdas(term: Term): List[Lambda] =
         TermTraversal.collect(term) { case lambda: Lambda => lambda }
@@ -591,8 +637,7 @@ private[semantic] object ArrayBorrowAnalysis:
       ApplicationQueries.lambdaInitializer(binding.value) match
 
         case Some(lambda)
-            if DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body) ||
-              lambda.body.terms.exists(_.isInstanceOf[DataConstructor]) =>
+            if DeclarationQueries.hasNativeOrIntrinsicBody(lambda.body) || isConstructor(lambda) =>
           Effect()
 
         case Some(lambda) => body(lambda, lambda.params.map(_ => Value()), scope)
@@ -612,7 +657,11 @@ private[semantic] object ArrayBorrowAnalysis:
           id <- binding.id
           tpe <- binding.typeSpec
           if sharesStorage(tpe) && !isFunction(tpe)
-          initial = evaluate(binding.value, Scope(globals = known.some)).value
+          // writesByType is computed from these values, so it is empty here. The writes of a native
+          // call could only remove a loan that the initializer uses after it ended, and
+          // checkBinding reports that use.
+          scope   = Scope(globals = known.some, writesByType = Map.empty.some)
+          initial = evaluate(binding.value, scope).value
           // checkBinding rejects a module value that borrows an element of an MML array.
           loans = if initial.borrowsElement then Set.empty[Lifetime] else initial.loans
           if initial.paths.nonEmpty || loans.nonEmpty
@@ -688,25 +737,35 @@ private[semantic] object ArrayBorrowAnalysis:
     /** Evaluates an initializer, then a body whose parameters are bound to its result. The body
       * cannot return a borrowed element of storage that these parameters own. An initializer that
       * uses an expired lifetime reports it, so uses of the bound result do not repeat the error.
+      *
+      * @param ownsSome
+      *   True when the initializer can produce either a value that the binding owns or a borrowed
+      *   one. Native storage never expires with a binding, so a value that can be native storage
+      *   also gets a path of its own here, for the alternative that is released.
       */
     private def binding(
       initializer:  Expr,
       parameters:   List[FnParam],
       body:         Expr,
       scope:        Scope,
-      localBinding: Boolean
+      localBinding: Boolean,
+      ownsSome:     Boolean = false
     ): Effect =
-      val init = evaluate(initializer, scope)
+      val locals = parameters.flatMap(_.id).map(scope.root).toSet
+      val init   = evaluate(initializer, scope)
+      val native = init.value.paths.exists(_.ownerId == nativeStorage.ownerId)
+      val own    = if ownsSome && native then locals.map(OwnershipPath(_, Nil)) else Set.empty
       val value = init.value.copy(
+        paths  = init.value.paths ++ own,
         loans  = init.value.loans -- scope.expired,
         owners = init.value.owners -- scope.expired
       )
       val bound   = bind(scope.after(init.writes), parameters, List(value), localBinding)
       val result  = evaluate(body, bound)
-      val locals  = parameters.flatMap(_.id).map(scope.root).toSet
       val escaped = result.value.loans.filter(loan => locals.contains(loan.path.ownerId))
+      val held    = result.value.copy(loans = result.value.loans -- escaped)
       // The enclosing scopes check the remaining loans. The escape is reported here.
-      val remaining = result.value.copy(loans = result.value.loans -- escaped)
+      val remaining = if escaped.nonEmpty && held.loans.isEmpty then held.withoutElement else held
       init.followedBy(
         result
           .copy(value = remaining)
@@ -737,7 +796,8 @@ private[semantic] object ArrayBorrowAnalysis:
           case _ => application(app, scope)
 
       case bound: BindOwnership =>
-        binding(bound.initializer, List(bound.valueParam), bound.body, scope, localBinding = true)
+        val params = List(bound.valueParam)
+        binding(bound.initializer, params, bound.body, scope, localBinding = true, ownsSome = true)
 
       case yielded: YieldOwnership =>
         val result  = evaluate(yielded.value, scope)
@@ -746,17 +806,21 @@ private[semantic] object ArrayBorrowAnalysis:
 
       case lambda: Lambda =>
         val captured = closure(lambda, scope)
+        val forwards = lambda.meta.exists(_.forwardsCall)
+        val moves    = lambda.isMove && !forwards && captured.borrowsElement
+        val takes = lambda.captures.map(_.ref).exists { ref =>
+          ref.resolvedId.exists { id =>
+            capturedValue(lambda, ref, scope).exists(takesElement(lambda, id, _))
+          }
+        }
         val creation = scope
           .use(lambda, captured)
-          .reject(
-            lambda,
-            OwnershipError.ElementEscape,
-            lambda.isMove && !lambda.meta.exists(_.forwardsCall) && captured.borrowsElement
-          )
+          .copy(value = if moves then captured.withoutElement else captured)
+          .reject(lambda, OwnershipError.ElementEscape, moves || takes)
 
         // A local function must obey the return rules even if it is never called.
         val deferred =
-          if lambda.meta.exists(_.forwardsCall) then Nil
+          if forwards then Nil
           else body(lambda, lambda.params.map(_ => Value()), scope).errors
 
         // A struct without cleanup is copied into the environment and stays usable outside it.
@@ -877,22 +941,33 @@ private[semantic] object ArrayBorrowAnalysis:
         .reduceOption(_.alternative(_))
         .getOrElse(Effect())
 
-      // The function itself comes from a slot when it is at or below the borrowed path. A closure
-      // can also hold the loans of its captures. A native result borrows native storage as a whole.
-      val fromSlot = fn.loans.exists { loan =>
-        loan.path != nativeStorage.reachable && fn.paths.exists(_.atOrBelow(loan.path))
+      // The callee would own or store an element that these operands borrow.
+      val escaping = stage.arguments.zip(args).zipWithIndex.collect {
+        case ((operand, value), position)
+            if value.borrowsElement && fn.callees.exists(keepsArgument(_, position)) =>
+          operand
       }
-      invoked
+
+      escaping
+        .foldLeft(invoked)(_.reject(_, OwnershipError.ElementEscape, true))
         .reject(
           stage.callee,
           OwnershipError.ParameterOwnershipMismatch,
-          fromSlot && (fn.opaque || fn.callees.isEmpty)
+          fn.fromSlot && (fn.opaque || fn.callees.isEmpty)
         )
         .reject(
           stage.callee,
           OwnershipError.CallRequiresOwnership,
-          fromSlot && fn.callees.exists(_.id.lambda.meta.exists(_.transferredCaptures.nonEmpty))
+          fn.fromSlot && fn.callees.exists(_.id.lambda.meta.exists(_.transferredCaptures.nonEmpty))
         )
+
+    /** True when the callee takes ownership of an argument, or stores it in a new struct. */
+    private def keepsArgument(target: Target, position: Int): Boolean =
+      val lambda = target.id.lambda
+      lambda.params.lift(position).exists(_.consuming) || isConstructor(lambda)
+
+    private def isConstructor(lambda: Lambda): Boolean =
+      lambda.body.terms.exists(_.isInstanceOf[DataConstructor])
 
     /** Paths to the slots of an array, or of the outermost arrays in a struct's fields, with their
       * element types. Scalar slots are left out, because replacing one releases nothing.
@@ -924,20 +999,15 @@ private[semantic] object ArrayBorrowAnalysis:
       yield steps.foldLeft(path)(_.project(_)) -> element
 
     /** Effects of a call whose body cannot be inspected, because the target is unknown or native.
-      * It can replace any slot in its array arguments and call every function that it receives,
-      * also from a struct field or an array slot. Those functions write through their captures and
-      * to module values. The effect has no value.
+      * It can replace any slot in its array arguments and call every function in them. A function
+      * argument with known targets runs those, with writes to their captures and parameters. All
+      * other functions are found by type: one in a struct field or an array slot, or a function
+      * argument that can be an unknown one. Of those, only writes to module and native storage
+      * apply. The effect has no value.
       */
     private def unknown(args: List[(Option[Type], Value)], site: Term, scope: Scope): Effect =
-      def call(target: Target): Effect =
-        val inputs = target.id.lambda.params.map { param =>
-          // The caller hands over what a consuming parameter receives.
-          if param.consuming then Value() else nativeValue(args, param.typeSpec)
-        }
-        invoke(target, inputs, site, scope).copy(value = Value())
-
       val callbacks = args.flatMap((_, value) => value.callees).map { target =>
-        val effect = call(target)
+        val effect = invokeUninspected(target, args, site, scope)
         // The callback's own body is checked where the closure is created. Only this call shows
         // which storage the parameters share with its captures.
         val expired = effect.errors.collect {
@@ -947,47 +1017,91 @@ private[semantic] object ArrayBorrowAnalysis:
         effect.copy(errors = expired)
       }
 
-      // The captures of a stored function are unknown. It owns them, so only its writes to module
-      // values can end a borrow here.
-      val stored = args.flatMap(storedFunctions(_, _)).map { target =>
-        val effect = call(target)
-        effect.copy(writes = effect.writes.filter(path => global(path.ownerId)), errors = Nil)
-      }
+      val held     = args.flatMap(heldFunctionTypes(_, _)).distinct
+      val stored   = held.flatMap(scope.writesByType.getOrElse(writesByType).getOrElse(_, Nil))
       val replaced = suppliedSlots(args).map((path, _) => path)
-      (callbacks ++ stored).foldLeft(Effect(writes = replaced.toSet))(_.followedBy(_))
+      callbacks.foldLeft(Effect(writes = (replaced ++ stored).toSet))(_.followedBy(_))
 
-    /** Functions that an argument can hold without naming them as its targets, found by type. */
-    private def storedFunctions(tpe: Option[Type], value: Value): List[Target] =
+    /** One call that uninspected code makes to a function, with storage from its own arguments. */
+    private def invokeUninspected(
+      target: Target,
+      args:   List[(Option[Type], Value)],
+      site:   Term,
+      scope:  Scope
+    ): Effect =
+      val inputs = target.id.lambda.params.map { param =>
+        // The caller hands over what a consuming parameter receives.
+        if param.consuming then Value() else nativeValue(args, param.typeSpec)
+      }
+      invoke(target, inputs, site, scope).copy(value = Value())
+
+    /** Types of the functions that an argument can hold without naming them as its targets. */
+    private def heldFunctionTypes(tpe: Option[Type], value: Value): List[ConcreteTypeKey] =
       tpe.toList
         .filterNot(isFunction(_) && !value.opaque)
         .flatMap(TypeQueries.parts(_, index))
         .filter(isFunction)
         .flatMap(ConcreteTypeKey.from(_, index).toOption)
-        .distinct
-        .flatMap(functionsByType.getOrElse(_, Nil))
 
-    /** Functions of each type that the module uses as a value. A named function that is only called
-      * is left out, and so is a lambda that only binds a name or continues after a statement.
+    /** The storage that a call can write to when it runs functions of a type that it holds. Such a
+      * function can make a call of the same kind, so repeat until no type gains a write. Its
+      * captures are unknown and it owns them, so its writes to them end no borrow. A write to an
+      * argument of the call is within the slots that `unknown` replaces.
       */
-    private lazy val functionsByType: Map[ConcreteTypeKey, List[Target]] =
-      def count(query: PartialFunction[Term, Option[String]]): Map[String, Int] =
-        bindings
-          .flatMap(binding => TermTraversal.collect(binding.value)(query).flatten)
-          .groupMapReduce(identity)(_ => 1)(_ + _)
+    private lazy val writesByType: WritesByType =
+      @scala.annotation.tailrec
+      def complete(known: WritesByType): WritesByType =
+        val scope = Scope(globals = globalValues.some, writesByType = known.some)
+        val next = functionsByType.view.mapValues {
+          _.flatMap { lambda =>
+            val target = Target(CallableIdentity(lambda), Map.empty)
+            invokeUninspected(target, Nil, lambda, scope).writes
+          }.filter(path => global(path.ownerId)).toSet
+        }.toMap
+        if next.forall((key, paths) => paths.subsetOf(known.getOrElse(key, Set.empty))) then known
+        else complete(next)
 
-      val called = count { case app: App =>
-        app.fn.some.collect { case ref: Ref => ref }.flatMap(_.resolvedId)
+      complete(Map.empty)
+
+    /** The functions that the module uses as a value, by type. A function that is only called is
+      * left out: a lambda applied where it is written, such as the scope of a binding, and the
+      * function behind a name that occurs only as a callee or in a release.
+      */
+    private lazy val functionsByType: Map[ConcreteTypeKey, List[Lambda]] =
+
+      def collect[A](query: PartialFunction[Term, A]): List[A] =
+        bindings.flatMap(binding => TermTraversal.collect(binding.value)(query))
+
+      def occurrences(refs: List[Ref]): Map[String, Int] =
+        refs.flatMap(_.resolvedId).groupMapReduce(identity)(_ => 1)(_ + _)
+
+      val callees  = collect { case app: App => app.fn }
+      val releases = collect { case release: Destruction => release.operand }
+      // A closure that is released is not used as a value for that reason.
+      val calls = occurrences(
+        (callees ++ releases.flatMap(_.terms)).collect { case ref: Ref => ref }
+      )
+      val references = occurrences(collect { case ref: Ref => ref })
+      val localValues = collect { case App(fn = Lambda(params = List(param)), arg = value) =>
+        param.id -> value
       }
-      val used = count { case ref: Ref => ref.resolvedId }
+      val initializers = bindings.map(binding => binding.id -> binding.value) ++ localValues
+
+      // Every reference is a call or a release when the counts agree.
+      val calledByName = for
+        (name, value) <- initializers
+        id <- name
+        if references.getOrElse(id, 0) == calls.getOrElse(id, 0)
+        lambda <- ApplicationQueries.lambdaInitializer(value)
+      yield lambda
+      val calledInPlace = callees.collect { case lambda: Lambda => lambda }
+      val onlyCalled    = (calledByName ++ calledInPlace).map(CallableIdentity(_)).toSet
 
       val functions = for
-        binding <- bindings
-        onlyCalled = binding.id.forall(id => used.getOrElse(id, 0) == called.getOrElse(id, 0))
-        named      = ApplicationQueries.lambdaInitializer(binding.value).filter(_ => onlyCalled)
-        lambda <- TermTraversal.collect(binding.value) { case lambda: Lambda => lambda }
-        if !named.exists(_ eq lambda) && !lambda.meta.exists(_.isBindingScope)
+        lambda <- collect { case lambda: Lambda => lambda }
+        if !onlyCalled.contains(CallableIdentity(lambda))
         key <- lambda.typeSpec.flatMap(ConcreteTypeKey.from(_, index).toOption)
-      yield key -> Target(CallableIdentity(lambda), Map.empty)
+      yield key -> lambda
       functions.groupMap(_._1)(_._2)
 
     /** True when copying a value leaves both copies using the same storage. A raw pointer does not
@@ -1042,8 +1156,9 @@ private[semantic] object ArrayBorrowAnalysis:
           val native = Option.when(leadsIntoElement(held, _ => false))(nativeStorage)
           val loans  = (elements ++ native).map(path => new Lifetime(path.reachable))
           Value(
-            paths.map(_.reachable).toSet,
-            args.flatMap((_, value) => value.loans).toSet ++ loans
+            paths    = paths.map(_.reachable).toSet,
+            loans    = args.flatMap((_, value) => value.loans).toSet ++ loans,
+            fromSlot = elements.nonEmpty || shared.exists((_, value) => value.fromSlot)
           )
         }
 
@@ -1071,17 +1186,12 @@ private[semantic] object ArrayBorrowAnalysis:
       val transfers = Effect(writes = movedPaths(moved))
         .reject(site, OwnershipError.BorrowedSink, storesBorrowed)
         .reject(site, OwnershipError.MovedIntoArray, storesSameTwice)
-        .reject(
-          site,
-          OwnershipError.ElementEscape,
-          consumed.exists((_, value) => value.borrowsElement)
-        )
 
-      // The transfer check above reports a borrowed element at this call. Its cleanup inside
-      // the callee would repeat the same mistake at an expression that is correct by itself.
+      // The call reports a borrowed element at its operand. Its cleanup inside the callee would
+      // repeat the same mistake at an expression that is correct by itself.
       val consuming = lambda.params.map(_.consuming).padTo(args.size, false)
       val received = args.zip(consuming).map { (value, moves) =>
-        if moves then value.copy(loans = Set.empty) else value
+        if moves then value.withoutElement else value
       }
       val owned = returns.get(target.id).flatMap(_.ownedType).isDefined
       val result = lambda.body.terms match
@@ -1089,8 +1199,7 @@ private[semantic] object ArrayBorrowAnalysis:
         case IntrinsicBody(i) =>
           intrinsic(i, ArrayMemory.receiverElement(lambda, index), args, site, scope)
 
-        case List(_: DataConstructor) =>
-          Effect().reject(site, OwnershipError.ElementEscape, args.exists(_.borrowsElement))
+        case List(_: DataConstructor) => Effect()
 
         case List(_: NativeImpl) =>
           val inputs = lambda.params.map(_.typeSpec).zip(args)
@@ -1116,23 +1225,33 @@ private[semantic] object ArrayBorrowAnalysis:
       * captured callable without a known target is accepted, because an MML function cannot return
       * a closure that it borrows, and each call checks the callable it supplies. False for a known
       * closure with captures: each slot needs its own.
+      *
+      * Folded closures can supply each other. A callable that is already being checked adds no
+      * function of its own, so it passes, and the others decide.
+      *
+      * @param active
+      *   The callables being checked.
       */
     private def suppliesFunction(
       target: Target,
       active: Set[CallableIdentity] = Set.empty
     ): Boolean =
       val body    = target.id.lambda.body
-      val checked = active + target.id
+      val current = active + target.id
+
       val supplier = for
         app <- body.terms.collectFirst { case app: App => app }
         callee <- ApplicationQueries.applicationNodes(app)._1.some.collect { case ref: Ref => ref }
         id <- callee.resolvedId
         captured <- target.captures.get(id)
       yield captured.callees
+
       values.provenLambdas(body) match
+
         case Some(lambdas) => lambdas.forall(_.captures.isEmpty)
+
         case None =>
-          supplier.exists(_.forall(next => checked(next.id) || suppliesFunction(next, checked)))
+          supplier.exists(_.forall(next => current(next.id) || suppliesFunction(next, current)))
 
     /** Storage that a move ends. The path of a native result can name any native storage, so moving
       * one leaves the others usable.
@@ -1214,7 +1333,7 @@ private[semantic] object ArrayBorrowAnalysis:
                 val escaped  = !forwards && result.value.borrowsElement
                 // Report an escape at the innermost body that returns the element.
                 val value =
-                  if escaped then result.value.copy(loans = Set.empty) else result.value
+                  if escaped then result.value.withoutElement else result.value
                 result
                   .copy(value = value, writes = next.writes, cycles = result.cycles - current)
                   .reject(lambda.body, OwnershipError.ElementEscape, escaped)
@@ -1240,7 +1359,7 @@ private[semantic] object ArrayBorrowAnalysis:
       i.operation match
 
         case ArrayOp.Get | ArrayOp.UnsafeGet if !site.typeSpec.exists(scalar) =>
-          Effect(slot.copy(loans = slot.loans ++ slot.paths.map(new Lifetime(_))))
+          Effect(slot.copy(loans = slot.loans ++ slot.paths.map(new Lifetime(_)), fromSlot = true))
 
         case ArrayOp.Set | ArrayOp.UnsafeSet if element.exists(scalar) => Effect()
 

@@ -28,5 +28,5 @@
 (where_clause "where" @keyword)
 ["&"] @operator
 ["=" "->" "=>" "~"] @operator
-["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+["(" ")" "[" ".[" ".![" "]" "{" "}"] @punctuation.bracket
 [":" ";" "," "."] @punctuation.delimiter

@@ -9,8 +9,7 @@
 // - `main` creates `row` and writes the image header to `buf` before the
 //   local render loop is defined. `compute_row` fills `row`.
 // - `render_rows` is the single local helper that captures those heap values.
-//   Sibling helpers borrow them through ordinary parameters to preserve the
-//   current uniqueness rule for heap captures.
+//   Sibling helpers borrow them through ordinary parameters.
 
 // --- Linear Algebra ---
 
@@ -234,8 +233,7 @@ pub fn main(): Unit =
       write_row buf row 0;
       render_rows (j - 1);
     else
-      // `render_rows` captures the render-time heap state, so the final flush
-      // stays inside that closure.
+      // All rows are written.
       flush buf;
     ;
   ;

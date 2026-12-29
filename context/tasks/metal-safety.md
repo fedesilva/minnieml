@@ -144,6 +144,16 @@ not shown, assume the behavior in the description.
     println s;
     ```
 
+19. **C returns its own argument, and the argument is released first.** The compiler knows that
+    the result can share storage with `t`, but does not refuse the result when `t` is released.
+    The same happens with a `String`.
+
+    ```mml
+    fn same(a: Array String): Array String = @metal:ffi;;   // returns a unchanged
+    let a = (let t = [int_to_str 1]; same t);               // t is freed here
+    println a.[0];                                          // reads the freed string
+    ```
+
 ### Accepted, and leaks
 
 11. **A native struct without a destructor that owns a field**, such as
@@ -202,8 +212,8 @@ Approval: pending.
 Turn each inventory entry into a pair of compiler tests when its rule is settled. Run the
 entries that read freed memory with ASan at `-O0` and `-O3`.
 
-Entries 1 to 8 and 10 to 18 were compiled on macOS arm64. Reviewers ran entries 2, 4, 5, 7
-and 8 with C stubs, and ASan reported a use after free. Entries 1, 3, 6, 9, 10, 11 and 12
+Entries 1 to 8 and 10 to 19 were compiled on macOS arm64. Reviewers ran entries 2, 4, 5, 7,
+8 and 19 with C stubs, and ASan reported a use after free. Entries 1, 3, 6, 9, 10, 11 and 12
 follow from the accepted programs and the generated code, and were not run with C stubs.
 
 ## Risks / Notes

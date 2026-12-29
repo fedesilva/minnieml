@@ -1,7 +1,8 @@
 package mml.mmlclib.semantic
 
-/** One step from a value to a part of it: a struct field, identified by its declaration, or an
-  * array element. Element covers every index in one array.
+/** One step from a value to a part of it: a struct field or an array element. A field's ID is that
+  * of its declaration. A field of a native struct has no declaration ID, so its name takes that
+  * place. Element covers every index in one array.
   */
 enum Projection derives CanEqual:
   case Field(id: String)

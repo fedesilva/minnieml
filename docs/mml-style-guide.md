@@ -86,8 +86,8 @@ and `length xs` for the slot count. Put the index expression directly inside the
 brackets, including when it contains arithmetic.
 
 ```mml
-let vx = bodies.[i + 3];
-bodies.[i + 1] = bodies.[i + 1] + dt * vy;
+let cell = grid.[y * width + x];
+grid.[y * width + x] = cell + 1;
 ```
 
 When the caller guarantees the index is in bounds, use `xs.![i]` for an

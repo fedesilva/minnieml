@@ -133,10 +133,8 @@ object DuplicateNameChecker:
           (m.originalName, "bin")
         case Some(m) if m.origin == BindingOrigin.Operator && m.arity == CallableArity.Unary =>
           (m.originalName, "unary")
-        case Some(m) if m.origin == BindingOrigin.Function =>
-          (r.name, "fn")
-        case _ =>
-          (r.name, "bnd")
+        // A function and a value share one namespace: a reference to either is only its name.
+        case _ => (r.name, "bnd")
     case _: TypeDef => (r.name, "typedef")
     case _: TypeAlias => (r.name, "typealias")
     case _ => (r.name, "other")

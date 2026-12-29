@@ -23,22 +23,6 @@ def emitConstant(result: Int, typ: String, value: String): String =
 def emitAdd(result: Int, typ: String, left: String, right: String): String =
   s"  %$result = add $typ $left, $right"
 
-/** Helper for generating syntactically correct LLVM IR subtract instruction */
-def emitSub(result: Int, typ: String, left: String, right: String): String =
-  s"  %$result = sub $typ $left, $right"
-
-/** Helper for generating syntactically correct LLVM IR multiply instruction */
-def emitMul(result: Int, typ: String, left: String, right: String): String =
-  s"  %$result = mul $typ $left, $right"
-
-/** Helper for generating syntactically correct LLVM IR signed division instruction */
-def emitSDiv(result: Int, typ: String, left: String, right: String): String =
-  s"  %$result = sdiv $typ $left, $right"
-
-/** Helper for generating syntactically correct LLVM IR xor instruction */
-def emitXor(result: Int, typ: String, left: String, right: String): String =
-  s"  %$result = xor $typ $left, $right"
-
 /** Helper for generating syntactically correct LLVM IR load instruction */
 def emitLoad(
   result:     Int,

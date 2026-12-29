@@ -392,6 +392,66 @@ class IntrinsicArrayTests extends BaseEffFunSuite:
     }
   }
 
+  for (name, expression, site) <- List(
+      ("a generic call", "length (row true)", "true"),
+      ("an array literal", "[row true]", "true"),
+      ("nested literals", "[[1], row true]", "true"),
+      ("a callback", "array_init 2 { i -> row true }", "true"),
+      ("an operator", "[] == [1]", "=="),
+      ("a generic call, undefined", "length missing", "missing"),
+      ("a nested call, undefined", "length (row missing)", "missing")
+    )
+  do
+    test(s"a wrong operand of $name is the only error") {
+      val source = s"""
+        fn row(n: Int): Array Int = [n];;
+        fn example() = $expression;;
+      """
+      semVisibleState(source).map { result =>
+        assertEquals(diagnosticSites(source, result.errors), List(site), result.errors.toString)
+      }
+    }
+
+  for (name, operand, site) <- List(
+      ("call", "(row true)", "true"),
+      ("literal", """[1, "x"]""", """[1, "x"]""")
+    )
+  do
+    test(s"a type parameter that a wrong $name cannot supply keeps its own error") {
+      val source = s"""
+        fn row(n: Int): Array Int = [n];;
+        fn convert(xs: Array 'T): Array 'U = ???;;
+        fn example() = convert $operand;;
+      """
+      semVisibleState(source).map { result =>
+        val sites = diagnosticSites(source, result.errors)
+        assertEquals(sites.toSet, Set("convert", site), result.errors.toString)
+        assertEquals(sites.size, 2)
+        val missing = result.errors.collect {
+          case SemanticError.TypeCheckingError(
+                TypeError.GenericInferenceFailed(
+                  _,
+                  GenericInference.Failure.MissingArguments(parameters),
+                  _
+                )
+              ) =>
+            parameters.map(_.name)
+        }
+        assertEquals(missing, List(List("'U")))
+      }
+    }
+
+  test("two wrong operands of a generic call have one error each") {
+    val source = """
+      fn row(n: Int): Array Int = [n];;
+      fn pair(a: 'T, b: 'U): 'T = a;;
+      fn example() = pair (row true) (row "s");;
+    """
+    semVisibleState(source).map { result =>
+      assertEquals(diagnosticSites(source, result.errors), List("true", "\"s\""))
+    }
+  }
+
   test("a missing array Clone names the element type that must support it") {
     val source = """
       fn dup(x: 'T): 'T where 'T: Clone = ^x;;

@@ -21,8 +21,9 @@ The [Benchmarks Game specification](https://benchmarksgame-team.pages.debian.net
 points to the [Java algorithm](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/nbody-javavm-2.html).
 All six use its `dt / (d2 * sqrt(d2))` arithmetic order and the
 [C reference](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/nbody-gcc-1.html)
-field order. MML checks individual double indices in `nbody-safe.mml`. C checks body indices
-in `nbody-safe.c`. The optimizer can eliminate checks when it proves the index is in range.
+field order. MML and C both store an array of body structs. `nbody-safe.mml` and
+`nbody-safe.c` check body indices. The optimizer can eliminate checks when it proves the
+index is in range.
 See the [Benchmarks Game license](nbody.LICENSE) for the terms of the reference code.
 
 Run `cd benchmark` from the repository root before using the remaining commands below.

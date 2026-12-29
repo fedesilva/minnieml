@@ -1,0 +1,138 @@
+==================
+Array types
+==================
+fn apply(xs: Array Int, f: Array 'T -> Array (Array Int)): Array Body = f xs;;
+struct Arrays { items: Array Int };
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_ascription
+          (array_type
+            (type_identifier)
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (type_ascription
+          (function_type
+            (array_type
+              (type_identifier)
+              (type_variable))
+            (array_type
+              (type_identifier)
+              (grouped_type
+                (array_type
+                  (type_identifier)
+                  (type_identifier))))))))
+    (type_ascription
+      (array_type
+        (type_identifier)
+        (type_identifier)))
+    (body
+      (expression_statement
+        (expression
+          (identifier)
+          (identifier)))))
+  (struct_declaration
+    (type_identifier)
+    (fields
+      (field
+        (identifier)
+        (type_ascription
+          (array_type
+            (type_identifier)
+            (type_identifier)))))))
+
+==================
+Array literals and checked or unchecked access
+==================
+let values = [1, 2];
+let none: Array Int = [];
+fn swap(xs: Array Body, i: Int): Double =
+  xs.[i] = xs.![i + 1];
+  xs.![i + 1] = Body 0;
+  xs.[i].mass + grid.rows.[0].[i];
+;
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (expression
+      (array
+        (expression
+          (integer))
+        (expression
+          (integer)))))
+  (let_declaration
+    (identifier)
+    (type_ascription
+      (array_type
+        (type_identifier)
+        (type_identifier)))
+    (expression
+      (array)))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_ascription
+          (array_type
+            (type_identifier)
+            (type_identifier))))
+      (parameter
+        (identifier)
+        (type_ascription
+          (type_identifier))))
+    (type_ascription
+      (type_identifier))
+    (body
+      (expression_statement
+        (expression
+          (index
+            (identifier)
+            (expression
+              (identifier)))
+          (operator)
+          (index
+            (identifier)
+            (expression
+              (identifier)
+              (operator)
+              (integer)))))
+      (expression_statement
+        (expression
+          (index
+            (identifier)
+            (expression
+              (identifier)
+              (operator)
+              (integer)))
+          (operator)
+          (type_identifier)
+          (integer)))
+      (expression_statement
+        (expression
+          (selection
+            (index
+              (identifier)
+              (expression
+                (identifier)))
+            (identifier))
+          (operator)
+          (index
+            (index
+              (selection
+                (identifier)
+                (identifier))
+              (expression
+                (integer)))
+            (expression
+              (identifier))))))))
